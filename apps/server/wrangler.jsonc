@@ -6,6 +6,10 @@
   "account_id": "1b265381335cba90d0643b87f2ea035d",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-12",
+  // The production origin. The Worker is the origin, so Cloudflare makes the DNS record and the
+  // certificate on deploy. The Planning Center redirect URIs and the app's EXPO_PUBLIC_PHON_API_URL
+  // name this address. With a route set, wrangler turns off the workers.dev address.
+  "routes": [{ "pattern": "api.phon.chat", "custom_domain": true }],
   "observability": {
     "enabled": true
   },
