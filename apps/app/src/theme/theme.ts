@@ -52,6 +52,11 @@ export interface ColourTokens extends BaseColours {
   primaryText: string
   /** The tint behind a message that @mentions the reader. */
   mention: string
+  /**
+   * The light accent fill: the accent laid over the background, opaque, so a reaction pill the
+   * member is in reads as theirs with the page's own text on it.
+   */
+  primarySoft: string
 }
 
 /**
@@ -127,6 +132,7 @@ const PAIRS: [keyof ColourTokens, keyof ColourTokens][] = [
   ['primaryText', 'background'],
   ['primaryText', 'card'],
   ['foreground', 'mention'],
+  ['foreground', 'primarySoft'],
 ]
 
 const AA = 4.5
@@ -186,7 +192,23 @@ function colours(church: ChurchTheme, mode: Mode): ColourTokens {
     primaryForeground: church.accent.onFill,
     primaryText: church.accent.text[mode],
     mention: MENTION[mode],
+    primarySoft: blend(church.accent.fill, BASES[church.base][mode].background, SOFT[mode]),
   }
+}
+
+/** How much of the accent the light accent fill takes, over the background, per mode. */
+const SOFT: Record<Mode, number> = { light: 0.2, dark: 0.25 }
+
+/** `top` laid over `bottom` at `amount` (0 to 1), both opaque `#rrggbb`, as an opaque `#rrggbb`. */
+function blend(top: string, bottom: string, amount: number): string {
+  const channel = (hex: string, start: number) => Number.parseInt(hex.slice(start, start + 2), 16)
+  return `#${[1, 3, 5]
+    .map((start) =>
+      Math.round(channel(top, start) * amount + channel(bottom, start) * (1 - amount))
+        .toString(16)
+        .padStart(2, '0'),
+    )
+    .join('')}`
 }
 
 /**

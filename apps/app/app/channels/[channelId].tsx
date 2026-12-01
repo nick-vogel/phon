@@ -62,6 +62,7 @@ import {
   SendOptions,
   sendButtonProps,
 } from '../../src/chat-composer'
+import { reactionsDisplay } from '../../src/chat-reactions'
 import { composerArea } from '../../src/composer-area'
 import { GifPicker } from '../../src/gif-picker'
 import { imagePickers } from '../../src/image-picker'
@@ -552,10 +553,11 @@ export default function ChannelScreen() {
   )
 
   // A tap on an emoji takes the person's reaction off when the server already lists them under it,
-  // and adds it otherwise. Nothing changes here: the server's `reactions` frame does that.
+  // and adds it otherwise. Nothing changes here: the server's `reactions` frame does that. Under
+  // oversight nothing is sent, whatever reached here: the pills are disabled there as well.
   const onReactionPress = useCallback(
     (message: ChannelChatMessage, emoji: string) => {
-      if (me === null) return
+      if (me === null || overseeing) return
       const shown = messages.find((candidate) => candidate.id === String(message._id))
       if (shown === undefined) return
       const sent = hasReacted(shown, me.personId, emoji)
@@ -565,7 +567,7 @@ export default function ChannelScreen() {
         setStatus({ state: 'notice', text: 'Not connected. The reaction was not sent.' })
       }
     },
-    [me, messages, socket],
+    [me, messages, socket, overseeing],
   )
 
   // Uploads each picked image in turn, the caption and the send options with the first, and sends
@@ -630,10 +632,13 @@ export default function ChannelScreen() {
         : false,
     [composing, onPick],
   )
+  // Phon draws the pills under each bubble (`src/chat-reactions.tsx`), in place of the library's.
+  const renderReactions = useMemo(() => reactionsDisplay({ readOnly: overseeing }), [overseeing])
   // An admin reading by oversight cannot react: oversight is read only, and the server refuses it.
+  // The pills still show, as disabled buttons.
   const reactions = useMemo(
-    () => ({ isEnabled: !overseeing, onReactionPress }),
-    [overseeing, onReactionPress],
+    () => ({ isEnabled: !overseeing, onReactionPress, renderReactions }),
+    [overseeing, onReactionPress, renderReactions],
   )
 
   // In place of the composer when this person reads by oversight or may not post here.
