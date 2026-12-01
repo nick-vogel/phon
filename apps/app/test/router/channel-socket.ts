@@ -1,0 +1,101 @@
+import type { ClientFrame, ServerFrame } from '@phon/api-types'
+import { act } from 'expo-router/testing-library'
+
+/**
+ * The channel's WebSocket for a router test: `fakes.ts` leaves it to the test that reaches it, and
+ * this is the stand-in the reaction tests share. A test calls `installChannelSocket` before it
+ * starts the app; every socket the channel screen opens from then on is a fake that opens, so the
+ * screen reads its history and sends frames, until the test drops the connection, after which no
+ * socket opens and a send finds none open. Each frame the screen sends is recorded as the server
+ * would read it.
+ */
+
+/** What a test reads and does through the installed fake. */
+export interface ChannelSocketRecorder {
+  /** Every frame the screen sent, on any of its sockets, in order, as the server parses it. */
+  readonly sent: ClientFrame[]
+  /** Delivers a frame from the server on the newest socket, as a live broadcast does. */
+  deliver(frame: ServerFrame): Promise<void>
+  /**
+   * The phone loses its connection: the newest socket drops, and every socket the screen opens
+   * after it closes without connecting.
+   */
+  drop(): Promise<void>
+}
+
+/** A close the server did not ask for, as a dropped connection reports it. */
+const ABNORMAL_CLOSURE = 1006
+
+/**
+ * Replaces the global `WebSocket` with the fake. Each socket opens, as the server accepts it, until
+ * the test calls `drop`.
+ */
+export function installChannelSocket(): ChannelSocketRecorder {
+  let behaviour: 'opens' | 'never-opens' = 'opens'
+  const sent: ClientFrame[] = []
+  const sockets: FakeChannelSocket[] = []
+
+  class FakeChannelSocket {
+    static readonly CONNECTING = 0
+    static readonly OPEN = 1
+    static readonly CLOSING = 2
+    static readonly CLOSED = 3
+    readyState = FakeChannelSocket.CONNECTING
+    onopen: (() => void) | null = null
+    onmessage: ((event: { data: unknown }) => void) | null = null
+    onclose: ((event: { code?: number }) => void) | null = null
+
+    constructor() {
+      sockets.push(this)
+      // The screen sets its handlers after the constructor returns, as with a real socket. A
+      // promise, since `renderRouter` turns on Jest's fake timers and a timer would wait on them.
+      void Promise.resolve().then(() => {
+        if (this.readyState !== FakeChannelSocket.CONNECTING) return
+        if (behaviour === 'opens') {
+          this.readyState = FakeChannelSocket.OPEN
+          this.onopen?.()
+        } else {
+          this.readyState = FakeChannelSocket.CLOSED
+          this.onclose?.({ code: ABNORMAL_CLOSURE })
+        }
+      })
+    }
+
+    send(data: string) {
+      sent.push(JSON.parse(data) as ClientFrame)
+    }
+
+    close(code?: number) {
+      if (this.readyState === FakeChannelSocket.CLOSED) return
+      this.readyState = FakeChannelSocket.CLOSED
+      void Promise.resolve().then(() => this.onclose?.({ code }))
+    }
+  }
+
+  globalThis.WebSocket = FakeChannelSocket as unknown as typeof WebSocket
+
+  /** The newest socket, which must be open. */
+  const open = (): FakeChannelSocket => {
+    const socket = sockets.at(-1)
+    if (socket?.readyState !== FakeChannelSocket.OPEN) throw new Error('No open channel socket')
+    return socket
+  }
+
+  return {
+    sent,
+    async deliver(frame) {
+      const socket = open()
+      await act(async () => {
+        socket.onmessage?.({ data: JSON.stringify(frame) })
+      })
+    },
+    async drop() {
+      const socket = open()
+      behaviour = 'never-opens'
+      await act(async () => {
+        socket.readyState = FakeChannelSocket.CLOSED
+        socket.onclose?.({ code: ABNORMAL_CLOSURE })
+      })
+    },
+  }
+}

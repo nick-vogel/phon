@@ -31,6 +31,7 @@ const COLOUR_TOKENS = [
   'ring',
   'primaryText',
   'mention',
+  'primarySoft',
 ] as const
 
 const HEX = /^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i
@@ -61,6 +62,22 @@ describe('resolving a church theme', () => {
     const dark = resolveTheme({ church: onBase('mist'), choice: 'dark', scheme: null })
     assert.equal(light.tokens.background, '#ffffff')
     assert.equal(dark.tokens.background, '#090b0c')
+  })
+
+  it("makes the light accent fill from the church's own accent over the background, 20% in light and 25% in dark", () => {
+    // Worked by hand from #55b3c9 over #ffffff and over #090b0c, each channel rounded.
+    const light = resolveTheme({ church: DEFAULT_THEME, choice: 'light', scheme: null })
+    const dark = resolveTheme({ church: DEFAULT_THEME, choice: 'dark', scheme: null })
+    assert.equal(light.tokens.primarySoft, '#ddf0f4')
+    assert.equal(dark.tokens.primarySoft, '#1c353b')
+    const red: ChurchTheme = {
+      ...DEFAULT_THEME,
+      accent: { ...DEFAULT_THEME.accent, fill: '#ff0000' },
+    }
+    assert.equal(
+      resolveTheme({ church: red, choice: 'light', scheme: null }).tokens.primarySoft,
+      '#ffcccc',
+    )
   })
 })
 
@@ -211,6 +228,7 @@ describe('the contrast of each pair', () => {
       'primaryText/background',
       'primaryText/card',
       'foreground/mention',
+      'foreground/primarySoft',
     ])
   })
 })
