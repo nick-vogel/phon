@@ -2,6 +2,7 @@ import { screen } from 'expo-router/testing-library'
 import { AccessibilityInfo } from 'react-native'
 import { answerServer, planningCenterAnswers } from './fakes'
 import { startApp } from './start-app'
+import { findSignInButton } from './steps'
 import { connectSyncAccountFromSignIn, SYNC_CONNECTED_LINE } from './sync-connect'
 
 // What this test cannot observe, and the Simulator walk that covers it: see `startApp`. Nor can it
@@ -13,7 +14,7 @@ test('the screen reader is handed the sync account success line when it appears'
   planningCenterAnswers('approve')
   answerServer('POST', '/connect', { status: 204 })
   await startApp({ initialUrl: '/sign-in' })
-  await screen.findByRole('button', { name: 'Sign in with Planning Center' })
+  await findSignInButton()
   expect(AccessibilityInfo.announceForAccessibility).not.toHaveBeenCalled()
 
   await connectSyncAccountFromSignIn()

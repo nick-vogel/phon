@@ -8,11 +8,15 @@ import type { ThemeTokens } from '../src/theme/theme'
 import { useTheme } from '../src/theme/use-theme'
 import { Button } from '../src/ui/button'
 import { ONE_TIME_SCREEN_COLOURS } from '../src/ui/screen-colours'
+import { useAnnounced } from '../src/use-announced'
 
 type Outcome = SyncConnectOutcome | 'cancelled'
 
+/** The endings that keep the person on this screen. */
+type Refusal = Exclude<Outcome, 'connected'>
+
 /** What the screen says after a connect that did not finish, in plain words. */
-const OUTCOME_TEXT: Record<Exclude<Outcome, 'connected'>, string> = {
+const OUTCOME_TEXT: Record<Refusal, string> = {
   'not-administrator':
     'That Planning Center account is not an organization administrator. Only an organization administrator can connect the sync account.',
   cancelled: 'Connecting was cancelled.',
@@ -30,7 +34,8 @@ export default function Connect() {
   const { tokens } = useTheme()
   const styles = useMemo(() => stylesFor(tokens), [tokens])
   const [busy, setBusy] = useState(false)
-  const [outcome, setOutcome] = useState<Exclude<Outcome, 'connected'> | null>(null)
+  const [outcome, setOutcome] = useState<Refusal | null>(null)
+  useAnnounced(outcome === null ? null : OUTCOME_TEXT[outcome])
 
   const connect = async () => {
     setBusy(true)
@@ -69,11 +74,7 @@ export default function Connect() {
         asks.
       </Text>
       <Button label="Connect the sync account" busy={busy} onPress={connect} />
-      {outcome !== null && (
-        <Text style={styles.outcome} accessibilityLiveRegion="polite">
-          {OUTCOME_TEXT[outcome]}
-        </Text>
-      )}
+      {outcome !== null && <Text style={styles.outcome}>{OUTCOME_TEXT[outcome]}</Text>}
     </ScrollView>
   )
 }

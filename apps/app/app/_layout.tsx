@@ -27,6 +27,12 @@ export default function RootLayout() {
   // After the notice, the urgent setup screen shows once per device before the channels.
   const urgentSetup = useUrgentSetup()
   const ready = sawNotice && urgentSetup.loaded && urgentSetup.seen
+  // A signed-out person on a signed-in screen goes to sign-in, at a start and at a sign-out. With
+  // no `redirectTo`, Expo Router 58.0.31 sends them to the first open screen in its own sort order
+  // of the routes (`sortRoutesWithInitial`), which puts the sync account screen first (phon#3). It sits on each group rather than on one outer `signedIn` group:
+  // in 58.0.31 the innermost failing guard picks the redirect, though the docs say the outermost.
+  // Signed in, the default stays, and opens the oversight notice or the urgent setup screen.
+  const signedOutRedirect = signedIn ? undefined : '/sign-in'
   const appearance = useAppearance()
   const { mode, tokens } = useTheme()
   const navigationTheme = useMemo(
@@ -84,7 +90,7 @@ export default function RootLayout() {
           {/* The channel list is the stack's root and every other screen pushes onto it. */}
           <ThemeProvider value={navigationTheme}>
             <Stack screenOptions={headerOptions(mode, tokens)}>
-              <Stack.Protected guard={ready}>
+              <Stack.Protected guard={ready} redirectTo={signedOutRedirect}>
                 <Stack.Screen name="index" options={{ title: 'Channels' }} />
                 <Stack.Screen name="settings" options={{ title: 'Settings' }} />
                 <Stack.Screen name="channels/[channelId]" options={{ title: '' }} />
@@ -100,10 +106,10 @@ export default function RootLayout() {
                 <Stack.Screen name="missing-birthdates" options={{ title: 'No birthdate' }} />
               </Stack.Protected>
               {/* Past the notice: shown first until this device has seen it, then from Settings. */}
-              <Stack.Protected guard={sawNotice}>
+              <Stack.Protected guard={sawNotice} redirectTo={signedOutRedirect}>
                 <Stack.Screen name="urgent-setup" options={{ title: 'Urgent alerts setup' }} />
               </Stack.Protected>
-              <Stack.Protected guard={needsNotice}>
+              <Stack.Protected guard={needsNotice} redirectTo={signedOutRedirect}>
                 <Stack.Screen
                   name="oversight-notice"
                   options={{ title: 'Before you start', headerShown: false }}

@@ -2,8 +2,8 @@ import { fireEvent, screen } from 'expo-router/testing-library'
 
 /**
  * The line the sign-in screen shows after a sync account connect. A pattern, not the whole line: a
- * test finds the line by it to see which outcome showed. It takes the second sentence, because the
- * sync account screen's own success text before phon#9 began with the same first sentence.
+ * test finds the line by it to see which outcome showed, and the copy itself is held by Nick's
+ * approval in phon#7, not by a test.
  */
 export const SYNC_CONNECTED_LINE = /Your volunteers can sign in after the next roster sync/
 
