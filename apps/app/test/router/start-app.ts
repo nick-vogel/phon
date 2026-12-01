@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { type RenderRouterOptions, renderRouter } from 'expo-router/testing-library'
+import { hearLinks } from './fakes'
 
 const APP_DIRECTORY = path.resolve(__dirname, '../../app')
 
@@ -20,5 +21,6 @@ const APP_DIRECTORY = path.resolve(__dirname, '../../app')
  * function covers.
  */
 export function startApp(options?: RenderRouterOptions) {
+  hearLinks()
   return renderRouter(APP_DIRECTORY, options)
 }
