@@ -1,9 +1,9 @@
-import { useRouter } from 'expo-router'
+import { type Href, useRouter } from 'expo-router'
 import { useEffect, useMemo, useState } from 'react'
 import { AccessibilityInfo, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { type ConnectOutcome, connectChurch, type SignInOutcome, signIn } from '../src/api/sign-in'
-import { useSyncAccountConnected } from '../src/sync-account-connected'
+import { clearSyncAccountConnected, useSyncAccountConnected } from '../src/sync-account-connected'
 import type { ThemeTokens } from '../src/theme/theme'
 import { useTheme } from '../src/theme/use-theme'
 import { Button } from '../src/ui/button'
@@ -30,8 +30,9 @@ const SYNC_CONNECTED_TEXT =
 /**
  * The sign-in screen: the Planning Center sign-in first, and what came of it in plain words, then
  * always the email code sign-in for a person whose only login is Church Center, and the link to
- * connect the church's sync account. Back from a sync account connect that finished, it says so.
- * A finished sign-in saves the session, and the layout's guards then show the channels.
+ * connect the church's sync account. Back from a sync account connect that finished, it says so
+ * until the person starts another sign-in or connect. A finished sign-in saves the session, and
+ * the layout's guards then show the channels.
  */
 export default function SignIn() {
   const router = useRouter()
@@ -49,6 +50,7 @@ export default function SignIn() {
   }, [syncConnected])
 
   const run = async (flow: () => Promise<Outcome>) => {
+    clearSyncAccountConnected()
     setBusy(true)
     setOutcome(null)
     const result = await flow().catch((): Outcome => 'failed')
@@ -57,6 +59,10 @@ export default function SignIn() {
   }
   const start = () => run(signIn)
   const connect = () => run(connectChurch)
+  const open = (href: Href) => {
+    clearSyncAccountConnected()
+    router.navigate(href)
+  }
 
   return (
     <View style={styles.frame}>
@@ -78,13 +84,13 @@ export default function SignIn() {
             label="Sign in with an email code"
             variant="plain"
             disabled={busy}
-            onPress={() => router.navigate('/email-sign-in')}
+            onPress={() => open('/email-sign-in')}
           />
           <Button
             label="Connect your church's sync account"
             variant="plain"
             disabled={busy}
-            onPress={() => router.navigate('/connect')}
+            onPress={() => open('/connect')}
           />
         </View>
       </ScrollView>
