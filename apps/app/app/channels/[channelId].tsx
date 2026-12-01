@@ -55,7 +55,13 @@ import {
   renderChannelBubble,
   renderMessageMarks,
 } from '../../src/chat-bubbles'
-import { chatIcons, chatLabels, renderComposerNotice, SendOptions } from '../../src/chat-composer'
+import {
+  chatIcons,
+  chatLabels,
+  renderComposerNotice,
+  SendOptions,
+  sendButtonProps,
+} from '../../src/chat-composer'
 import { composerArea } from '../../src/composer-area'
 import { GifPicker } from '../../src/gif-picker'
 import { imagePickers } from '../../src/image-picker'
@@ -69,7 +75,6 @@ import {
 } from '../../src/mention-completion'
 import { noticeBanner } from '../../src/notice-banner'
 import { READ_MARKER_VIEWABILITY, type ReadMarks, readMarks } from '../../src/read-marker'
-import { sendButtonProps } from '../../src/send-button'
 import type { ThemeTokens } from '../../src/theme/theme'
 import { useTheme } from '../../src/theme/use-theme'
 import { Banner } from '../../src/ui/banner'
@@ -447,10 +452,10 @@ export default function ChannelScreen() {
     (props: SendProps<IMessage>) => (
       <Send
         {...props}
-        // Only when the field holds text, as in Messages: the library would otherwise force it on,
-        // since no recorder is installed. Hidden, it is hidden from screen readers too.
-        isSendButtonAlwaysVisible={false}
-        sendButtonProps={sendButtonProps(props.text)}
+        // Always shown, so the field keeps its place (phon#5). With nothing to send the library
+        // greys the circle, ignores a tap, and marks the button disabled for screen readers.
+        isSendButtonAlwaysVisible
+        sendButtonProps={sendButtonProps}
         onSend={(message, shouldResetInputToolbar) => {
           if (socket?.isOpen() !== true) {
             setStatus({ state: 'notice', text: 'Not connected. The message was not sent.' })

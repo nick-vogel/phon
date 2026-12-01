@@ -48,7 +48,7 @@ Phon does not copy: the per-role name colours, the flat list, or the dense type.
 
 Teaches: one rounded field with a plus button to its left for attachments, and a round send button inside the field that shows only when the field holds text. The send button is the one strong colour on the screen.
 
-Phon does not copy: the microphone button or the system blue. Phon keeps its GIF and Urgent controls (phon#15 keeps the "Search KLIPY" placeholder), and its send button uses the accent fill with the text colour on the fill, never white (phon#276).
+Phon does not copy: the microphone button, the system blue, or a send button that hides while the field is empty. Phon's send button always shows, and is greyed and disabled with nothing to send, so the field keeps its place (phon#5). Phon keeps its GIF and Urgent controls (phon#15 keeps the "Search KLIPY" placeholder), and its send button uses the accent fill with the text colour on the fill, never white (phon#276).
 
 ### slack-composer-light.png
 
