@@ -174,6 +174,14 @@ The server's tests run inside Cloudflare's Vitest integration (`@cloudflare/vite
 
 The tests run against a test entry, `apps/server/test/support/test-worker.ts`, which accepts seeded test identities and has a seed route. The deployed entry, `apps/server/src/index.ts`, has neither. The sign-in, connect and roster sync tests drive the deployed entry against a fake Planning Center, `apps/server/test/support/planning-center.ts`, fake Services and Groups APIs, `apps/server/test/support/services.ts` and `apps/server/test/support/groups.ts`, which page and throttle the same way through `apps/server/test/support/json-api.ts`, and a fake People API for birthdate reads and writes, `apps/server/test/support/people.ts`. The GIF search tests run against a fake KLIPY, `apps/server/test/support/klipy.ts`, which records every search's query. The roster sync tests run the deployed entry's `scheduled` handler, and assert only on what people can list and open afterwards and on the recorded Planning Center calls. In the fakes and the seed, a person whose fixture names no birthdate has an adult's (`ADULT_BIRTHDATE` in `apps/server/test/support/people.ts`), and `null` is none on file.
 
+The app has two kinds of test, and `pnpm test` runs both. Its plain functions are tested with `node --test`, from `apps/app/test/*.test.ts`. Its router tests run in Jest with the `jest-expo` preset, from `apps/app/test/router/*.test.tsx`: each one starts the real root layout and the real screens with `renderRouter` from `expo-router/testing-library`, through `startApp` in `apps/app/test/router/start-app.ts`, and finds what a person would see. They fake only what the layout and the screens call, all in `apps/app/test/router/fakes.ts`: the device's secure store (empty, so the app starts signed out), the push module, the server (`fetch`, which answers only the routes a test gives it) and the Planning Center auth session. To run the router tests alone:
+
+```sh
+pnpm --filter @phon/app exec jest
+```
+
+The router tests cannot observe a real Planning Center auth session, the Expo development client or a release build. A walk in the Simulator on a development build covers those.
+
 ## License
 
 Phon is source-available under the Functional Source License, version 1.1, with Apache 2.0 as its future license (FSL-1.1-ALv2). The full terms are in [LICENSE.md](LICENSE.md). Copyright 2026 NLVogel, LLC.
