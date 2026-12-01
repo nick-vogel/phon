@@ -1,8 +1,9 @@
 import { useRouter } from 'expo-router'
-import { useMemo, useState } from 'react'
-import { ScrollView, StyleSheet, Text, View } from 'react-native'
+import { useEffect, useMemo, useState } from 'react'
+import { AccessibilityInfo, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { type ConnectOutcome, connectChurch, type SignInOutcome, signIn } from '../src/api/sign-in'
+import { useSyncAccountConnected } from '../src/sync-account-connected'
 import type { ThemeTokens } from '../src/theme/theme'
 import { useTheme } from '../src/theme/use-theme'
 import { Button } from '../src/ui/button'
@@ -22,11 +23,15 @@ const OUTCOME_TEXT: Record<Exclude<Outcome, 'signed-in'>, string> = {
   failed: 'Could not sign in. Please try again.',
 }
 
+/** What the screen says when the sync account screen returns after a connect that finished. */
+const SYNC_CONNECTED_TEXT =
+  'The sync account is connected. Your volunteers can sign in after the next roster sync, within 15 minutes.'
+
 /**
  * The sign-in screen: the Planning Center sign-in first, and what came of it in plain words, then
  * always the email code sign-in for a person whose only login is Church Center, and the link to
- * connect the church's sync account. A finished sign-in saves the session, and the layout's guards
- * then show the channels.
+ * connect the church's sync account. Back from a sync account connect that finished, it says so.
+ * A finished sign-in saves the session, and the layout's guards then show the channels.
  */
 export default function SignIn() {
   const router = useRouter()
@@ -35,6 +40,13 @@ export default function SignIn() {
   const styles = useMemo(() => stylesFor(tokens, { top, bottom }), [tokens, top, bottom])
   const [busy, setBusy] = useState(false)
   const [outcome, setOutcome] = useState<Outcome | null>(null)
+  const syncConnected = useSyncAccountConnected()
+
+  // Announced, not an `accessibilityLiveRegion`: React Native 0.88.1 reads a live region on
+  // Android only (`ViewAccessibility.js`), and VoiceOver has to hear the line too.
+  useEffect(() => {
+    if (syncConnected) AccessibilityInfo.announceForAccessibility(SYNC_CONNECTED_TEXT)
+  }, [syncConnected])
 
   const run = async (flow: () => Promise<Outcome>) => {
     setBusy(true)
@@ -54,6 +66,7 @@ export default function SignIn() {
             Phon
           </Text>
           <Text style={styles.lead}>Your church team chat</Text>
+          {syncConnected && <Text style={styles.outcome}>{SYNC_CONNECTED_TEXT}</Text>}
           <Button label="Sign in with Planning Center" busy={busy} onPress={start} />
           {outcome !== null && outcome !== 'signed-in' && (
             <Text style={styles.outcome}>{OUTCOME_TEXT[outcome]}</Text>
