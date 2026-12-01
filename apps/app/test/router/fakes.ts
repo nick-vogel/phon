@@ -154,13 +154,15 @@ export async function openLink(url: string): Promise<void> {
 let mockAlertAnswer: string | null = null
 
 /**
- * Sets the button the person taps on the next alerts, by its text. Until a test says otherwise,
- * the person taps none, as when the alert is dismissed.
+ * Sets the button the person taps on the next alert, by its text. After that alert, and until a
+ * test says otherwise, the person taps none, as when the alert is dismissed.
  */
 export function alertAnswers(buttonText: string): void {
   mockAlertAnswer = buttonText
 }
 
 jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons?: AlertButton[]) => {
-  buttons?.find((button) => button.text === mockAlertAnswer)?.onPress?.()
+  const answer = mockAlertAnswer
+  mockAlertAnswer = null
+  buttons?.find((button) => button.text === answer)?.onPress?.()
 })

@@ -28,8 +28,8 @@ export default function RootLayout() {
   const urgentSetup = useUrgentSetup()
   const ready = sawNotice && urgentSetup.loaded && urgentSetup.seen
   // A signed-out person on a signed-in screen goes to sign-in, at a start and at a sign-out. With
-  // no `redirectTo`, Expo Router 58.0.31 sends them to the first open screen in file order, the
-  // sync account screen (phon#3). It sits on each group rather than on one outer `signedIn` group:
+  // no `redirectTo`, Expo Router 58.0.31 sends them to the first open screen in its own sort order
+  // of the routes (`sortRoutesWithInitial`), which puts the sync account screen first (phon#3). It sits on each group rather than on one outer `signedIn` group:
   // in 58.0.31 the innermost failing guard picks the redirect, though the docs say the outermost.
   // Signed in, the default stays, and opens the oversight notice or the urgent setup screen.
   const signedOutRedirect = signedIn ? undefined : '/sign-in'

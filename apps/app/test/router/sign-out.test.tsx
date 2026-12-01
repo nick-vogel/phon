@@ -3,6 +3,7 @@ import { fireEvent, screen } from 'expo-router/testing-library'
 import { act } from 'react'
 import { alertAnswers, answerServer, planningCenterAnswers } from './fakes'
 import { startApp } from './start-app'
+import { findSignInButton, openSyncAccountScreen } from './steps'
 
 // What this test cannot observe, and the Simulator walk that covers it: see `startApp`.
 
@@ -11,23 +12,18 @@ import { startApp } from './start-app'
 // the sign-in screen, so this member opened it there and came back before signing in.
 test('a member who opened the sync account screen before signing in lands on the sign-in screen after signing out', async () => {
   await startApp({ initialUrl: '/sign-in' })
-  await fireEvent.press(
-    await screen.findByRole('button', { name: "Connect your church's sync account" }),
-  )
-  await screen.findByRole('button', { name: 'Connect the sync account' })
+  await openSyncAccountScreen()
   await act(async () => router.back())
 
   planningCenterAnswers('approve')
   answerServer('POST', '/auth/session', { status: 200, body: { token: 'test-session' } })
   answerServer('GET', '/me/oversight-notice', { status: 200, body: { seen: true } })
-  await fireEvent.press(await screen.findByRole('button', { name: 'Sign in with Planning Center' }))
+  await fireEvent.press(await findSignInButton())
   await fireEvent.press(await screen.findByRole('button', { name: 'Done' }))
   await fireEvent.press(await screen.findByRole('button', { name: 'Settings' }))
 
   alertAnswers('Sign out')
   await fireEvent.press(await screen.findByRole('button', { name: 'Sign out' }))
 
-  expect(
-    await screen.findByRole('button', { name: 'Sign in with Planning Center' }),
-  ).toBeOnTheScreen()
+  expect(await findSignInButton()).toBeOnTheScreen()
 })

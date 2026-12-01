@@ -8,11 +8,18 @@ import type { NativeIntent } from 'expo-router'
 const AUTH_RETURN_ROUTES = new Set(['sign-in', 'connect'])
 
 /**
+ * The routes a cold start never opens as the stack's root: the auth session returns, and the email
+ * code sign-in screen, which only ever opens on top of the sign-in screen so its Back leads there.
+ */
+const SIGN_IN_FIRST_ROUTES = new Set([...AUTH_RETURN_ROUTES, 'email-sign-in'])
+
+/**
  * Rewrites each link before the router acts on it, without reading the session: this runs
  * outside the app's React tree. While the app runs, an auth session's return leaves the router
- * where it is. A cold start on one opens the sign-in screen; a signed-in person's guards then send
- * them on to their channels. Every other link passes through, and the layout's guards send a
- * signed-out start on a screen they may not open to the sign-in screen.
+ * where it is. A cold start on one, or on the email code sign-in screen, opens the sign-in screen;
+ * a signed-in person's guards then send them on to their channels. Every other link passes
+ * through, and the layout's guards send a signed-out start on a screen they may not open to the
+ * sign-in screen.
  *
  * Expo Router (58.0.31) hands this the full URL on a phone, such as `phon://connect?code=…`, and
  * a path such as `/connect` under `renderRouter`. It calls this with `initial: true` for the link
@@ -23,8 +30,9 @@ export const redirectSystemPath: NonNullable<NativeIntent['redirectSystemPath']>
   initial,
 }) => {
   try {
-    if (!AUTH_RETURN_ROUTES.has(routeOf(path))) return path
-    return initial ? '/sign-in' : null
+    const route = routeOf(path)
+    if (initial) return SIGN_IN_FIRST_ROUTES.has(route) ? '/sign-in' : path
+    return AUTH_RETURN_ROUTES.has(route) ? null : path
   } catch (error) {
     // Expo Router's docs warn that a throw here can crash the app, and that `path` may be
     // neither a path nor a URL. The root path is safe: the layout's guards decide from there.
