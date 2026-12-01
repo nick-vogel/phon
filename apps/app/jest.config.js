@@ -7,7 +7,7 @@
 module.exports = {
   preset: 'jest-expo',
   testMatch: ['<rootDir>/test/router/**/*.test.tsx'],
-  setupFiles: ['<rootDir>/test/router/native-modules.ts'],
+  setupFiles: ['<rootDir>/test/router/native-modules.ts', '<rootDir>/test/router/fakes.ts'],
   moduleNameMapper: {
     // lucide-react-native 1.77's `exports` sends the `react-native` condition to an ES module
     // build (`.mjs`), which the preset's transform (`.js`, `.jsx`, `.ts`, `.tsx`) leaves as it
