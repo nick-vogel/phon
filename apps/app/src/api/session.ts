@@ -8,7 +8,8 @@ import { useSyncExternalStore } from 'react'
  * and in memory. `loadSession()` reads it once at startup; after that every read is synchronous.
  */
 
-const STORAGE_KEY = 'phon.session'
+/** The secure storage key the session token is kept under. */
+export const SESSION_STORAGE_KEY = 'phon.session'
 
 export interface SessionState {
   /** False until the stored session has been read at startup. */
@@ -28,7 +29,7 @@ function set(next: SessionState): void {
 /** Reads the stored session once. A store that cannot be read counts as signed out. */
 export function loadSession(): Promise<void> {
   if (loading === null) {
-    loading = SecureStore.getItemAsync(STORAGE_KEY)
+    loading = SecureStore.getItemAsync(SESSION_STORAGE_KEY)
       .catch(() => null)
       .then((stored) => {
         // A sign-in that finished while the store was being read wins over what was stored.
@@ -42,7 +43,7 @@ export function loadSession(): Promise<void> {
 /** Keeps a new session, in memory now and in secure storage. */
 export async function saveSession(token: string): Promise<void> {
   set({ loaded: true, token })
-  await SecureStore.setItemAsync(STORAGE_KEY, token)
+  await SecureStore.setItemAsync(SESSION_STORAGE_KEY, token)
 }
 
 /**
@@ -52,7 +53,7 @@ export async function saveSession(token: string): Promise<void> {
 export async function clearSession(token?: string): Promise<void> {
   if (token !== undefined && token !== state.token) return
   set({ loaded: true, token: null })
-  await SecureStore.deleteItemAsync(STORAGE_KEY)
+  await SecureStore.deleteItemAsync(SESSION_STORAGE_KEY)
 }
 
 /** Calls `listener` whenever the session changes. Returns the unsubscribe. */

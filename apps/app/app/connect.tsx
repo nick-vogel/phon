@@ -1,18 +1,22 @@
+import { useRouter } from 'expo-router'
 import { useMemo, useState } from 'react'
 import { ScrollView, StyleSheet, Text } from 'react-native'
 import { connectSyncAccount } from '../src/api/sign-in'
 import type { SyncConnectOutcome } from '../src/api/sync-account'
+import { showSyncAccountConnected } from '../src/sync-account-connected'
 import type { ThemeTokens } from '../src/theme/theme'
 import { useTheme } from '../src/theme/use-theme'
 import { Button } from '../src/ui/button'
 import { ONE_TIME_SCREEN_COLOURS } from '../src/ui/screen-colours'
+import { useAnnounced } from '../src/use-announced'
 
 type Outcome = SyncConnectOutcome | 'cancelled'
 
-/** What the screen says after a connect, in plain words. */
-const OUTCOME_TEXT: Record<Outcome, string> = {
-  connected:
-    "The sync account is connected. Phon reads your church's teams from Planning Center on its next roster sync, within 15 minutes, and your volunteers can sign in after that.",
+/** The endings that keep the person on this screen. */
+type Refusal = Exclude<Outcome, 'connected'>
+
+/** What the screen says after a connect that did not finish, in plain words. */
+const OUTCOME_TEXT: Record<Refusal, string> = {
   'not-administrator':
     'That Planning Center account is not an organization administrator. Only an organization administrator can connect the sync account.',
   cancelled: 'Connecting was cancelled.',
@@ -21,20 +25,29 @@ const OUTCOME_TEXT: Record<Outcome, string> = {
 
 /**
  * The screen that connects the church's sync account, reachable signed out: nobody is known to
- * Phon before the first roster sync. It plays the Planning Center connect flow and says what came
- * of it. It saves no session, because the sync account is the church's, not a person who chats.
+ * Phon before the first roster sync. It plays the Planning Center connect flow. A connect that
+ * finishes returns to the sign-in screen, which says so; any other ending stays here and says what
+ * came of it. It saves no session, because the sync account is the church's, not a person who chats.
  */
 export default function Connect() {
+  const router = useRouter()
   const { tokens } = useTheme()
   const styles = useMemo(() => stylesFor(tokens), [tokens])
   const [busy, setBusy] = useState(false)
-  const [outcome, setOutcome] = useState<Outcome | null>(null)
+  const [outcome, setOutcome] = useState<Refusal | null>(null)
+  useAnnounced(outcome === null ? null : OUTCOME_TEXT[outcome])
 
   const connect = async () => {
     setBusy(true)
     setOutcome(null)
-    setOutcome(await connectSyncAccount().catch((): Outcome => 'failed'))
+    const result = await connectSyncAccount().catch((): Outcome => 'failed')
     setBusy(false)
+    if (result === 'connected') {
+      showSyncAccountConnected()
+      router.dismissTo('/sign-in')
+    } else {
+      setOutcome(result)
+    }
   }
 
   return (
@@ -61,11 +74,7 @@ export default function Connect() {
         asks.
       </Text>
       <Button label="Connect the sync account" busy={busy} onPress={connect} />
-      {outcome !== null && (
-        <Text style={styles.outcome} accessibilityLiveRegion="polite">
-          {OUTCOME_TEXT[outcome]}
-        </Text>
-      )}
+      {outcome !== null && <Text style={styles.outcome}>{OUTCOME_TEXT[outcome]}</Text>}
     </ScrollView>
   )
 }
