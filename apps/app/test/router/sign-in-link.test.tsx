@@ -1,5 +1,5 @@
-import { screen } from 'expo-router/testing-library'
 import { startApp } from './start-app'
+import { findSignInButton } from './steps'
 
 // What this test cannot observe, and the Simulator walk that covers it: see `startApp`.
 
@@ -7,7 +7,5 @@ import { startApp } from './start-app'
 test('a signed-out person who opens the sign-in path sees the sign-in screen', async () => {
   await startApp({ initialUrl: '/sign-in' })
 
-  expect(
-    await screen.findByRole('button', { name: 'Sign in with Planning Center' }),
-  ).toBeOnTheScreen()
+  expect(await findSignInButton()).toBeOnTheScreen()
 })

@@ -1,5 +1,8 @@
 import Constants, { ExecutionEnvironment } from 'expo-constants'
+import type * as ExpoLinking from 'expo-linking'
 import type * as WebBrowser from 'expo-web-browser'
+import { act } from 'react'
+import { Alert, type AlertButton } from 'react-native'
 import { SESSION_STORAGE_KEY } from '../../src/api/session'
 
 /**
@@ -14,7 +17,9 @@ import { SESSION_STORAGE_KEY } from '../../src/api/session'
  * - the server: the global `fetch`, answering only the routes a test gave it. Two paths to the
  *   server do not go through it: photo uploads, which use `expo/fetch`, and the channel's
  *   WebSocket. A test that reaches either fakes it first;
- * - Planning Center's auth session: `WebBrowser.openAuthSessionAsync`, answering as a test said.
+ * - Planning Center's auth session: `WebBrowser.openAuthSessionAsync`, answering as a test said;
+ * - links that reach the running app: expo-linking's `url` event, which `openLink` sends;
+ * - the native alert: `Alert.alert`, which taps the button a test named.
  *
  * Jest gives each test file a fresh module registry, so each file starts with an empty store and
  * the app's module state unread. Within a file the app's module state carries from one test to
@@ -118,4 +123,46 @@ jest.mock('expo-web-browser', () => {
       return { type: 'success', url: `${returnUrl}?code=test-code&state=${state}` }
     },
   }
+})
+
+type UrlListener = (event: { url: string }) => void | Promise<void>
+
+const urlListeners = new Set<UrlListener>()
+
+/**
+ * Lets links reach the running app. `expo-router/testing-library` mocks expo-linking with an
+ * `addEventListener` that drops every listener, and it registers that mock only when a test file
+ * imports it, after this file runs, so `startApp` calls this before each render. It replaces the
+ * one function on the mock, and the router's own `url` subscription, which runs
+ * `app/+native-intent`'s `redirectSystemPath` with `initial: false`, then hears `openLink`.
+ */
+export function hearLinks(): void {
+  const linkingMock = jest.requireMock<typeof ExpoLinking>('expo-linking')
+  linkingMock.addEventListener = ((_type: 'url', listener: UrlListener) => {
+    urlListeners.add(listener)
+    return { remove: () => urlListeners.delete(listener) }
+  }) as typeof ExpoLinking.addEventListener
+}
+
+/** Opens `url` while the app runs, as the phone does when a link or an auth session returns. */
+export async function openLink(url: string): Promise<void> {
+  await act(async () => {
+    for (const listener of urlListeners) await listener({ url })
+  })
+}
+
+let mockAlertAnswer: string | null = null
+
+/**
+ * Sets the button the person taps on the next alert, by its text. After that alert, and until a
+ * test says otherwise, the person taps none, as when the alert is dismissed.
+ */
+export function alertAnswers(buttonText: string): void {
+  mockAlertAnswer = buttonText
+}
+
+jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons?: AlertButton[]) => {
+  const answer = mockAlertAnswer
+  mockAlertAnswer = null
+  buttons?.find((button) => button.text === answer)?.onPress?.()
 })
