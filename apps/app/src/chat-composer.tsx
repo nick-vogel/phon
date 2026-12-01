@@ -3,6 +3,7 @@ import type {
   ChatLabels,
   IMessage,
   InputToolbarProps,
+  SendProps,
 } from '@kesha-antonov/react-native-chat'
 import {
   ArrowUp,
@@ -45,6 +46,11 @@ export const chatIcons: ChatIcons = {
 export const chatLabels: Partial<ChatLabels> = {
   attachButton: 'Add a photo',
   emojiButton: 'Add a GIF',
+}
+
+/** Labelled "Send", since the library fixes the send button's label at "send" otherwise. */
+export const sendButtonProps: SendProps<IMessage>['sendButtonProps'] = {
+  accessibilityLabel: 'Send',
 }
 
 type NoticeArea = Exclude<ComposerArea, { kind: 'compose' }>
