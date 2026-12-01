@@ -1,12 +1,14 @@
-import { useRouter } from 'expo-router'
-import { useMemo, useState } from 'react'
+import { type Href, useRouter } from 'expo-router'
+import { useEffect, useMemo, useState } from 'react'
 import { ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { type ConnectOutcome, connectChurch, type SignInOutcome, signIn } from '../src/api/sign-in'
+import { clearSyncAccountConnected, useSyncAccountConnected } from '../src/sync-account-connected'
 import type { ThemeTokens } from '../src/theme/theme'
 import { useTheme } from '../src/theme/use-theme'
 import { Button } from '../src/ui/button'
 import { headerlessPadding, type VerticalInsets } from '../src/ui/screen-padding'
+import { useAnnounced } from '../src/use-announced'
 
 type Outcome = SignInOutcome | ConnectOutcome
 
@@ -22,6 +24,10 @@ const OUTCOME_TEXT: Record<Exclude<Outcome, 'signed-in'>, string> = {
   failed: 'Could not sign in. Please try again.',
 }
 
+/** What the screen says when the sync account screen returns after a connect that finished. */
+const SYNC_CONNECTED_TEXT =
+  'The sync account is connected. Your volunteers can sign in after the next roster sync, within 15 minutes.'
+
 /**
  * The sign-in screen: the Planning Center sign-in first, and what came of it in plain words, then
  * always the email code sign-in for a person whose only login is Church Center. At the bottom, in
@@ -29,6 +35,8 @@ const OUTCOME_TEXT: Record<Exclude<Outcome, 'signed-in'>, string> = {
  * that says who they are for: connect the church, which names its first admin even when the roster
  * sync already knows them as a member (phon#4), then connect the church's sync account. A finished
  * sign-in or church connect saves the session, and the layout's guards then show the channels.
+ * Back from a sync account connect that finished, it says so in place of any earlier outcome,
+ * until the person starts another sign-in or connect.
  */
 export default function SignIn() {
   const router = useRouter()
@@ -37,8 +45,19 @@ export default function SignIn() {
   const styles = useMemo(() => stylesFor(tokens, { top, bottom }), [tokens, top, bottom])
   const [busy, setBusy] = useState(false)
   const [outcome, setOutcome] = useState<Outcome | null>(null)
+  const syncConnected = useSyncAccountConnected()
+
+  const outcomeText = outcome === null || outcome === 'signed-in' ? null : OUTCOME_TEXT[outcome]
+  useAnnounced(syncConnected ? SYNC_CONNECTED_TEXT : null)
+  useAnnounced(outcomeText)
+
+  // The connect that finished is the newest result, so an earlier outcome does not sit beside it.
+  useEffect(() => {
+    if (syncConnected) setOutcome(null)
+  }, [syncConnected])
 
   const run = async (flow: () => Promise<Outcome>) => {
+    clearSyncAccountConnected()
     setBusy(true)
     setOutcome(null)
     const result = await flow().catch((): Outcome => 'failed')
@@ -47,6 +66,10 @@ export default function SignIn() {
   }
   const start = () => run(signIn)
   const connect = () => run(connectChurch)
+  const navigateClearingSyncLine = (href: Href) => {
+    clearSyncAccountConnected()
+    router.navigate(href)
+  }
 
   return (
     <View style={styles.frame}>
@@ -56,15 +79,14 @@ export default function SignIn() {
             Phon
           </Text>
           <Text style={styles.lead}>Your church team chat</Text>
+          {syncConnected && <Text style={styles.outcome}>{SYNC_CONNECTED_TEXT}</Text>}
           <Button label="Sign in with Planning Center" busy={busy} onPress={start} />
-          {outcome !== null && outcome !== 'signed-in' && (
-            <Text style={styles.outcome}>{OUTCOME_TEXT[outcome]}</Text>
-          )}
+          {outcomeText !== null && <Text style={styles.outcome}>{outcomeText}</Text>}
           <Button
             label="Sign in with an email code"
             variant="plain"
             disabled={busy}
-            onPress={() => router.navigate('/email-sign-in')}
+            onPress={() => navigateClearingSyncLine('/email-sign-in')}
           />
           <View style={styles.setup}>
             <Text style={styles.setupNote}>
@@ -75,7 +97,7 @@ export default function SignIn() {
               label="Connect your church's sync account"
               variant="plain"
               disabled={busy}
-              onPress={() => router.navigate('/connect')}
+              onPress={() => navigateClearingSyncLine('/connect')}
             />
           </View>
         </View>
@@ -86,8 +108,8 @@ export default function SignIn() {
 
 /**
  * The screen scrolls, so at the largest text size the outcome, the setup note and the links are
- * never cut off; at the default size its column sits in the middle. The screen has no header, so it keeps
- * itself out of the status bar and the home indicator.
+ * never cut off; at the default size its column sits in the middle. The screen has no header, so
+ * it keeps itself out of the status bar and the home indicator.
  */
 function stylesFor(tokens: ThemeTokens, insets: VerticalInsets) {
   const padding = headerlessPadding(tokens.spacing.xl, insets)
