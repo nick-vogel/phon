@@ -1,12 +1,7 @@
 import { screen } from 'expo-router/testing-library'
 import { startApp } from './start-app'
 
-/*
- * What this harness cannot observe: a real ASWebAuthenticationSession, the Expo development
- * client, and a release build. The Simulator walk on a development build pointed at the
- * production Worker covers them: connect the sync account, cold start, sign out, connect the
- * church (phon#7).
- */
+// What this test cannot observe, and the Simulator walk that covers it: see `startApp`.
 
 // The layout guards `sign-in` with `!signedIn`, so with no stored session its path is open.
 test('a signed-out person who opens the sign-in path sees the sign-in screen', async () => {

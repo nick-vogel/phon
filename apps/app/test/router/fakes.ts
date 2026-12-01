@@ -1,5 +1,6 @@
 import Constants, { ExecutionEnvironment } from 'expo-constants'
 import type * as WebBrowser from 'expo-web-browser'
+import { SESSION_STORAGE_KEY } from '../../src/api/session'
 
 /**
  * The fakes every router test runs on, registered once for every test file by Jest's
@@ -10,7 +11,9 @@ import type * as WebBrowser from 'expo-web-browser'
  * - the device's secure store, which holds the stored session, the appearance choice and the
  *   urgent setup answer: an in-memory store that starts empty, so the app starts signed out;
  * - the app's push module, whose import already reaches the native notifications module;
- * - the server: `fetch`, answering only the routes a test gave it;
+ * - the server: the global `fetch`, answering only the routes a test gave it. Two paths to the
+ *   server do not go through it: photo uploads, which use `expo/fetch`, and the channel's
+ *   WebSocket. A test that reaches either fakes it first;
  * - Planning Center's auth session: `WebBrowser.openAuthSessionAsync`, answering as a test said.
  *
  * Jest gives each test file a fresh module registry, so each file starts with an empty store and
@@ -33,8 +36,7 @@ jest.mock('expo-secure-store', () => ({
 
 /** Stores a session token on the fake device, as a sign-in on an earlier launch left it. */
 export function storeSession(token: string): void {
-  // The key `src/api/session.ts` keeps the session under.
-  mockSecureStore.set('phon.session', token)
+  mockSecureStore.set(SESSION_STORAGE_KEY, token)
 }
 
 jest.mock('../../src/push', () => ({
@@ -62,15 +64,19 @@ const serverAnswers = new Map<string, ServerAnswer>()
  * app's own failure state rather than as a made-up answer.
  */
 export function answerServer(method: string, path: string, answer: ServerAnswer): void {
+  // `new Response` throws on a body with a null-body status, and the app would then report a
+  // network failure, hiding the mistake in the test.
+  if (answer.body !== undefined && [204, 205, 304].includes(answer.status)) {
+    throw new Error(`A ${answer.status} answer to ${method} ${path} carries no body`)
+  }
   serverAnswers.set(`${method} ${path}`, answer)
 }
 
 globalThis.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url)
+  const method = init?.method ?? (input instanceof Request ? input.method : 'GET')
   const answer =
-    url.origin === SERVER_ORIGIN
-      ? serverAnswers.get(`${init?.method ?? 'GET'} ${url.pathname}`)
-      : undefined
+    url.origin === SERVER_ORIGIN ? serverAnswers.get(`${method} ${url.pathname}`) : undefined
   if (answer === undefined) throw new TypeError(`Network request failed: ${url.href}`)
   return new Response(answer.body === undefined ? null : JSON.stringify(answer.body), {
     status: answer.status,
