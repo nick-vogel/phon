@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { type RenderRouterOptions, renderRouter } from 'expo-router/testing-library'
+import { hearLinks } from './fakes'
 
 const APP_DIRECTORY = path.resolve(__dirname, '../../app')
 
@@ -16,9 +17,10 @@ const APP_DIRECTORY = path.resolve(__dirname, '../../app')
  * `/connect`. `renderRouter` reads a full URL such as `phon://connect` as host `connect` with an
  * empty path, so it starts at the root and never calls `app/+native-intent`'s
  * `redirectSystemPath`; a path reaches it, with `initial: true` (expo-router 58.0.31, tried
- * 2026-11-30). A phone hands `redirectSystemPath` the full URL, which only a direct test of that
- * function covers.
+ * 2026-11-30). A phone hands `redirectSystemPath` the full URL, which `test/native-intent.test.ts`
+ * covers.
  */
 export function startApp(options?: RenderRouterOptions) {
+  hearLinks()
   return renderRouter(APP_DIRECTORY, options)
 }
