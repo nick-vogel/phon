@@ -1,16 +1,16 @@
 import { fireEvent, screen } from 'expo-router/testing-library'
 import { answerServer, planningCenterAnswers } from './fakes'
-import { readingOrder } from './reading-order'
+import { insideScrollView, readingOrder } from './reading-order'
 import { startApp } from './start-app'
+import { findSignInButton } from './steps'
 
-// What these tests cannot observe, and the Simulator walk that covers it: see `startApp`. They
-// start at the sign-in path, so they hold whichever screen a signed-out start at `/` opens (phon#3).
+// What these tests cannot observe, and the Simulator walk that covers it: see `startApp`.
 
 const SETUP_NOTE = 'Setting up Phon for your church? A Planning Center administrator starts here.'
 
 test('before any sign-in, the sign-in screen ends with the setup note, then "Connect your church", then the sync account', async () => {
   await startApp({ initialUrl: '/sign-in' })
-  await screen.findByRole('button', { name: 'Sign in with Planning Center' })
+  await findSignInButton()
 
   expect(readingOrder().slice(-4)).toEqual([
     'Sign in with an email code',
@@ -37,7 +37,7 @@ test('the setup note and buttons scroll with the sign-in screen and grow with th
   expect(note.props.allowFontScaling).not.toBe(false)
 })
 
-test('a church connect by a person who is not a Planning Center administrator says only an administrator can connect it', async () => {
+test('before any sign-in, "Connect your church" is offered, and a connect by a person who is not a Planning Center administrator says only an administrator can connect it', async () => {
   answerServer('POST', '/auth/connect', { status: 403, body: { problem: 'not-administrator' } })
   planningCenterAnswers('approve')
   await startApp({ initialUrl: '/sign-in' })
@@ -51,7 +51,7 @@ test('a church connect by a person who is not a Planning Center administrator sa
   ).toBeOnTheScreen()
 })
 
-test('a church connect for a church that already has an admin says to ask one of its admins', async () => {
+test('before any sign-in, "Connect your church" is offered, and a connect for a church that already has an admin says to ask one of its admins', async () => {
   answerServer('POST', '/auth/connect', { status: 409, body: { problem: 'already-connected' } })
   planningCenterAnswers('approve')
   await startApp({ initialUrl: '/sign-in' })
@@ -64,10 +64,3 @@ test('a church connect for a church that already has an admin says to ask one of
     ),
   ).toBeOnTheScreen()
 })
-
-function insideScrollView(element: NonNullable<typeof screen.root>): boolean {
-  for (let at = element.parent; at !== null; at = at.parent) {
-    if (at.type === 'RCTScrollView') return true
-  }
-  return false
-}

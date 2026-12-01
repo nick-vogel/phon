@@ -85,12 +85,17 @@ export default function SignIn() {
 }
 
 /**
- * The screen scrolls, so at the largest text size the outcome and the links below it are never cut
- * off; at the default size its column sits in the middle. The screen has no header, so it keeps
+ * The screen scrolls, so at the largest text size the outcome, the setup note and the links are
+ * never cut off; at the default size its column sits in the middle. The screen has no header, so it keeps
  * itself out of the status bar and the home indicator.
  */
 function stylesFor(tokens: ThemeTokens, insets: VerticalInsets) {
   const padding = headerlessPadding(tokens.spacing.xl, insets)
+  const outcome = {
+    color: tokens.foreground,
+    fontSize: tokens.type.subheadline,
+    textAlign: 'center',
+  } as const
   return StyleSheet.create({
     frame: { flex: 1, backgroundColor: tokens.background, ...padding.frame },
     screen: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', ...padding.content },
@@ -107,16 +112,8 @@ function stylesFor(tokens: ThemeTokens, insets: VerticalInsets) {
       textAlign: 'center',
       marginBottom: tokens.spacing.lg,
     },
-    outcome: {
-      color: tokens.foreground,
-      fontSize: tokens.type.subheadline,
-      textAlign: 'center',
-    },
+    outcome,
     setup: { gap: tokens.spacing.sm, marginTop: tokens.spacing.lg },
-    setupNote: {
-      color: tokens.mutedForeground,
-      fontSize: tokens.type.subheadline,
-      textAlign: 'center',
-    },
+    setupNote: { ...outcome, color: tokens.mutedForeground },
   })
 }

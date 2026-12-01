@@ -1,6 +1,6 @@
 import { isHiddenFromAccessibility, screen } from 'expo-router/testing-library'
 
-type HostElement = NonNullable<typeof screen.root>
+export type HostElement = NonNullable<typeof screen.root>
 
 /**
  * The names of the screen's accessibility elements in the order the app renders them: a control
@@ -24,6 +24,14 @@ export function readingOrder(): string[] {
   }
   if (screen.root !== null) visit(screen.root)
   return names
+}
+
+/** Whether `element` sits inside a scroll view, so the screen never cuts it off. */
+export function insideScrollView(element: HostElement): boolean {
+  for (let at = element.parent; at !== null; at = at.parent) {
+    if (at.type === 'RCTScrollView') return true
+  }
+  return false
 }
 
 function textOf(element: HostElement): string {
