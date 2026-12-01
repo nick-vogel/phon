@@ -21,7 +21,7 @@ const MEMBER: Member = {
 }
 
 const CHANNELS: ChannelList = {
-  channels: [{ id: 'channel-1', name: 'Welcome', kind: 'general', canPost: true }],
+  channels: [{ id: 'channel-1', name: 'Welcome', kind: 'open', canPost: true }],
 }
 
 const HISTORY: ChannelHistory = { messages: [], authors: [] }
