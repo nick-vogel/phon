@@ -4,8 +4,18 @@
  *
  * @type {import('jest').Config}
  */
+const [nodeModules, ...presetIgnores] = require('jest-expo/jest-preset').transformIgnorePatterns
+
 module.exports = {
   preset: 'jest-expo',
+  // The chat library publishes ES modules only (7.2.0's `lib/`), and the preset leaves every
+  // package it does not name untransformed, so the channel screen could not load. This adds the
+  // library to the preset's list of packages to transform.
+  transformIgnorePatterns: [
+    nodeModules.replace('(?!(', '(?!(@kesha-antonov/react-native-chat|'),
+    ...presetIgnores,
+  ],
+  resolver: '<rootDir>/test/router/resolver.js',
   testMatch: ['<rootDir>/test/router/**/*.test.tsx'],
   setupFiles: ['<rootDir>/test/router/native-modules.ts', '<rootDir>/test/router/fakes.ts'],
   // `renderRouter` loads the app directory inside the first test of each worker, so on an empty
