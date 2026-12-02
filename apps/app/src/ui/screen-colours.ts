@@ -28,3 +28,11 @@ export const MENTION_LIST_COLOURS = {
   surface: 'background',
   name: 'foreground',
 } as const satisfies Record<string, keyof ColourTokens>
+
+/** The who-reacted sheet over the chat: its title, each emoji's heading and each name. */
+export const REACTORS_SHEET_COLOURS = {
+  surface: 'popover',
+  title: 'popoverForeground',
+  heading: 'popoverForeground',
+  name: 'popoverForeground',
+} as const satisfies Record<string, keyof ColourTokens>

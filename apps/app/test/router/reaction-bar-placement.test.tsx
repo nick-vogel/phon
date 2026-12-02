@@ -1,0 +1,198 @@
+import { act, screen } from 'expo-router/testing-library'
+import { useState } from 'react'
+import { DeviceEventEmitter, Dimensions, StyleSheet } from 'react-native'
+import type * as Reanimated from 'react-native-reanimated'
+import { longPressTheBubble, openChannelShowing, textFromGrace } from './bubble-gestures'
+import type { HostElement } from './reading-order'
+
+// What these tests cannot observe, and the Simulator walk that covers it: Jest reads the positions
+// the overlay hands its views, in window points, from a bubble frame the test makes up, so it
+// cannot see the bar drawn, its tail, or how it looks against a real header and real rows. The
+// walk long presses a one-line bubble in a channel and sees the bar sit just above it.
+
+// Gesture Handler's test environment check, as `double-tap.test.tsx` explains.
+jest.mock('react-native-gesture-handler/lib/module/utils', () => ({
+  ...jest.requireActual('react-native-gesture-handler/lib/module/utils'),
+  isTestEnv: () => true,
+}))
+
+/** The reaction bar's pill, 48 points tall (the chat library's `BAR_HEIGHT`, 7.2.0). */
+const BAR_HEIGHT = 48
+
+/** How long the lifted bubble waits before it measures the message again (`LiftedBubble`, 7.2.0). */
+const KEYBOARD_SETTLE_MS = 350
+
+/** How far from the bubble the bar may sit and still read as next to it, in points. */
+const NEXT_TO = 32
+
+/** A one-line bubble's frame in the window, as the library measures it on the UI thread. */
+type Frame = { pageX: number; pageY: number; width: number; height: number }
+
+// Reanimated's mock measures every view as an empty frame at the window's corner. The bubble the
+// long press measures answers with `frame` instead, as a phone's UI thread answers.
+const reanimated = jest.requireMock<typeof Reanimated>('react-native-reanimated')
+const measure = reanimated.measure
+function measureTheBubbleAs(frame: Frame): void {
+  ;(reanimated as { measure: unknown }).measure = () => ({ x: 0, y: 0, ...frame })
+}
+afterEach(() => {
+  ;(reanimated as { measure: unknown }).measure = measure
+})
+
+// Reanimated's mock (4.7.1) works an animated style out once, at render, so a shared value set
+// after the render never reaches the view; a phone's UI thread applies it at once. This style works
+// itself out each time it is read, so a test sees the popup's glide after the message.
+type StyleUpdater = () => Record<string, unknown>
+;(reanimated as { useAnimatedStyle: unknown }).useAnimatedStyle = (updater: StyleUpdater) =>
+  new Proxy(
+    {},
+    {
+      get: (_, key) => updater()[key as string],
+      has: (_, key) => key in updater(),
+      ownKeys: () => Reflect.ownKeys(updater()),
+      getOwnPropertyDescriptor: (_, key) => ({
+        value: updater()[key as string],
+        enumerable: true,
+        configurable: true,
+      }),
+    },
+  )
+
+// Reanimated's mock (4.7.1) makes a new shared value on every render, so the next render forgets a
+// value a press set; a phone keeps each one for the component's life.
+const makeSharedValue = reanimated.useSharedValue
+;(reanimated as { useSharedValue: unknown }).useSharedValue = (init: unknown) =>
+  useState(() => makeSharedValue(init))[0]
+
+/**
+ * Presses a button in the popup. On a phone the popup's `Modal` is its own window, but Jest draws
+ * it inside the lifted message's hidden row, whose `pointerEvents` of `none` stops
+ * `fireEvent.press`, so this calls the button's click handler itself.
+ */
+function pressInThePopup(button: HostElement): Promise<void> {
+  return act(async () => {
+    button.props.onClick({ nativeEvent: {} })
+  })
+}
+
+/**
+ * The `top` of the nearest element around `element` that the overlay places by its top-left
+ * corner, in window points, plus the `translateY` of each layer around it: the bar's pill around a
+ * reaction, the card around an action. The views inside them pin to their parent's far side, and
+ * the layers around them fill the window and glide the popup after the message.
+ */
+function placedTop(element: HostElement): number {
+  return placedFrame(element).top
+}
+
+function placedFrame(element: HostElement): { top: number; height: number } {
+  let current: HostElement | null = element
+  while (current !== null) {
+    const style = StyleSheet.flatten(current.props.style)
+    const isPlaced = typeof style?.left === 'number' && style.right === undefined
+    if (isPlaced && typeof style.top === 'number') {
+      const height = typeof style.height === 'number' ? style.height : 0
+      return { top: style.top + movedBy(current.parent), height }
+    }
+    current = current.parent
+  }
+  throw new Error('Nothing around the element is placed')
+}
+
+function movedBy(layer: HostElement | null): number {
+  if (layer === null) return 0
+  const { transform } = StyleSheet.flatten(layer.props.style) ?? {}
+  const steps: object[] = Array.isArray(transform) ? transform : []
+  const own = steps.reduce<number>(
+    (sum, step) =>
+      'translateY' in step && typeof step.translateY === 'number' ? sum + step.translateY : sum,
+    0,
+  )
+  return own + movedBy(layer.parent)
+}
+
+// The overlay used to put its top at the finger and the bar 54 points under that, so on a
+// one-line bubble the bar opened 40 points below the message, over the next ones. The bar sits
+// just above the bubble, and the menu below it, so neither covers the message.
+test('a long press on a one-line bubble opens the bar just above it and the menu below it', async () => {
+  await openChannelShowing(textFromGrace('This is a short message'))
+  await screen.findByText('This is a short message')
+  const bubble = { pageX: 205, pageY: 286, width: 188, height: 30 }
+  measureTheBubbleAs(bubble)
+
+  await longPressTheBubble({ absoluteX: 299, absoluteY: 301 })
+
+  const barTop = placedTop(await screen.findByRole('button', { name: '👍' }))
+  const barBottom = barTop + BAR_HEIGHT
+  expect(barBottom).toBeLessThanOrEqual(bubble.pageY)
+  expect(barBottom).toBeGreaterThanOrEqual(bubble.pageY - NEXT_TO)
+  const menuTop = placedTop(screen.getByRole('button', { name: 'Report' }))
+  expect(menuTop).toBeGreaterThanOrEqual(bubble.pageY + bubble.height)
+})
+
+test('with no room above the bubble, the bar opens just below it', async () => {
+  await openChannelShowing(textFromGrace('This is a short message'))
+  await screen.findByText('This is a short message')
+  const bubble = { pageX: 205, pageY: 60, width: 188, height: 30 }
+  measureTheBubbleAs(bubble)
+
+  await longPressTheBubble({ absoluteX: 299, absoluteY: 75 })
+
+  const barTop = placedTop(await screen.findByRole('button', { name: '👍' }))
+  const bubbleBottom = bubble.pageY + bubble.height
+  expect(barTop).toBeGreaterThanOrEqual(bubbleBottom)
+  expect(barTop).toBeLessThanOrEqual(bubbleBottom + NEXT_TO)
+})
+
+// Opened with no room above the message, the bar and card stack below it. Once the keyboard leaves
+// and the message drops, there is room above, so the card's distance from the bar has to change.
+test('when the message moves while the menu is open, the bar and card take the new placement', async () => {
+  await openChannelShowing(textFromGrace('This is a short message'))
+  await screen.findByText('This is a short message')
+  const opened = { pageX: 205, pageY: 60, width: 188, height: 30 }
+  measureTheBubbleAs(opened)
+  await longPressTheBubble({ absoluteX: 299, absoluteY: 75 })
+  await screen.findByRole('button', { name: '👍' })
+
+  const moved = { ...opened, pageY: opened.pageY + 300 }
+  measureTheBubbleAs(moved)
+  await act(async () => {
+    DeviceEventEmitter.emit('keyboardDidHide', null)
+  })
+  await act(async () => {
+    jest.advanceTimersByTime(KEYBOARD_SETTLE_MS)
+  })
+
+  const movedBottom = moved.pageY + moved.height
+  const barTop = placedTop(screen.getByRole('button', { name: '👍' }))
+  expect(barTop + BAR_HEIGHT).toBeLessThanOrEqual(moved.pageY)
+  const menuTop = placedTop(screen.getByRole('button', { name: 'Report' }))
+  expect(menuTop).toBeGreaterThanOrEqual(movedBottom)
+  expect(menuTop).toBeLessThanOrEqual(movedBottom + NEXT_TO)
+})
+
+// Opened above the middle of the screen, the bar sits above the message. Once the keyboard leaves
+// and the message drops near the bottom, the expanded emoji panel must still fit on the screen.
+test('when the message moves while the menu is open, the expanded emoji panel stays on screen', async () => {
+  await openChannelShowing(textFromGrace('This is a short message'))
+  await screen.findByText('This is a short message')
+  const opened = { pageX: 205, pageY: 900, width: 188, height: 30 }
+  measureTheBubbleAs(opened)
+  await longPressTheBubble({ absoluteX: 299, absoluteY: 915 })
+  await screen.findByRole('button', { name: '👍' })
+
+  measureTheBubbleAs({ ...opened, pageY: opened.pageY + 300 })
+  await act(async () => {
+    DeviceEventEmitter.emit('keyboardDidHide', null)
+  })
+  await act(async () => {
+    jest.advanceTimersByTime(KEYBOARD_SETTLE_MS)
+  })
+  const more = screen.getByRole('button', { name: 'more reactions' })
+  await pressInThePopup(more)
+
+  const panel = placedFrame(more)
+  expect(panel.height).toBeGreaterThan(BAR_HEIGHT)
+  expect(panel.top).toBeGreaterThanOrEqual(0)
+  expect(panel.top + panel.height).toBeLessThanOrEqual(Dimensions.get('window').height)
+})

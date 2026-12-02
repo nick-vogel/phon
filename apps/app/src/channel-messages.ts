@@ -379,9 +379,11 @@ export function channelNames(
  * The name a message shows for its author: the signed-in member's own from `/me`, anyone else's
  * from `names` (`channelNames`). Before the people list loads no name is shown, so no person ID
  * shows as one. An author neither names has left the church: the history names each of its authors
- * still in the church, and the people list each person who may post in the channel now.
+ * and reactors still in the church, and the people list each person who may post in the channel
+ * now. The
+ * who-reacted sheet names each reactor by the same rule (`reactorNames`).
  */
-function authorName(
+export function authorName(
   authorId: string,
   me: Member,
   names: ReadonlyMap<string, string> | null,

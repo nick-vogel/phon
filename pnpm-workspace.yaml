@@ -5,3 +5,12 @@ packages:
 onlyBuiltDependencies:
   - esbuild
   - workerd
+
+# The chat library opens its reaction bar and message menu only from a long press. This patch adds
+# a double tap as a second trigger (phon#15). It also gives a custom reactions display the pill
+# registry the built-in pills have, so a picked reaction flies to Phon's own pill (phon#17). Where
+# the double tap is on, it makes the message one screen-reader element with a "React" action that
+# opens the same bar, since VoiceOver and TalkBack keep the double tap (phon#18). It is
+# self-contained, so it can be offered upstream.
+patchedDependencies:
+  "@kesha-antonov/react-native-chat@7.2.0": patches/@kesha-antonov__react-native-chat@7.2.0.patch
