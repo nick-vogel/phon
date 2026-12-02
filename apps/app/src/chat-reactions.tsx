@@ -10,7 +10,7 @@ import { REACTION_PILL_COLOURS } from './ui/reaction-pill-colours'
 /**
  * Phon's reactions display, the chat library's `reactions.renderReactions`: a row of pills under
  * the bubble, one per emoji with the count of people under it (`reactionPills`), never who
- * reacted. The row lines up with its bubble's side and wraps onto more rows when it does not fit.
+ * reacted; a long press lists who did (`src/reactors-sheet.tsx`). The row lines up with its bubble's side and wraps onto more rows when it does not fit.
  * The emoji and the count are never cut or shrunk, so they grow with Dynamic Type. Every colour
  * comes from the theme (`REACTION_PILL_COLOURS`).
  */
@@ -51,14 +51,22 @@ function pillStyles(tokens: ThemeTokens) {
   })
 }
 
+/** The screen-reader action on each pill that opens the who-reacted sheet, as a long press does. */
+const SHOW_REACTORS = { name: 'showReactors', label: 'Show who reacted' } as const
+
 function ReactionPillRow({
+  message,
   reactions,
   currentUserId,
   position,
   onReactionPress,
   renderReactionIcon,
   readOnly,
-}: MessageReactionsDisplayProps<ChannelChatMessage> & { readOnly: boolean }) {
+  onShowReactors,
+}: MessageReactionsDisplayProps<ChannelChatMessage> & {
+  readOnly: boolean
+  onShowReactors: (message: ChannelChatMessage) => void
+}) {
   const { tokens } = useTheme()
   const styles = useMemo(() => pillStyles(tokens), [tokens])
   const pills = reactionPills(reactions, String(currentUserId ?? ''))
@@ -72,6 +80,15 @@ function ReactionPillRow({
           accessibilityState={{ selected: isMine, disabled: readOnly }}
           disabled={readOnly}
           onPress={readOnly ? undefined : () => onReactionPress?.(emoji)}
+          onLongPress={readOnly ? undefined : () => onShowReactors(message)}
+          accessibilityActions={readOnly ? undefined : [SHOW_REACTORS]}
+          onAccessibilityAction={
+            readOnly
+              ? undefined
+              : ({ nativeEvent }) => {
+                  if (nativeEvent.actionName === SHOW_REACTORS.name) onShowReactors(message)
+                }
+          }
           hitSlop={tokens.spacing.xs}
           style={({ pressed }) => [styles.pill, isMine && styles.chosen, pressed && styles.pressed]}
         >
@@ -100,11 +117,19 @@ function ReactionPillRow({
 }
 
 /**
- * `reactions.renderReactions`, made once per `readOnly`. Under oversight (`readOnly`) each pill
- * shows as a disabled button and a tap reaches nothing.
+ * `reactions.renderReactions`, made once per `readOnly` and `onShowReactors`. A long press on a
+ * pill, or the screen-reader action "Show who reacted" on it, hands its message to
+ * `onShowReactors`. Under oversight (`readOnly`) each pill shows as a disabled button and neither
+ * a tap nor a long press reaches anything.
  */
-export function reactionsDisplay({ readOnly }: { readOnly: boolean }) {
+export function reactionsDisplay({
+  readOnly,
+  onShowReactors,
+}: {
+  readOnly: boolean
+  onShowReactors: (message: ChannelChatMessage) => void
+}) {
   return (props: MessageReactionsDisplayProps<ChannelChatMessage>) => (
-    <ReactionPillRow {...props} readOnly={readOnly} />
+    <ReactionPillRow {...props} readOnly={readOnly} onShowReactors={onShowReactors} />
   )
 }

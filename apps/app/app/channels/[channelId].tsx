@@ -75,6 +75,8 @@ import {
   mentionSuggestions,
 } from '../../src/mention-completion'
 import { noticeBanner } from '../../src/notice-banner'
+import { reactorNames } from '../../src/reaction-pills'
+import { ReactorsSheet } from '../../src/reactors-sheet'
 import { READ_MARKER_VIEWABILITY, type ReadMarks, readMarks } from '../../src/read-marker'
 import type { ThemeTokens } from '../../src/theme/theme'
 import { useTheme } from '../../src/theme/use-theme'
@@ -157,6 +159,8 @@ export default function ChannelScreen() {
   const requestedImages = useRef(new Set<string>())
   // The GIF keyboard's sheet is open.
   const [choosingGif, setChoosingGif] = useState(false)
+  // The message whose who-reacted sheet is open, by message ID, or null when none is.
+  const [reactorsOf, setReactorsOf] = useState<string | null>(null)
 
   useLayoutEffect(() => {
     navigation.setOptions({
@@ -632,8 +636,28 @@ export default function ChannelScreen() {
         : false,
     [composing, onPick],
   )
+  // A long press on a pill, or its screen-reader action, opens the who-reacted sheet.
+  const onShowReactors = useCallback((message: ChannelChatMessage) => {
+    setReactorsOf(String(message._id))
+  }, [])
+  // The sheet lists the message's reactions as the screen holds them now, so a `reactions` frame
+  // that arrives while it is open changes it. It closes when the message goes or has no reactions.
+  const reactors = useMemo(() => {
+    if (reactorsOf === null || me === null) return null
+    const shown = messages.find((candidate) => candidate.id === reactorsOf)
+    if (shown === undefined || shown.reactions.length === 0) return null
+    return reactorNames(shown.reactions, me, names)
+  }, [reactorsOf, me, messages, names])
+  // A sheet closed that way is closed for good: a later reaction to the message does not reopen it.
+  useEffect(() => {
+    if (reactorsOf !== null && reactors === null) setReactorsOf(null)
+  }, [reactorsOf, reactors])
+  const closeReactors = useCallback(() => setReactorsOf(null), [])
   // Phon draws the pills under each bubble (`src/chat-reactions.tsx`), in place of the library's.
-  const renderReactions = useMemo(() => reactionsDisplay({ readOnly: overseeing }), [overseeing])
+  const renderReactions = useMemo(
+    () => reactionsDisplay({ readOnly: overseeing, onShowReactors }),
+    [overseeing, onShowReactors],
+  )
   // An admin reading by oversight cannot react: oversight is read only, and the server refuses it.
   // The pills still show, as disabled buttons.
   const reactions = useMemo(
@@ -769,6 +793,7 @@ export default function ChannelScreen() {
         darkTheme={theme.chat.darkTheme}
         colorScheme={theme.mode}
       />
+      <ReactorsSheet sections={reactors} onClose={closeReactors} />
       {composing && (
         <GifPicker visible={choosingGif} onPick={onPickGif} onClose={() => setChoosingGif(false)} />
       )}
