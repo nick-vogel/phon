@@ -167,7 +167,7 @@ index c9959c244cadbb5fe610c21b260a771502e86950..561fa1c426ad83ed2e0f6303baff9701
    } else {
      t9 = $[17];
 diff --git a/lib/Bubble/index.js b/lib/Bubble/index.js
-index 9f03a68f3af5d53dde3d2ea26d16d148fa54aab8..081411dcb8287254cdfa9cc37a76f44aa952f83d 100644
+index 9f03a68f3af5d53dde3d2ea26d16d148fa54aab8..d41318d70f1fa3a89affbbd8242b64db6bade89f 100644
 --- a/lib/Bubble/index.js
 +++ b/lib/Bubble/index.js
 @@ -20,7 +20,7 @@ export * from './types';
@@ -175,7 +175,7 @@ index 9f03a68f3af5d53dde3d2ea26d16d148fa54aab8..081411dcb8287254cdfa9cc37a76f44a
   */
  export const Bubble = props => {
 -  const $ = _c(118);
-+  const $ = _c(119);
++  const $ = _c(122);
    const {
      currentMessage,
      position,
@@ -208,6 +208,32 @@ index 9f03a68f3af5d53dde3d2ea26d16d148fa54aab8..081411dcb8287254cdfa9cc37a76f44a
        $[84] = t22;
      } else {
        t22 = $[84];
+@@ -342,11 +346,22 @@ export const Bubble = props => {
+     } else {
+       t24 = $[95];
+     }
++    // A custom reactions display gets the same pill registry as the built-in pills, so a picked
++    // reaction's flight finds the pill it lands in. The overlay's lifted copy stays outside it.
++    let t26;
++    if ($[119] !== reactionsBelow || $[120] !== menu.pillRefs) {
++      t26 = reactionsBelow ? <ReactionPillRefsContext.Provider value={menu.pillRefs}>{reactionsBelow}</ReactionPillRefsContext.Provider> : reactionsBelow;
++      $[119] = reactionsBelow;
++      $[120] = menu.pillRefs;
++      $[121] = t26;
++    } else {
++      t26 = $[121];
++    }
+     let t25;
+-    if ($[96] !== containerStyleList || $[97] !== reactionsBelow || $[98] !== t22 || $[99] !== t23 || $[100] !== t24) {
+-      t25 = <Animated.View style={containerStyleList}>{t22}{t23}{reactionsBelow}{t24}</Animated.View>;
++    if ($[96] !== containerStyleList || $[97] !== t26 || $[98] !== t22 || $[99] !== t23 || $[100] !== t24) {
++      t25 = <Animated.View style={containerStyleList}>{t22}{t23}{t26}{t24}</Animated.View>;
+       $[96] = containerStyleList;
+-      $[97] = reactionsBelow;
++      $[97] = t26;
+       $[98] = t22;
+       $[99] = t23;
+       $[100] = t24;
 diff --git a/lib/components/TouchableOpacity.js b/lib/components/TouchableOpacity.js
 index 3a7740d0b35eef1d7ace7118c98eedb85cd886b4..1ccddf7b037f7d611aead5749d7c9a69837f3db4 100644
 --- a/lib/components/TouchableOpacity.js
