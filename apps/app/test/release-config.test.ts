@@ -38,4 +38,17 @@ describe('the release configuration for the store builds', () => {
     // A development build depends on the development client.
     assert.ok(appFile('package.json').dependencies['expo-dev-client'])
   })
+
+  // The pilot builds (phon-archive#240) are preview builds, and the store builds are production
+  // builds. The app stops at start without the address, so each one names the production Worker.
+  it('points the preview and production builds at the production Worker', () => {
+    const eas = appFile('eas.json')
+    for (const profile of ['preview', 'production']) {
+      assert.equal(
+        eas.build[profile].env?.EXPO_PUBLIC_PHON_API_URL,
+        'https://api.phon.chat',
+        profile,
+      )
+    }
+  })
 })

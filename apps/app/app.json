@@ -55,6 +55,12 @@
           }
         }
       ]
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "b953c066-a038-4032-91bd-eaae49a7850a"
+      }
+    },
+    "owner": "nlvogel-llc"
   }
 }
