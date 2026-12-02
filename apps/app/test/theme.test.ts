@@ -6,6 +6,7 @@ import {
   GIF_PICKER_COLOURS,
   MENTION_LIST_COLOURS,
   ONE_TIME_SCREEN_COLOURS,
+  REACTORS_SHEET_COLOURS,
 } from '../src/ui/screen-colours.ts'
 
 const BASE_NAMES: BaseName[] = ['neutral', 'stone', 'zinc', 'mauve', 'olive', 'mist', 'taupe']
@@ -153,12 +154,13 @@ describe('the contrast of each pair', () => {
     assert.equal(pair(dark, 'foreground', 'mention').passesAA, true)
   })
 
-  it('passes every text and glyph colour the one-time screens, the GIF picker and the mention list draw, in both modes', () => {
+  it('passes every text and glyph colour the one-time screens, the GIF picker, the mention list and the who-reacted sheet draw, in both modes', () => {
     for (const resolved of [light, dark]) {
       for (const [screen, { surface, ...drawn }] of [
         ['one-time screen', ONE_TIME_SCREEN_COLOURS],
         ['GIF picker', GIF_PICKER_COLOURS],
         ['mention list', MENTION_LIST_COLOURS],
+        ['who-reacted sheet', REACTORS_SHEET_COLOURS],
       ] as const) {
         for (const [part, foreground] of Object.entries(drawn)) {
           assert.equal(
