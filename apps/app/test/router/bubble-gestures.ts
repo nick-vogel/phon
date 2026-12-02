@@ -187,19 +187,22 @@ async function layOutTheMessageList(): Promise<void> {
   })
 }
 
+/** Where a finger lands on the screen, in window points. */
+export type WindowPoint = { absoluteX: number; absoluteY: number }
+
+/** Where a test's finger lands unless the test names a point. */
+const FINGER: WindowPoint = { absoluteX: 100, absoluteY: 200 }
+
 /** Fires one of the shown bubble's gestures by its test ID, from touch down to the end. */
-async function fireBubbleGesture(testID: string): Promise<void> {
+async function fireBubbleGesture(testID: string, at: WindowPoint = FINGER): Promise<void> {
   await act(async () => {
-    fireGestureHandler(getByGestureTestId(testID), [
-      { absoluteX: 100, absoluteY: 200 },
-      { absoluteX: 100, absoluteY: 200 },
-    ])
+    fireGestureHandler(getByGestureTestId(testID), [at, at])
   })
 }
 
-/** A long press on the shown bubble, as the library's own gesture sees one. */
-export function longPressTheBubble(): Promise<void> {
-  return fireBubbleGesture('message-long-press')
+/** A long press on the shown bubble, as the library's own gesture sees one, at `at`. */
+export function longPressTheBubble(at?: WindowPoint): Promise<void> {
+  return fireBubbleGesture('message-long-press', at)
 }
 
 /** A double tap on the shown bubble, as the bubble's own double-tap gesture sees one. */

@@ -304,6 +304,95 @@ index 9f03a68f3af5d53dde3d2ea26d16d148fa54aab8..d41318d70f1fa3a89affbbd8242b64db
        $[98] = t22;
        $[99] = t23;
        $[100] = t24;
+diff --git a/lib/components/ContextMenu/placement.js b/lib/components/ContextMenu/placement.js
+index 49371d0e20d7c900ef28624d9cba6dd753d41a3e..746e3cea73120a55f4fc1287bcb5205461c1469a 100644
+--- a/lib/components/ContextMenu/placement.js
++++ b/lib/components/ContextMenu/placement.js
+@@ -1,4 +1,4 @@
+-import { BAR_CELL, BAR_HEIGHT, BAR_INSET, BAR_OFFSET, BAR_PAD_BOTTOM, BAR_PAD_TOP, BAR_TO_MENU, BOTTOM_CLEARANCE, FINGER_GAP, MESSAGE_GAP, PANEL_COLUMNS, PANEL_MAX_HEIGHT, PILL_X, PILL_Y, ROW_HEIGHT, SIDE_INSET, TALL_POPUP, TOP_INSET } from './constants';
++import { BAR_CELL, BAR_HEIGHT, BAR_INSET, BAR_OFFSET, BAR_PAD_BOTTOM, BAR_PAD_TOP, BAR_TO_MENU, BOTTOM_CLEARANCE, FINGER_GAP, MESSAGE_GAP, PANEL_COLUMNS, PANEL_MAX_HEIGHT, PILL_X, PILL_Y, ROW_HEIGHT, SIDE_INSET, TAIL_SMALL, TALL_POPUP, TOP_INSET } from './constants';
+ 
+ /** Where the pressed message is, and where the finger was, in window coordinates. */
+ 
+@@ -39,6 +39,49 @@ const placeTop = (box, touchAt, messageTop, messageHeight) => {
+   }
+   return top;
+ };
++
++// How far the bar's "thought bubble" tail hangs below its pill: the small circle's bottom edge
++// (`ReactionsBar`).
++const TAIL_DROP = 15 + TAIL_SMALL;
++
++// With reactions, the bar is placed by the lit message, not by the finger. A popup topped at the
++// finger puts the bar 54 under it, which on a one-line bubble (the finger mid-message) opened the
++// bar below the message, over the next ones. So the bar sits just above the message, its tail
++// reaching down to it, with the card just below the message; where that does not fit, the bar and
++// the card sit just below the message; failing both, by the finger as before.
++// Returns the container's top and how far below it the card starts.
++const placeBlocks = (box, touchAt, messageTop, messageHeight) => {
++  const {
++    hasReactions,
++    hasMenu,
++    menuHeight,
++    minY,
++    maxY,
++    cardMaxBottom
++  } = box;
++  const stackedMenu = hasReactions ? BAR_OFFSET + BAR_TO_MENU : 0;
++  if (hasReactions && messageHeight > 0) {
++    const messageBottom = messageTop + messageHeight;
++    const pillAbove = messageTop - MESSAGE_GAP - TAIL_DROP - BAR_HEIGHT;
++    const menuBelow = messageBottom + MESSAGE_GAP;
++    if (pillAbove >= minY && (!hasMenu || menuBelow + menuHeight <= cardMaxBottom)) {
++      const top = pillAbove - BAR_PAD_TOP - BAR_OFFSET;
++      return {
++        top,
++        menuOffset: menuBelow - top
++      };
++    }
++    const below = messageBottom + MESSAGE_GAP - BAR_OFFSET;
++    if (below + BAR_OFFSET >= minY && below <= maxY) return {
++      top: below,
++      menuOffset: stackedMenu
++    };
++  }
++  return {
++    top: placeTop(box, touchAt, messageTop, messageHeight),
++    menuOffset: stackedMenu
++  };
++};
+ export const placeMenu = ({
+   openAnchor,
+   pageX,
+@@ -71,20 +114,24 @@ export const placeMenu = ({
+     containerWidth,
+     containerHeight,
+     hasReactions,
++    hasMenu,
++    menuHeight,
+     minY,
+-    maxY
++    maxY,
++    cardMaxBottom: screenHeight - insets.bottom - BOTTOM_CLEARANCE
+   };
+-  const containerTop = placeTop(box, openAnchor.touchY, openAnchor.pageY, openAnchor.bubbleHeight);
++  const opened = placeBlocks(box, openAnchor.touchY, openAnchor.pageY, openAnchor.bubbleHeight);
++  const containerTop = opened.top;
+ 
+   // How far the message has moved since the overlay opened, kept on screen.
+   const movedBy = pageY - openAnchor.pageY;
+-  const followDy = movedBy === 0 ? 0 : placeTop(box, openAnchor.touchY + movedBy, pageY, bubbleHeight) - containerTop;
++  const followDy = movedBy === 0 ? 0 : placeBlocks(box, openAnchor.touchY + movedBy, pageY, bubbleHeight).top - containerTop;
+ 
+   // The bar keeps to the container's far side, the card to its near side.
+   const barLeft = isRTL ? containerLeft : containerLeft + containerWidth - barWidth;
+   const pillTop = containerTop + BAR_OFFSET + BAR_PAD_TOP;
+   const menuLeft = isRTL ? containerLeft + containerWidth - menuWidth : containerLeft;
+-  const menuTop = hasReactions ? containerTop + BAR_OFFSET + BAR_TO_MENU : containerTop;
++  const menuTop = containerTop + opened.menuOffset;
+ 
+   // The expanded panel keeps the bar's top and far side, moving up if it would not fit.
+   const panelWidth = Math.min(Math.max(barWidth, PANEL_COLUMNS * 40 + BAR_INSET * 2), screenWidth - SIDE_INSET * 2);
 diff --git a/lib/components/TouchableOpacity.js b/lib/components/TouchableOpacity.js
 index 3a7740d0b35eef1d7ace7118c98eedb85cd886b4..1ccddf7b037f7d611aead5749d7c9a69837f3db4 100644
 --- a/lib/components/TouchableOpacity.js
