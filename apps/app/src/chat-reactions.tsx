@@ -1,8 +1,12 @@
 import { type MessageReactionsDisplayProps, ReactionIcon } from '@kesha-antonov/react-native-chat'
-import { useMemo } from 'react'
+// The library's pill registry, which its main entry does not export. The package has no exports
+// map, so its file path reaches it.
+import { ReactionPillRefsContext } from '@kesha-antonov/react-native-chat/lib/Reactions/pillRegistry'
+import { useContext, useLayoutEffect, useMemo } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
+import Animated, { useAnimatedRef } from 'react-native-reanimated'
 import type { ChannelChatMessage } from './channel-messages'
-import { reactionPills } from './reaction-pills'
+import { type ReactionPill as Pill, reactionPills } from './reaction-pills'
 import type { ThemeTokens } from './theme/theme'
 import { useTheme } from './theme/use-theme'
 import { REACTION_PILL_COLOURS } from './ui/reaction-pill-colours'
@@ -12,7 +16,8 @@ import { REACTION_PILL_COLOURS } from './ui/reaction-pill-colours'
  * the bubble, one per emoji with the count of people under it (`reactionPills`), never who
  * reacted; a long press lists who did (`src/reactors-sheet.tsx`). The row lines up with its bubble's side and wraps onto more rows when it does not fit.
  * The emoji and the count are never cut or shrunk, so they grow with Dynamic Type. Every colour
- * comes from the theme (`REACTION_PILL_COLOURS`).
+ * comes from the theme (`REACTION_PILL_COLOURS`). Each pill registers its emoji's box with the
+ * bubble's pill registry, so a reaction picked in the reaction bar flies to the pill it lands in.
  */
 
 /** The emoji's size in a pill, as the library draws its own pills. */
@@ -54,6 +59,87 @@ function pillStyles(tokens: ThemeTokens) {
 /** The screen-reader action on each pill that opens the who-reacted sheet, as a long press does. */
 const SHOW_REACTORS = { name: 'showReactors', label: 'Show who reacted' } as const
 
+type PillStyles = ReturnType<typeof pillStyles>
+
+/**
+ * One pill. Its emoji's box goes in the bubble's pill registry under its emoji, where the
+ * library's overlay looks for the pill a picked reaction lands in, as the library's own pills do.
+ * There is no registry outside the bubble in the list, so the lifted copy in the overlay never
+ * takes its place.
+ */
+function ReactionPill({
+  emoji,
+  count,
+  isMine,
+  label,
+  message,
+  styles,
+  onReactionPress,
+  renderReactionIcon,
+  readOnly,
+  onShowReactors,
+}: Pill &
+  Pick<
+    MessageReactionsDisplayProps<ChannelChatMessage>,
+    'message' | 'onReactionPress' | 'renderReactionIcon'
+  > & {
+    styles: PillStyles
+    readOnly: boolean
+    onShowReactors: (message: ChannelChatMessage) => void
+  }) {
+  const { tokens } = useTheme()
+  const pillRefs = useContext(ReactionPillRefsContext)
+  const emojiRef = useAnimatedRef<Animated.View>()
+  useLayoutEffect(() => {
+    if (!pillRefs) return
+    pillRefs.set(emoji, emojiRef)
+    return () => {
+      if (pillRefs.get(emoji) === emojiRef) pillRefs.delete(emoji)
+    }
+  }, [pillRefs, emoji, emojiRef])
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ selected: isMine, disabled: readOnly }}
+      disabled={readOnly}
+      onPress={readOnly ? undefined : () => onReactionPress?.(emoji)}
+      onLongPress={readOnly ? undefined : () => onShowReactors(message)}
+      accessibilityActions={readOnly ? undefined : [SHOW_REACTORS]}
+      onAccessibilityAction={
+        readOnly
+          ? undefined
+          : ({ nativeEvent }) => {
+              if (nativeEvent.actionName === SHOW_REACTORS.name) onShowReactors(message)
+            }
+      }
+      hitSlop={tokens.spacing.xs}
+      style={({ pressed }) => [styles.pill, isMine && styles.chosen, pressed && styles.pressed]}
+    >
+      {({ pressed }) => {
+        const state = pressed ? 'pressed' : isMine ? 'chosen' : 'unchosen'
+        const color = tokens[REACTION_PILL_COLOURS[state].count]
+        return (
+          <>
+            <Animated.View ref={emojiRef} collapsable={false}>
+              <ReactionIcon
+                emoji={emoji}
+                place="pill"
+                size={EMOJI_SIZE}
+                color={color}
+                isChosen={isMine}
+                renderReactionIcon={renderReactionIcon}
+                textStyle={styles.emoji}
+              />
+            </Animated.View>
+            <Text style={[styles.count, { color }]}>{count}</Text>
+          </>
+        )
+      }}
+    </Pressable>
+  )
+}
+
 function ReactionPillRow({
   message,
   reactions,
@@ -72,45 +158,17 @@ function ReactionPillRow({
   const pills = reactionPills(reactions, String(currentUserId ?? ''))
   return (
     <View style={[styles.row, position === 'left' ? styles.left : styles.right]}>
-      {pills.map(({ emoji, count, isMine, label }) => (
-        <Pressable
-          key={emoji}
-          accessibilityRole="button"
-          accessibilityLabel={label}
-          accessibilityState={{ selected: isMine, disabled: readOnly }}
-          disabled={readOnly}
-          onPress={readOnly ? undefined : () => onReactionPress?.(emoji)}
-          onLongPress={readOnly ? undefined : () => onShowReactors(message)}
-          accessibilityActions={readOnly ? undefined : [SHOW_REACTORS]}
-          onAccessibilityAction={
-            readOnly
-              ? undefined
-              : ({ nativeEvent }) => {
-                  if (nativeEvent.actionName === SHOW_REACTORS.name) onShowReactors(message)
-                }
-          }
-          hitSlop={tokens.spacing.xs}
-          style={({ pressed }) => [styles.pill, isMine && styles.chosen, pressed && styles.pressed]}
-        >
-          {({ pressed }) => {
-            const state = pressed ? 'pressed' : isMine ? 'chosen' : 'unchosen'
-            const color = tokens[REACTION_PILL_COLOURS[state].count]
-            return (
-              <>
-                <ReactionIcon
-                  emoji={emoji}
-                  place="pill"
-                  size={EMOJI_SIZE}
-                  color={color}
-                  isChosen={isMine}
-                  renderReactionIcon={renderReactionIcon}
-                  textStyle={styles.emoji}
-                />
-                <Text style={[styles.count, { color }]}>{count}</Text>
-              </>
-            )
-          }}
-        </Pressable>
+      {pills.map((pill) => (
+        <ReactionPill
+          key={pill.emoji}
+          {...pill}
+          message={message}
+          styles={styles}
+          onReactionPress={onReactionPress}
+          renderReactionIcon={renderReactionIcon}
+          readOnly={readOnly}
+          onShowReactors={onShowReactors}
+        />
       ))}
     </View>
   )
