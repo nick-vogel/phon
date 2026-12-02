@@ -61,7 +61,7 @@ index 0c33639af9e903c138bfb1c64c54be9e4aa618a4..0734691dedcdf8abbda036b2bc9b6d58
  //# sourceMappingURL=PressableBubbleRow.d.ts.map
 \ No newline at end of file
 diff --git a/lib/Bubble/PressableBubbleRow.js b/lib/Bubble/PressableBubbleRow.js
-index c9959c244cadbb5fe610c21b260a771502e86950..d3289eda20363597881650c34edcf0b36368979b 100644
+index c9959c244cadbb5fe610c21b260a771502e86950..1c117eb2b9d13ab8e495bcdb399839b58d83b51b 100644
 --- a/lib/Bubble/PressableBubbleRow.js
 +++ b/lib/Bubble/PressableBubbleRow.js
 @@ -1,9 +1,10 @@
@@ -145,7 +145,7 @@ index c9959c244cadbb5fe610c21b260a771502e86950..d3289eda20363597881650c34edcf0b3
      $[10] = t6;
    } else {
      t6 = $[10];
-@@ -100,14 +133,79 @@ export const PressableBubbleRow = t0 => {
+@@ -100,14 +133,87 @@ export const PressableBubbleRow = t0 => {
      t7 = $[13];
    }
    const longPressGesture = useLongPressGesture(t7);
@@ -176,6 +176,8 @@ index c9959c244cadbb5fe610c21b260a771502e86950..d3289eda20363597881650c34edcf0b3
 +    measureBubble();
 +    runPendingPressAfter(action, DOUBLE_TAP_MS);
 +  } : undefined, [measureBubble, onDoubleTap, openOnDoubleTap, runPendingPressAfter]);
++  // Gesture Handler runs these callbacks on the UI thread. The Worklets plugin converts a config
++  // it can see passed to `useTapGesture`, not one built inside `useMemo`, so each says it is one.
 +  const doubleTapConfig = useMemo(() => ({
 +    testID: "message-double-tap",
 +    enabled: !!onDoubleTap,
@@ -184,12 +186,18 @@ index c9959c244cadbb5fe610c21b260a771502e86950..d3289eda20363597881650c34edcf0b3
 +    maxDuration: TAP_HOLD_MS,
 +    cancelsTouchesInView: false,
 +    onBegin: () => {
++      "worklet";
++
 +      runOnJS(measureBubble)();
 +    },
 +    onTouchesDown: () => {
++      "worklet";
++
 +      runOnJS(holdPendingPress)();
 +    },
 +    onActivate: event_1 => {
++      "worklet";
++
 +      runOnJS(openOnDoubleTap)(event_1.absoluteX, event_1.absoluteY);
 +    }
 +  }), [holdPendingPress, measureBubble, onDoubleTap, openOnDoubleTap]);
