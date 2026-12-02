@@ -1,5 +1,6 @@
 import { act, screen } from 'expo-router/testing-library'
-import { DeviceEventEmitter, StyleSheet } from 'react-native'
+import { useState } from 'react'
+import { DeviceEventEmitter, Dimensions, StyleSheet } from 'react-native'
 import type * as Reanimated from 'react-native-reanimated'
 import { longPressTheBubble, openChannelShowing, textFromGrace } from './bubble-gestures'
 import type { HostElement } from './reading-order'
@@ -57,6 +58,23 @@ type StyleUpdater = () => Record<string, unknown>
     },
   )
 
+// Reanimated's mock (4.7.1) makes a new shared value on every render, so the next render forgets a
+// value a press set; a phone keeps each one for the component's life.
+const makeSharedValue = reanimated.useSharedValue
+;(reanimated as { useSharedValue: unknown }).useSharedValue = (init: unknown) =>
+  useState(() => makeSharedValue(init))[0]
+
+/**
+ * Presses a button in the popup. On a phone the popup's `Modal` is its own window, but Jest draws
+ * it inside the lifted message's hidden row, whose `pointerEvents` of `none` stops
+ * `fireEvent.press`, so this calls the button's click handler itself.
+ */
+function pressInThePopup(button: HostElement): Promise<void> {
+  return act(async () => {
+    button.props.onClick({ nativeEvent: {} })
+  })
+}
+
 /**
  * The `top` of the nearest element around `element` that the overlay places by its top-left
  * corner, in window points, plus the `translateY` of each layer around it: the bar's pill around a
@@ -64,12 +82,17 @@ type StyleUpdater = () => Record<string, unknown>
  * the layers around them fill the window and glide the popup after the message.
  */
 function placedTop(element: HostElement): number {
+  return placedFrame(element).top
+}
+
+function placedFrame(element: HostElement): { top: number; height: number } {
   let current: HostElement | null = element
   while (current !== null) {
     const style = StyleSheet.flatten(current.props.style)
     const isPlaced = typeof style?.left === 'number' && style.right === undefined
     if (isPlaced && typeof style.top === 'number') {
-      return style.top + movedBy(current.parent)
+      const height = typeof style.height === 'number' ? style.height : 0
+      return { top: style.top + movedBy(current.parent), height }
     }
     current = current.parent
   }
@@ -146,4 +169,30 @@ test('when the message moves while the menu is open, the bar and card take the n
   const menuTop = placedTop(screen.getByRole('button', { name: 'Report' }))
   expect(menuTop).toBeGreaterThanOrEqual(movedBottom)
   expect(menuTop).toBeLessThanOrEqual(movedBottom + NEXT_TO)
+})
+
+// Opened above the middle of the screen, the bar sits above the message. Once the keyboard leaves
+// and the message drops near the bottom, the expanded emoji panel must still fit on the screen.
+test('when the message moves while the menu is open, the expanded emoji panel stays on screen', async () => {
+  await openChannelShowing(textFromGrace('This is a short message'))
+  await screen.findByText('This is a short message')
+  const opened = { pageX: 205, pageY: 900, width: 188, height: 30 }
+  measureTheBubbleAs(opened)
+  await longPressTheBubble({ absoluteX: 299, absoluteY: 915 })
+  await screen.findByRole('button', { name: '👍' })
+
+  measureTheBubbleAs({ ...opened, pageY: opened.pageY + 300 })
+  await act(async () => {
+    DeviceEventEmitter.emit('keyboardDidHide', null)
+  })
+  await act(async () => {
+    jest.advanceTimersByTime(KEYBOARD_SETTLE_MS)
+  })
+  const more = screen.getByRole('button', { name: 'more reactions' })
+  await pressInThePopup(more)
+
+  const panel = placedFrame(more)
+  expect(panel.height).toBeGreaterThan(BAR_HEIGHT)
+  expect(panel.top).toBeGreaterThanOrEqual(0)
+  expect(panel.top + panel.height).toBeLessThanOrEqual(Dimensions.get('window').height)
 })

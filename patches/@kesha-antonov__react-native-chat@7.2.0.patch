@@ -305,7 +305,7 @@ index 9f03a68f3af5d53dde3d2ea26d16d148fa54aab8..d41318d70f1fa3a89affbbd8242b64db
        $[99] = t23;
        $[100] = t24;
 diff --git a/lib/components/ContextMenu/placement.js b/lib/components/ContextMenu/placement.js
-index 49371d0e20d7c900ef28624d9cba6dd753d41a3e..877cb9a186847a43fd958c28b1dc6cb1e87bde4c 100644
+index 49371d0e20d7c900ef28624d9cba6dd753d41a3e..e08b70626663424186b7b4c3bc416c6bbc01ab83 100644
 --- a/lib/components/ContextMenu/placement.js
 +++ b/lib/components/ContextMenu/placement.js
 @@ -1,4 +1,4 @@
@@ -364,7 +364,7 @@ index 49371d0e20d7c900ef28624d9cba6dd753d41a3e..877cb9a186847a43fd958c28b1dc6cb1
  export const placeMenu = ({
    openAnchor,
    pageX,
-@@ -71,20 +114,25 @@ export const placeMenu = ({
+@@ -71,26 +114,31 @@ export const placeMenu = ({
      containerWidth,
      containerHeight,
      hasReactions,
@@ -394,6 +394,13 @@ index 49371d0e20d7c900ef28624d9cba6dd753d41a3e..877cb9a186847a43fd958c28b1dc6cb1
  
    // The expanded panel keeps the bar's top and far side, moving up if it would not fit.
    const panelWidth = Math.min(Math.max(barWidth, PANEL_COLUMNS * 40 + BAR_INSET * 2), screenWidth - SIDE_INSET * 2);
+   const panelHeight = Math.min(PANEL_MAX_HEIGHT, screenHeight - insets.top - insets.bottom - TOP_INSET * 2);
+   const panelLeft = clamp(isRTL ? barLeft : barLeft + barWidth - panelWidth, SIDE_INSET, screenWidth - SIDE_INSET - panelWidth);
+-  const panelTop = clamp(pillTop, minY, screenHeight - insets.bottom - panelHeight - TOP_INSET);
++  const panelTop = clamp(pillTop + followDy, minY, screenHeight - insets.bottom - panelHeight - TOP_INSET) - followDy;
+ 
+   // The reaction is applied first and the emoji flies to its pill under the
+   // message at its live position: a first reaction grows the bubble, so the target follows it.
 diff --git a/lib/components/TouchableOpacity.js b/lib/components/TouchableOpacity.js
 index 3a7740d0b35eef1d7ace7118c98eedb85cd886b4..1ccddf7b037f7d611aead5749d7c9a69837f3db4 100644
 --- a/lib/components/TouchableOpacity.js
