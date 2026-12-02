@@ -18,6 +18,11 @@ import { startApp } from './start-app'
 const { fireGestureHandler, getByGestureTestId } = jest.requireActual<
   typeof import('react-native-gesture-handler/jest-utils')
 >('react-native-gesture-handler/lib/module/jestUtils')
+const { State } = jest.requireActual<typeof import('react-native-gesture-handler')>(
+  'react-native-gesture-handler/lib/module/State',
+)
+/** Gesture Handler's touch event type for a finger going down (3.3.0, `TouchEventType`). */
+const TOUCHES_DOWN = 1
 
 // Reanimated's mock (4.7.1) gives a shared value no `modify`, which the chat library's floating
 // day header calls once the message list is laid out. This adds it, as the real one behaves.
@@ -199,6 +204,30 @@ export function longPressTheBubble(): Promise<void> {
 /** A double tap on the shown bubble, as the bubble's own double-tap gesture sees one. */
 export function doubleTapTheBubble(): Promise<void> {
   return fireBubbleGesture('message-double-tap')
+}
+
+/**
+ * A finger touching down on the shown bubble, as the bubble's double-tap gesture sees the touch
+ * go down. A phone sends it the moment the finger lands, before it knows what the touch becomes.
+ * Gesture Handler's test helpers fire state changes only, so this sends the touch event itself.
+ */
+export function touchDownOnTheBubble(): Promise<void> {
+  const gesture = getByGestureTestId('message-double-tap') as unknown as {
+    handlerTag: number
+    detectorCallbacks: { jsEventHandler?: (event: object) => void }
+  }
+  const touch = { id: 0, x: 10, y: 10, absoluteX: 100, absoluteY: 200 }
+  return act(async () => {
+    gesture.detectorCallbacks.jsEventHandler?.({
+      handlerTag: gesture.handlerTag,
+      state: State.BEGAN,
+      eventType: TOUCHES_DOWN,
+      numberOfTouches: 1,
+      allTouches: [touch],
+      changedTouches: [touch],
+      pointerType: 0,
+    })
+  })
 }
 
 /**

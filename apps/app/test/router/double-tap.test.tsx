@@ -8,6 +8,7 @@ import {
   tapTheLink,
   tapThePhoto,
   textFromGrace,
+  touchDownOnTheBubble,
 } from './bubble-gestures'
 
 // What these tests cannot observe, and the Simulator walk that covers it: see `startApp` for the
@@ -65,6 +66,52 @@ test('a double tap on a photo opens the reaction bar, and not the photo viewer',
 
   await tapThePhoto()
   await tapThePhoto()
+
+  expect(await screen.findByRole('button', { name: '👍' })).toBeOnTheScreen()
+  await act(async () => {
+    jest.advanceTimersByTime(1000)
+  })
+  expect(screen.queryByTestId('media-viewer-pager')).not.toBeOnTheScreen()
+})
+
+// A second tap counts while it lands inside the window, and it may then be held a little before
+// it lifts. The tap that came first waits for it to lift, and then it is a double tap.
+test('a double tap on a photo whose second tap lifts after the window opens the reaction bar, and not the photo viewer', async () => {
+  await openChannelShowing(photoFromGrace())
+  await screen.findByTestId('message-image')
+
+  await tapThePhoto()
+  await act(async () => {
+    jest.advanceTimersByTime(220)
+  })
+  await touchDownOnTheBubble()
+  await act(async () => {
+    jest.advanceTimersByTime(110)
+  })
+  expect(screen.queryByTestId('media-viewer-pager')).not.toBeOnTheScreen()
+  await tapThePhoto()
+
+  expect(await screen.findByRole('button', { name: '👍' })).toBeOnTheScreen()
+  await act(async () => {
+    jest.advanceTimersByTime(1000)
+  })
+  expect(screen.queryByTestId('media-viewer-pager')).not.toBeOnTheScreen()
+})
+
+test('a tap on a photo and then a long press opens the reaction bar, and not the photo viewer', async () => {
+  await openChannelShowing(photoFromGrace())
+  await screen.findByTestId('message-image')
+
+  await tapThePhoto()
+  await act(async () => {
+    jest.advanceTimersByTime(220)
+  })
+  await touchDownOnTheBubble()
+  await act(async () => {
+    jest.advanceTimersByTime(110)
+  })
+  expect(screen.queryByTestId('media-viewer-pager')).not.toBeOnTheScreen()
+  await longPressTheBubble()
 
   expect(await screen.findByRole('button', { name: '👍' })).toBeOnTheScreen()
   await act(async () => {

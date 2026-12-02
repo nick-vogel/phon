@@ -20,7 +20,7 @@ index 0c33639af9e903c138bfb1c64c54be9e4aa618a4..3dd05ce37ba261ed4bd921b9e3391741
  //# sourceMappingURL=PressableBubbleRow.d.ts.map
 \ No newline at end of file
 diff --git a/lib/Bubble/PressableBubbleRow.js b/lib/Bubble/PressableBubbleRow.js
-index c9959c244cadbb5fe610c21b260a771502e86950..149a96124f9b86c70cef6d0c351b21b4c89e6cc0 100644
+index c9959c244cadbb5fe610c21b260a771502e86950..10cb89e0e2145263f473e1a9e32837e6003137be 100644
 --- a/lib/Bubble/PressableBubbleRow.js
 +++ b/lib/Bubble/PressableBubbleRow.js
 @@ -1,9 +1,9 @@
@@ -31,7 +31,7 @@ index c9959c244cadbb5fe610c21b260a771502e86950..149a96124f9b86c70cef6d0c351b21b4
  import { GestureDetector, useExclusiveGestures, useLongPressGesture, useTapGesture } from 'react-native-gesture-handler';
  import Animated, { runOnJS } from 'react-native-reanimated';
 -import { PRESS_HOLD_MS } from '../components/messagePress';
-+import { DOUBLE_TAP_MS, DoubleTapWindowContext, PRESS_HOLD_MS } from '../components/messagePress';
++import { DOUBLE_TAP_MS, DoubleTapWindowContext, PRESS_HOLD_MS, TAP_HOLD_MS } from '../components/messagePress';
  /** The original bubble while the long-press overlay shows its lifted copy. */
  export const hiddenStyle = {
    opacity: 0
@@ -50,21 +50,64 @@ index c9959c244cadbb5fe610c21b260a771502e86950..149a96124f9b86c70cef6d0c351b21b4
      measureBubble,
      context,
      currentMessage,
-@@ -100,14 +101,54 @@ export const PressableBubbleRow = t0 => {
+@@ -64,6 +65,37 @@ export const PressableBubbleRow = t0 => {
+     t4 = $[6];
+   }
+   const tapGesture = useTapGesture(t4);
++  // A double tap opens what the long-press opens. It is on only when the bubble passes
++  // `onDoubleTap`, and the single tap waits for it to fail. A tap on a photo, a link or a button
++  // inside the bubble waits too, through `DoubleTapWindowContext`: it acts once the double-tap
++  // window has passed, and a second tap before then opens the overlay instead. A finger that lands
++  // inside the window holds the waiting tap until it lifts, as a second tap may be held a while,
++  // and a long-press from that finger opens the overlay instead too.
++  const pendingPress = useRef(undefined);
++  const cancelPendingPress = useCallback(() => {
++    clearTimeout(pendingPress.current?.timer);
++    pendingPress.current = undefined;
++  }, []);
++  useEffect(() => cancelPendingPress, [cancelPendingPress]);
++  const runPendingPressAfter = useCallback((action, delay) => {
++    clearTimeout(pendingPress.current?.timer);
++    pendingPress.current = {
++      action,
++      timer: setTimeout(() => {
++        pendingPress.current = undefined;
++        action();
++      }, delay)
++    };
++  }, []);
++  const holdPendingPress = useCallback(() => {
++    if (pendingPress.current !== undefined) {
++      runPendingPressAfter(pendingPress.current.action, TAP_HOLD_MS);
++    }
++  }, [runPendingPressAfter]);
++  const openOnLongPress = useCallback((touchX, touchY) => {
++    cancelPendingPress();
++    onLongPressStart(touchX, touchY);
++  }, [cancelPendingPress, onLongPressStart]);
+   let t5;
+   if ($[7] !== measureBubble) {
+     t5 = () => {
+@@ -75,11 +107,11 @@ export const PressableBubbleRow = t0 => {
+     t5 = $[8];
+   }
+   let t6;
+-  if ($[9] !== onLongPressStart) {
++  if ($[9] !== openOnLongPress) {
+     t6 = event_0 => {
+-      runOnJS(onLongPressStart)(event_0.absoluteX, event_0.absoluteY);
++      runOnJS(openOnLongPress)(event_0.absoluteX, event_0.absoluteY);
+     };
+-    $[9] = onLongPressStart;
++    $[9] = openOnLongPress;
+     $[10] = t6;
+   } else {
+     t6 = $[10];
+@@ -100,14 +132,45 @@ export const PressableBubbleRow = t0 => {
      t7 = $[13];
    }
    const longPressGesture = useLongPressGesture(t7);
 -  const gesture = useExclusiveGestures(longPressGesture, tapGesture);
-+  // A double tap opens what the long-press opens. It is on only when the bubble passes
-+  // `onDoubleTap`, and the single tap waits for it to fail. A tap on a photo, a link or a button
-+  // inside the bubble waits too, through `DoubleTapWindowContext`: it acts once the double-tap
-+  // window has passed, and a second tap before then opens the overlay instead.
-+  const pendingPress = useRef(undefined);
-+  const cancelPendingPress = useCallback(() => {
-+    clearTimeout(pendingPress.current);
-+    pendingPress.current = undefined;
-+  }, []);
-+  useEffect(() => cancelPendingPress, [cancelPendingPress]);
 +  const openOnDoubleTap = useCallback((touchX, touchY) => {
 +    cancelPendingPress();
 +    onDoubleTap?.(touchX, touchY);
@@ -75,24 +118,25 @@ index c9959c244cadbb5fe610c21b260a771502e86950..149a96124f9b86c70cef6d0c351b21b4
 +      return;
 +    }
 +    measureBubble();
-+    pendingPress.current = setTimeout(() => {
-+      pendingPress.current = undefined;
-+      action();
-+    }, DOUBLE_TAP_MS);
-+  } : undefined, [measureBubble, onDoubleTap, openOnDoubleTap]);
++    runPendingPressAfter(action, DOUBLE_TAP_MS);
++  } : undefined, [measureBubble, onDoubleTap, openOnDoubleTap, runPendingPressAfter]);
 +  const doubleTapConfig = useMemo(() => ({
 +    testID: "message-double-tap",
 +    enabled: !!onDoubleTap,
 +    numberOfTaps: 2,
 +    maxDelay: DOUBLE_TAP_MS,
++    maxDuration: TAP_HOLD_MS,
 +    cancelsTouchesInView: false,
 +    onBegin: () => {
 +      runOnJS(measureBubble)();
 +    },
++    onTouchesDown: () => {
++      runOnJS(holdPendingPress)();
++    },
 +    onActivate: event_1 => {
 +      runOnJS(openOnDoubleTap)(event_1.absoluteX, event_1.absoluteY);
 +    }
-+  }), [measureBubble, onDoubleTap, openOnDoubleTap]);
++  }), [holdPendingPress, measureBubble, onDoubleTap, openOnDoubleTap]);
 +  const doubleTapGesture = useTapGesture(doubleTapConfig);
 +  const gesture = useExclusiveGestures(longPressGesture, doubleTapGesture, tapGesture);
    const t8 = isLifted ? hiddenStyle : undefined;
@@ -203,13 +247,14 @@ index 3a7740d0b35eef1d7ace7118c98eedb85cd886b4..1ccddf7b037f7d611aead5749d7c9a69
    } else {
      t7 = $[20];
 diff --git a/lib/components/messagePress.d.ts b/lib/components/messagePress.d.ts
-index 26d7220d1855fa2e9d75fd44d76957a97c28229f..2f2f1c210adf6c9146a9b3184feafa6be5f49699 100644
+index 26d7220d1855fa2e9d75fd44d76957a97c28229f..4a8a53021ad49429d93c867960e1f8bd6d2d6df0 100644
 --- a/lib/components/messagePress.d.ts
 +++ b/lib/components/messagePress.d.ts
-@@ -1,4 +1,12 @@
+@@ -1,4 +1,13 @@
 +import React from 'react';
  export declare const PRESS_HOLD_MS = 400;
 +export declare const DOUBLE_TAP_MS = 300;
++export declare const TAP_HOLD_MS = 500;
 +/**
 + * Given inside a bubble whose double tap is on: it runs a single tap's action once the double-tap
 + * window has passed, unless a second tap comes first, which opens the overlay instead. Absent
@@ -220,10 +265,10 @@ index 26d7220d1855fa2e9d75fd44d76957a97c28229f..2f2f1c210adf6c9146a9b3184feafa6b
   * Spread onto a tappable inside a bubble (photo, location card, play button...).
   * Holding it as long as the message long-press takes counts as a long-press, so
 diff --git a/lib/components/messagePress.js b/lib/components/messagePress.js
-index d9ebd031c94aa4868966305be38a6326fede1549..968370fece131f71d6a2d7e70db4b6e3fd9ffae2 100644
+index d9ebd031c94aa4868966305be38a6326fede1549..58f843e1beeda187d16085f91f61ab564f8bb477 100644
 --- a/lib/components/messagePress.js
 +++ b/lib/components/messagePress.js
-@@ -1,6 +1,17 @@
+@@ -1,6 +1,20 @@
 +import { createContext } from 'react';
 +
  // The long-press fires after the system long-press timeout (400ms), with no
@@ -232,6 +277,9 @@ index d9ebd031c94aa4868966305be38a6326fede1549..968370fece131f71d6a2d7e70db4b6e3
 +// A second tap within this long of the first makes a double tap, which opens the same overlay as
 +// the long-press. A single tap on something inside the bubble acts once it has passed.
 +export const DOUBLE_TAP_MS = 300;
++// The longest a tap may be held and still count as a tap (Gesture Handler's Tap default
++// `maxDuration`). The second tap of a double tap lands inside the window, then may lift this late.
++export const TAP_HOLD_MS = 500;
 +/**
 + * Given inside a bubble whose double tap is on: it runs a single tap's action once the double-tap
 + * window has passed, unless a second tap comes first, which opens the overlay instead. Absent
