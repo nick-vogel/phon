@@ -97,16 +97,18 @@ export interface GifSearchResults {
 }
 
 /**
- * A channel's history, oldest message first, with the name of each of its authors who is a current
- * person of the church, in the order each first posted. An author who left the church is not in
- * `authors`.
+ * A channel's history, oldest message first, with the name of each of its authors and reactors who
+ * is a current person of the church: the authors in the order each first posted, then each reactor
+ * who never posted. A person who left the church is not in `authors`.
  */
 export interface ChannelHistory {
   messages: Message[]
   authors: ChannelAuthor[]
 }
 
-/** One author in a channel's history: a current person of the church who posted in it. */
+/**
+ * One author in a channel's history: a current person of the church who posted or reacted in it.
+ */
 export interface ChannelAuthor {
   personId: string
   name: string
