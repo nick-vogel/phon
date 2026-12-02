@@ -2,7 +2,13 @@
   "cli": { "version": ">= 27.0.0", "appVersionSource": "remote" },
   "build": {
     "development": { "developmentClient": true, "distribution": "internal" },
-    "preview": { "distribution": "internal" },
-    "production": { "autoIncrement": true }
+    "preview": {
+      "distribution": "internal",
+      "env": { "EXPO_PUBLIC_PHON_API_URL": "https://api.phon.chat" }
+    },
+    "production": {
+      "autoIncrement": true,
+      "env": { "EXPO_PUBLIC_PHON_API_URL": "https://api.phon.chat" }
+    }
   }
 }
