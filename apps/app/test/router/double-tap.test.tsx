@@ -1,0 +1,84 @@
+import { act, screen, waitFor } from 'expo-router/testing-library'
+import { Linking } from 'react-native'
+import {
+  doubleTapTheBubble,
+  longPressTheBubble,
+  openChannelShowing,
+  photoFromGrace,
+  tapTheLink,
+  tapThePhoto,
+  textFromGrace,
+} from './bubble-gestures'
+
+// What these tests cannot observe, and the Simulator walk that covers it: see `startApp` for the
+// app as a whole. Jest fires each gesture as Gesture Handler's test helpers describe it, so it
+// cannot observe real gesture timing: whether two taps a person makes land inside the 0.3 s window
+// and count as a double tap rather than two single taps, and, on a photo, which of the photo's own
+// button and the bubble's double-tap gesture takes the touch on a phone (the patch opens the bar
+// either way). Nor can it feel the wait a person feels, the 0.3 s a single tap on a photo or a link
+// takes before it acts, or the haptic as the bar opens. The Simulator walk on a development build
+// covers them: double tap a text bubble and a photo, tap a photo and a link once, long press a
+// bubble, and do the same in a channel read by oversight.
+
+// Gesture Handler registers a gesture under its test ID only when it sees it runs under Jest,
+// which it reads as `globalThis` owning a `process` property (3.3.0, `lib/module/utils.js`, the
+// build the chat library loads). Under Node 26 the test environment's global answers no to every
+// own-property check, so it never sees it and a test could find no gesture. This tells it the
+// truth. Jest hoists it above the imports, so it is in place before Gesture Handler loads.
+jest.mock('react-native-gesture-handler/lib/module/utils', () => ({
+  ...jest.requireActual('react-native-gesture-handler/lib/module/utils'),
+  isTestEnv: () => true,
+}))
+
+test('a long press on a text bubble opens the reaction bar and the message menu', async () => {
+  await openChannelShowing(textFromGrace('Practice is at six'))
+  await screen.findByText('Practice is at six')
+
+  await longPressTheBubble()
+
+  expect(await screen.findByRole('button', { name: '👍' })).toBeOnTheScreen()
+  expect(screen.getByRole('button', { name: 'Report' })).toBeOnTheScreen()
+})
+
+test('a double tap on a text bubble opens the reaction bar', async () => {
+  await openChannelShowing(textFromGrace('Choir robes are in the closet'))
+  await screen.findByText('Choir robes are in the closet')
+
+  await doubleTapTheBubble()
+
+  expect(await screen.findByRole('button', { name: '👍' })).toBeOnTheScreen()
+})
+
+test('a single tap on a photo opens the photo viewer once the double-tap window has passed', async () => {
+  await openChannelShowing(photoFromGrace())
+  await screen.findByTestId('message-image')
+
+  await tapThePhoto()
+
+  expect(screen.queryByTestId('media-viewer-pager')).not.toBeOnTheScreen()
+  expect(await screen.findByTestId('media-viewer-pager')).toBeOnTheScreen()
+})
+
+test('a double tap on a photo opens the reaction bar, and not the photo viewer', async () => {
+  await openChannelShowing(photoFromGrace())
+  await screen.findByTestId('message-image')
+
+  await tapThePhoto()
+  await tapThePhoto()
+
+  expect(await screen.findByRole('button', { name: '👍' })).toBeOnTheScreen()
+  await act(async () => {
+    jest.advanceTimersByTime(1000)
+  })
+  expect(screen.queryByTestId('media-viewer-pager')).not.toBeOnTheScreen()
+})
+
+test('a single tap on a link opens it once the double-tap window has passed', async () => {
+  const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined)
+  await openChannelShowing(textFromGrace('Sign up at https://example.org/signup'))
+
+  await tapTheLink(/example\.org\/signup/)
+
+  expect(openURL).not.toHaveBeenCalled()
+  await waitFor(() => expect(openURL).toHaveBeenCalledWith('https://example.org/signup'))
+})

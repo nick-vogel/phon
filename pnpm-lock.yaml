@@ -4,6 +4,11 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  '@kesha-antonov/react-native-chat@7.2.0':
+    hash: 5349af42a67802a1c3fabfdf90d7e2c25e4f0b7c602c23ee688e32f45ffbf8eb
+    path: patches/@kesha-antonov__react-native-chat@7.2.0.patch
+
 importers:
 
   .:
@@ -25,7 +30,7 @@ importers:
         version: 58.0.29(@babel/core@7.29.13)(expo@58.0.25)(react-dom@19.3.1(react@19.3.0))(react-native-worklets@0.13.0(@babel/core@7.29.13)(@react-native/metro-config@0.88.1(@babel/core@7.29.13))(react-native@0.88.1(@babel/core@7.29.13)(@react-native/metro-config@0.88.1(@babel/core@7.29.13))(@types/react@19.3.0)(react@19.3.0))(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.13)(@react-native/metro-config@0.88.1(@babel/core@7.29.13))(@types/react@19.3.0)(react@19.3.0))(react@19.3.0)
       '@kesha-antonov/react-native-chat':
         specifier: ^7.2.0
-        version: 7.2.0(65896dbf5fceac7b19cf02a60c3f8bd5)
+        version: 7.2.0(patch_hash=5349af42a67802a1c3fabfdf90d7e2c25e4f0b7c602c23ee688e32f45ffbf8eb)(65896dbf5fceac7b19cf02a60c3f8bd5)
       '@phon/api-types':
         specifier: workspace:*
         version: link:../../packages/api-types
@@ -6670,7 +6675,7 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  '@kesha-antonov/react-native-chat@7.2.0(65896dbf5fceac7b19cf02a60c3f8bd5)':
+  '@kesha-antonov/react-native-chat@7.2.0(patch_hash=5349af42a67802a1c3fabfdf90d7e2c25e4f0b7c602c23ee688e32f45ffbf8eb)(65896dbf5fceac7b19cf02a60c3f8bd5)':
     dependencies:
       '@legendapp/list': 3.7.2(react-dom@19.3.1(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.13)(@react-native/metro-config@0.88.1(@babel/core@7.29.13))(@types/react@19.3.0)(react@19.3.0))(react@19.3.0)
       dayjs: 1.11.23

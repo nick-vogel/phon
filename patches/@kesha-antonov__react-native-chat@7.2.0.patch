@@ -1,0 +1,307 @@
+diff --git a/lib/Bubble/PressableBubbleRow.d.ts b/lib/Bubble/PressableBubbleRow.d.ts
+index 0c33639af9e903c138bfb1c64c54be9e4aa618a4..3dd05ce37ba261ed4bd921b9e3391741cf58815c 100644
+--- a/lib/Bubble/PressableBubbleRow.d.ts
++++ b/lib/Bubble/PressableBubbleRow.d.ts
+@@ -11,6 +11,8 @@ export type PressableBubbleRowProps<TMessage extends IMessage> = {
+     onPressMessage?: (context: unknown, message: TMessage) => void;
+     /** The long-press fired; the finger's window coordinates, when known. */
+     onLongPressStart: (touchX?: number, touchY?: number) => void;
++    /** Opens the overlay on a double tap. The double tap is off when it is not given. */
++    onDoubleTap?: (touchX?: number, touchY?: number) => void;
+     measureBubble: () => void;
+     context: unknown;
+     currentMessage: TMessage;
+@@ -29,5 +31,5 @@ export type PressableBubbleRowProps<TMessage extends IMessage> = {
+  * shared value and a UI-thread worklet on every message in the conversation for a scale animation
+  * most of them could never play.
+  */
+-export declare const PressableBubbleRow: <TMessage extends IMessage>({ isGestureEnabled, isLifted, onPressMessage, onLongPressStart, measureBubble, context, currentMessage, rowSurfaceStyle, wrapperStyleList, bubbleContainerRef, children, }: PressableBubbleRowProps<TMessage>) => React.JSX.Element;
++export declare const PressableBubbleRow: <TMessage extends IMessage>({ isGestureEnabled, isLifted, onPressMessage, onLongPressStart, onDoubleTap, measureBubble, context, currentMessage, rowSurfaceStyle, wrapperStyleList, bubbleContainerRef, children, }: PressableBubbleRowProps<TMessage>) => React.JSX.Element;
+ //# sourceMappingURL=PressableBubbleRow.d.ts.map
+\ No newline at end of file
+diff --git a/lib/Bubble/PressableBubbleRow.js b/lib/Bubble/PressableBubbleRow.js
+index c9959c244cadbb5fe610c21b260a771502e86950..149a96124f9b86c70cef6d0c351b21b4c89e6cc0 100644
+--- a/lib/Bubble/PressableBubbleRow.js
++++ b/lib/Bubble/PressableBubbleRow.js
+@@ -1,9 +1,9 @@
+ import { c as _c } from "react/compiler-runtime";
+-import React from 'react';
++import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+ import { StyleSheet, View } from 'react-native';
+ import { GestureDetector, useExclusiveGestures, useLongPressGesture, useTapGesture } from 'react-native-gesture-handler';
+ import Animated, { runOnJS } from 'react-native-reanimated';
+-import { PRESS_HOLD_MS } from '../components/messagePress';
++import { DOUBLE_TAP_MS, DoubleTapWindowContext, PRESS_HOLD_MS } from '../components/messagePress';
+ /** The original bubble while the long-press overlay shows its lifted copy. */
+ export const hiddenStyle = {
+   opacity: 0
+@@ -19,12 +19,13 @@ export const hiddenStyle = {
+  * most of them could never play.
+  */
+ export const PressableBubbleRow = t0 => {
+-  const $ = _c(33);
++  const $ = _c(34);
+   const {
+     isGestureEnabled,
+     isLifted: t1,
+     onPressMessage,
+     onLongPressStart,
++    onDoubleTap,
+     measureBubble,
+     context,
+     currentMessage,
+@@ -100,14 +101,54 @@ export const PressableBubbleRow = t0 => {
+     t7 = $[13];
+   }
+   const longPressGesture = useLongPressGesture(t7);
+-  const gesture = useExclusiveGestures(longPressGesture, tapGesture);
++  // A double tap opens what the long-press opens. It is on only when the bubble passes
++  // `onDoubleTap`, and the single tap waits for it to fail. A tap on a photo, a link or a button
++  // inside the bubble waits too, through `DoubleTapWindowContext`: it acts once the double-tap
++  // window has passed, and a second tap before then opens the overlay instead.
++  const pendingPress = useRef(undefined);
++  const cancelPendingPress = useCallback(() => {
++    clearTimeout(pendingPress.current);
++    pendingPress.current = undefined;
++  }, []);
++  useEffect(() => cancelPendingPress, [cancelPendingPress]);
++  const openOnDoubleTap = useCallback((touchX, touchY) => {
++    cancelPendingPress();
++    onDoubleTap?.(touchX, touchY);
++  }, [cancelPendingPress, onDoubleTap]);
++  const deferPress = useMemo(() => onDoubleTap ? action => {
++    if (pendingPress.current !== undefined) {
++      openOnDoubleTap();
++      return;
++    }
++    measureBubble();
++    pendingPress.current = setTimeout(() => {
++      pendingPress.current = undefined;
++      action();
++    }, DOUBLE_TAP_MS);
++  } : undefined, [measureBubble, onDoubleTap, openOnDoubleTap]);
++  const doubleTapConfig = useMemo(() => ({
++    testID: "message-double-tap",
++    enabled: !!onDoubleTap,
++    numberOfTaps: 2,
++    maxDelay: DOUBLE_TAP_MS,
++    cancelsTouchesInView: false,
++    onBegin: () => {
++      runOnJS(measureBubble)();
++    },
++    onActivate: event_1 => {
++      runOnJS(openOnDoubleTap)(event_1.absoluteX, event_1.absoluteY);
++    }
++  }), [measureBubble, onDoubleTap, openOnDoubleTap]);
++  const doubleTapGesture = useTapGesture(doubleTapConfig);
++  const gesture = useExclusiveGestures(longPressGesture, doubleTapGesture, tapGesture);
+   const t8 = isLifted ? hiddenStyle : undefined;
+   let t9;
+-  if ($[14] !== bubbleContainerRef || $[15] !== children || $[16] !== wrapperStyleList) {
+-    t9 = <Animated.View style={wrapperStyleList} ref={bubbleContainerRef}>{children}</Animated.View>;
++  if ($[14] !== bubbleContainerRef || $[15] !== children || $[16] !== wrapperStyleList || $[33] !== deferPress) {
++    t9 = <Animated.View style={wrapperStyleList} ref={bubbleContainerRef}><DoubleTapWindowContext.Provider value={deferPress}>{children}</DoubleTapWindowContext.Provider></Animated.View>;
+     $[14] = bubbleContainerRef;
+     $[15] = children;
+     $[16] = wrapperStyleList;
++    $[33] = deferPress;
+     $[17] = t9;
+   } else {
+     t9 = $[17];
+diff --git a/lib/Bubble/index.js b/lib/Bubble/index.js
+index 9f03a68f3af5d53dde3d2ea26d16d148fa54aab8..081411dcb8287254cdfa9cc37a76f44aa952f83d 100644
+--- a/lib/Bubble/index.js
++++ b/lib/Bubble/index.js
+@@ -20,7 +20,7 @@ export * from './types';
+  * the long-press menu.
+  */
+ export const Bubble = props => {
+-  const $ = _c(118);
++  const $ = _c(119);
+   const {
+     currentMessage,
+     position,
+@@ -291,6 +291,9 @@ export const Bubble = props => {
+     t20 = $[69];
+   }
+   const reactionsBelow = t20;
++  // A double tap opens the reaction bar where reactions are on, as in Messages. Where they are
++  // off it opens nothing: the long-press still opens the menu.
++  const onDoubleTap = reactions?.isEnabled ? menu.open : undefined;
+   if (reactions?.isEnabled || hasMenu) {
+     let t21;
+     if ($[70] !== body || $[71] !== menu.pillRefs) {
+@@ -302,8 +305,8 @@ export const Bubble = props => {
+       t21 = $[72];
+     }
+     let t22;
+-    if ($[73] !== context || $[74] !== currentMessage || $[75] !== isGestureEnabled || $[76] !== menu.bubbleContainerRef || $[77] !== menu.isOriginalHidden || $[78] !== menu.measureBubble || $[79] !== menu.open || $[80] !== onPressMessageProp || $[81] !== rowSurfaceStyle || $[82] !== t21 || $[83] !== wrapperStyleList) {
+-      t22 = <PressableBubbleRow isGestureEnabled={isGestureEnabled} isLifted={menu.isOriginalHidden} onPressMessage={onPressMessageProp} onLongPressStart={menu.open} measureBubble={menu.measureBubble} context={context} currentMessage={currentMessage} rowSurfaceStyle={rowSurfaceStyle} wrapperStyleList={wrapperStyleList} bubbleContainerRef={menu.bubbleContainerRef}>{t21}</PressableBubbleRow>;
++    if ($[73] !== context || $[74] !== currentMessage || $[75] !== isGestureEnabled || $[76] !== menu.bubbleContainerRef || $[77] !== menu.isOriginalHidden || $[78] !== menu.measureBubble || $[79] !== menu.open || $[80] !== onPressMessageProp || $[81] !== rowSurfaceStyle || $[82] !== t21 || $[83] !== wrapperStyleList || $[118] !== onDoubleTap) {
++      t22 = <PressableBubbleRow isGestureEnabled={isGestureEnabled} isLifted={menu.isOriginalHidden} onPressMessage={onPressMessageProp} onLongPressStart={menu.open} onDoubleTap={onDoubleTap} measureBubble={menu.measureBubble} context={context} currentMessage={currentMessage} rowSurfaceStyle={rowSurfaceStyle} wrapperStyleList={wrapperStyleList} bubbleContainerRef={menu.bubbleContainerRef}>{t21}</PressableBubbleRow>;
+       $[73] = context;
+       $[74] = currentMessage;
+       $[75] = isGestureEnabled;
+@@ -315,6 +318,7 @@ export const Bubble = props => {
+       $[81] = rowSurfaceStyle;
+       $[82] = t21;
+       $[83] = wrapperStyleList;
++      $[118] = onDoubleTap;
+       $[84] = t22;
+     } else {
+       t22 = $[84];
+diff --git a/lib/components/TouchableOpacity.js b/lib/components/TouchableOpacity.js
+index 3a7740d0b35eef1d7ace7118c98eedb85cd886b4..1ccddf7b037f7d611aead5749d7c9a69837f3db4 100644
+--- a/lib/components/TouchableOpacity.js
++++ b/lib/components/TouchableOpacity.js
+@@ -1,8 +1,9 @@
+ import { c as _c } from "react/compiler-runtime";
+-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
++import React, { useCallback, useContext, useEffect, useMemo, useRef } from 'react';
+ import { StyleSheet } from 'react-native';
+ import { BaseButton } from 'react-native-gesture-handler';
+ import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
++import { DoubleTapWindowContext } from './messagePress';
+ // Built on gesture-handler's `BaseButton`, not the `Touchable` 3.0 recommends in
+ // its place. `Touchable` handles the press natively, outside the gesture system,
+ // so a bubble's long-press could no longer win over a photo or play button
+@@ -10,7 +11,7 @@ import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-na
+ // from opening the viewer. `BaseButton` is still a gesture, so it loses to the
+ // long-press the way it always did.
+ export const TouchableOpacity = t0 => {
+-  const $ = _c(33);
++  const $ = _c(34);
+   let buttonStyle;
+   let children;
+   let onPress;
+@@ -42,6 +43,8 @@ export const TouchableOpacity = t0 => {
+     t1 = $[6];
+   }
+   const activeOpacity = t1 === undefined ? 0.2 : t1;
++  // Inside a bubble whose double tap is on, the press waits out the double-tap window.
++  const deferPress = useContext(DoubleTapWindowContext);
+   const opacity = useSharedValue(1);
+   const isAnimationInFinished = useSharedValue(false);
+   const pressOutTimeout = useRef(undefined);
+@@ -114,11 +117,16 @@ export const TouchableOpacity = t0 => {
+     opacity: opacity.get()
+   }));
+   let t7;
+-  if ($[19] !== onPress) {
++  if ($[19] !== onPress || $[33] !== deferPress) {
+     t7 = () => {
+-      onPress?.();
++      if (deferPress) {
++        deferPress(() => onPress?.());
++      } else {
++        onPress?.();
++      }
+     };
+     $[19] = onPress;
++    $[33] = deferPress;
+     $[20] = t7;
+   } else {
+     t7 = $[20];
+diff --git a/lib/components/messagePress.d.ts b/lib/components/messagePress.d.ts
+index 26d7220d1855fa2e9d75fd44d76957a97c28229f..2f2f1c210adf6c9146a9b3184feafa6be5f49699 100644
+--- a/lib/components/messagePress.d.ts
++++ b/lib/components/messagePress.d.ts
+@@ -1,4 +1,12 @@
++import React from 'react';
+ export declare const PRESS_HOLD_MS = 400;
++export declare const DOUBLE_TAP_MS = 300;
++/**
++ * Given inside a bubble whose double tap is on: it runs a single tap's action once the double-tap
++ * window has passed, unless a second tap comes first, which opens the overlay instead. Absent
++ * anywhere else, where a tap acts at once.
++ */
++export declare const DoubleTapWindowContext: React.Context<((action: () => void) => void) | undefined>;
+ /**
+  * Spread onto a tappable inside a bubble (photo, location card, play button...).
+  * Holding it as long as the message long-press takes counts as a long-press, so
+diff --git a/lib/components/messagePress.js b/lib/components/messagePress.js
+index d9ebd031c94aa4868966305be38a6326fede1549..968370fece131f71d6a2d7e70db4b6e3fd9ffae2 100644
+--- a/lib/components/messagePress.js
++++ b/lib/components/messagePress.js
+@@ -1,6 +1,17 @@
++import { createContext } from 'react';
++
+ // The long-press fires after the system long-press timeout (400ms), with no
+ // shrink or lift on the way - the message stays where it is and the menu opens beside the finger.
+ export const PRESS_HOLD_MS = 400;
++// A second tap within this long of the first makes a double tap, which opens the same overlay as
++// the long-press. A single tap on something inside the bubble acts once it has passed.
++export const DOUBLE_TAP_MS = 300;
++/**
++ * Given inside a bubble whose double tap is on: it runs a single tap's action once the double-tap
++ * window has passed, unless a second tap comes first, which opens the overlay instead. Absent
++ * anywhere else, where a tap acts at once.
++ */
++export const DoubleTapWindowContext = /*#__PURE__*/createContext(undefined);
+ const noop = () => {};
+ 
+ /**
+diff --git a/lib/linkParser.js b/lib/linkParser.js
+index 889b09019bd05796ee31449d17257814126a381d..4c2750dc8eea3d4e3bb42b6f3af6adcee8a866d9 100644
+--- a/lib/linkParser.js
++++ b/lib/linkParser.js
+@@ -1,6 +1,7 @@
+ import { c as _c } from "react/compiler-runtime";
+-import React, { useMemo } from 'react';
++import React, { useContext, useMemo } from 'react';
+ import { Text } from 'react-native';
++import { DoubleTapWindowContext } from './components/messagePress';
+ import { splitHighlights } from './components/textHighlight';
+ import { openLinkUrl } from './safeUrl';
+ const HIGHLIGHT_STYLE = {
+@@ -181,7 +182,9 @@ function removeOverlaps(links) {
+   return filtered;
+ }
+ function LinkParserComponent(t0) {
+-  const $ = _c(43);
++  const $ = _c(44);
++  // Inside a bubble whose double tap is on, a link opens once the double-tap window has passed.
++  const deferPress = useContext(DoubleTapWindowContext);
+   const {
+     text,
+     matchers: customMatchers,
+@@ -340,7 +343,7 @@ function LinkParserComponent(t0) {
+     return t11;
+   }
+   let elements;
+-  if ($[29] !== TextComponent || $[30] !== activeMatchers_0 || $[31] !== linkStyle || $[32] !== links || $[33] !== marked || $[34] !== onPress || $[35] !== stripPrefix || $[36] !== text || $[37] !== textStyle) {
++  if ($[29] !== TextComponent || $[30] !== activeMatchers_0 || $[31] !== linkStyle || $[32] !== links || $[33] !== marked || $[34] !== onPress || $[35] !== stripPrefix || $[36] !== text || $[37] !== textStyle || $[43] !== deferPress) {
+     elements = [];
+     let lastIndex = 0;
+     links.forEach((link, index_0) => {
+@@ -351,7 +354,7 @@ function LinkParserComponent(t0) {
+       if (matcher?.renderLink) {
+         elements.push(matcher.renderLink(link.text, link.url, index_0, link.type));
+       } else {
+-        const handlePress = () => {
++        const openLink = () => {
+           if (matcher?.onPress) {
+             matcher.onPress(link.url, link.type);
+           } else {
+@@ -362,6 +365,13 @@ function LinkParserComponent(t0) {
+             }
+           }
+         };
++        const handlePress = () => {
++          if (deferPress) {
++            deferPress(openLink);
++          } else {
++            openLink();
++          }
++        };
+         let displayText = link.text;
+         if (stripPrefix && link.type === "url") {
+           displayText = displayText.replace(/^https?:\/\//i, "");
+@@ -382,6 +392,7 @@ function LinkParserComponent(t0) {
+     $[35] = stripPrefix;
+     $[36] = text;
+     $[37] = textStyle;
++    $[43] = deferPress;
+     $[38] = elements;
+   } else {
+     elements = $[38];
