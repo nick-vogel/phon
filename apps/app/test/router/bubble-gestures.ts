@@ -230,16 +230,25 @@ export function touchDownOnTheBubble(): Promise<void> {
   })
 }
 
+/** The photo's button in the shown bubble, the one a finger on the photo presses. */
+export type PhotoButton = ReturnType<typeof getByGestureTestId>
+
+/**
+ * The button of the photo the screen shows last. Once the reaction bar is open, that is the
+ * bar's lifted copy of the bubble, so a test that taps the bubble's own photo after the bar opens
+ * takes the button before it does.
+ */
+export function thePhotoButton(): PhotoButton {
+  return getByGestureTestId('message-image-touchable')
+}
+
 /**
  * A tap on the photo in the shown bubble: its button's touch goes down and comes up inside it.
  * A phone sends this the moment the finger lifts, and a second tap is a second one.
  */
-export function tapThePhoto(): Promise<void> {
+export function tapThePhoto(button: PhotoButton = thePhotoButton()): Promise<void> {
   return act(async () => {
-    fireGestureHandler(getByGestureTestId('message-image-touchable'), [
-      { pointerInside: true },
-      { pointerInside: true },
-    ])
+    fireGestureHandler(button, [{ pointerInside: true }, { pointerInside: true }])
   })
 }
 

@@ -20,7 +20,7 @@ index 0c33639af9e903c138bfb1c64c54be9e4aa618a4..3dd05ce37ba261ed4bd921b9e3391741
  //# sourceMappingURL=PressableBubbleRow.d.ts.map
 \ No newline at end of file
 diff --git a/lib/Bubble/PressableBubbleRow.js b/lib/Bubble/PressableBubbleRow.js
-index c9959c244cadbb5fe610c21b260a771502e86950..10cb89e0e2145263f473e1a9e32837e6003137be 100644
+index c9959c244cadbb5fe610c21b260a771502e86950..561fa1c426ad83ed2e0f6303baff970152cc0b91 100644
 --- a/lib/Bubble/PressableBubbleRow.js
 +++ b/lib/Bubble/PressableBubbleRow.js
 @@ -1,9 +1,9 @@
@@ -103,16 +103,30 @@ index c9959c244cadbb5fe610c21b260a771502e86950..10cb89e0e2145263f473e1a9e32837e6
      $[10] = t6;
    } else {
      t6 = $[10];
-@@ -100,14 +132,45 @@ export const PressableBubbleRow = t0 => {
+@@ -100,14 +132,59 @@ export const PressableBubbleRow = t0 => {
      t7 = $[13];
    }
    const longPressGesture = useLongPressGesture(t7);
 -  const gesture = useExclusiveGestures(longPressGesture, tapGesture);
++  // The second tap of a double tap can reach both the bubble's double-tap gesture and a button
++  // inside the bubble, in either order. For a short while after the overlay opens, a second open
++  // is ignored and a button's press is dropped, so the overlay opens once and nothing acts after it.
++  const justOpened = useRef(undefined);
++  useEffect(() => () => clearTimeout(justOpened.current), []);
 +  const openOnDoubleTap = useCallback((touchX, touchY) => {
 +    cancelPendingPress();
++    if (justOpened.current !== undefined) {
++      return;
++    }
++    justOpened.current = setTimeout(() => {
++      justOpened.current = undefined;
++    }, TAP_HOLD_MS);
 +    onDoubleTap?.(touchX, touchY);
 +  }, [cancelPendingPress, onDoubleTap]);
 +  const deferPress = useMemo(() => onDoubleTap ? action => {
++    if (justOpened.current !== undefined) {
++      return;
++    }
 +    if (pendingPress.current !== undefined) {
 +      openOnDoubleTap();
 +      return;

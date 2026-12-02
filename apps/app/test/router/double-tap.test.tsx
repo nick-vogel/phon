@@ -8,6 +8,7 @@ import {
   tapTheLink,
   tapThePhoto,
   textFromGrace,
+  thePhotoButton,
   touchDownOnTheBubble,
 } from './bubble-gestures'
 
@@ -30,6 +31,18 @@ jest.mock('react-native-gesture-handler/lib/module/utils', () => ({
   ...jest.requireActual('react-native-gesture-handler/lib/module/utils'),
   isTestEnv: () => true,
 }))
+
+// The haptic the reaction bar plays as it opens, once per open. Phon installs no `expo-haptics`,
+// so the chat library plays none on a phone; this stands in for it so a test can count the opens.
+const mockHaptics = {
+  impactAsync: jest.fn(async () => {}),
+  ImpactFeedbackStyle: { Medium: 'medium' },
+}
+jest.mock('expo-haptics', () => mockHaptics, { virtual: true })
+
+beforeEach(() => {
+  mockHaptics.impactAsync.mockClear()
+})
 
 test('a long press on a text bubble opens the reaction bar and the message menu', async () => {
   await openChannelShowing(textFromGrace('Practice is at six'))
@@ -96,6 +109,42 @@ test('a double tap on a photo whose second tap lifts after the window opens the 
     jest.advanceTimersByTime(1000)
   })
   expect(screen.queryByTestId('media-viewer-pager')).not.toBeOnTheScreen()
+})
+
+// On a phone the photo's own button and the bubble's double-tap gesture can both see the second tap
+// of a double tap on a photo, and either may report it first. The bar opens once either way, and
+// the photo viewer does not open after it.
+test('a double tap on a photo that the bubble reports before the photo opens the reaction bar once, and not the photo viewer', async () => {
+  await openChannelShowing(photoFromGrace())
+  await screen.findByTestId('message-image')
+
+  const photo = thePhotoButton()
+  await tapThePhoto(photo)
+  await doubleTapTheBubble()
+  await tapThePhoto(photo)
+
+  expect(await screen.findByRole('button', { name: '👍' })).toBeOnTheScreen()
+  await act(async () => {
+    jest.advanceTimersByTime(1000)
+  })
+  expect(screen.queryByTestId('media-viewer-pager')).not.toBeOnTheScreen()
+  expect(mockHaptics.impactAsync).toHaveBeenCalledTimes(1)
+})
+
+test('a double tap on a photo that the photo reports before the bubble opens the reaction bar once', async () => {
+  await openChannelShowing(photoFromGrace())
+  await screen.findByTestId('message-image')
+
+  await tapThePhoto()
+  await tapThePhoto()
+  await doubleTapTheBubble()
+
+  expect(await screen.findByRole('button', { name: '👍' })).toBeOnTheScreen()
+  await act(async () => {
+    jest.advanceTimersByTime(1000)
+  })
+  expect(screen.queryByTestId('media-viewer-pager')).not.toBeOnTheScreen()
+  expect(mockHaptics.impactAsync).toHaveBeenCalledTimes(1)
 })
 
 test('a tap on a photo and then a long press opens the reaction bar, and not the photo viewer', async () => {
