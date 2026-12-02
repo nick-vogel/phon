@@ -305,7 +305,7 @@ index 9f03a68f3af5d53dde3d2ea26d16d148fa54aab8..d41318d70f1fa3a89affbbd8242b64db
        $[99] = t23;
        $[100] = t24;
 diff --git a/lib/components/ContextMenu/placement.js b/lib/components/ContextMenu/placement.js
-index 49371d0e20d7c900ef28624d9cba6dd753d41a3e..746e3cea73120a55f4fc1287bcb5205461c1469a 100644
+index 49371d0e20d7c900ef28624d9cba6dd753d41a3e..877cb9a186847a43fd958c28b1dc6cb1e87bde4c 100644
 --- a/lib/components/ContextMenu/placement.js
 +++ b/lib/components/ContextMenu/placement.js
 @@ -1,4 +1,4 @@
@@ -364,7 +364,7 @@ index 49371d0e20d7c900ef28624d9cba6dd753d41a3e..746e3cea73120a55f4fc1287bcb52054
  export const placeMenu = ({
    openAnchor,
    pageX,
-@@ -71,20 +114,24 @@ export const placeMenu = ({
+@@ -71,20 +114,25 @@ export const placeMenu = ({
      containerWidth,
      containerHeight,
      hasReactions,
@@ -382,14 +382,15 @@ index 49371d0e20d7c900ef28624d9cba6dd753d41a3e..746e3cea73120a55f4fc1287bcb52054
    // How far the message has moved since the overlay opened, kept on screen.
    const movedBy = pageY - openAnchor.pageY;
 -  const followDy = movedBy === 0 ? 0 : placeTop(box, openAnchor.touchY + movedBy, pageY, bubbleHeight) - containerTop;
-+  const followDy = movedBy === 0 ? 0 : placeBlocks(box, openAnchor.touchY + movedBy, pageY, bubbleHeight).top - containerTop;
++  const followed = movedBy === 0 ? opened : placeBlocks(box, openAnchor.touchY + movedBy, pageY, bubbleHeight);
++  const followDy = followed.top - containerTop;
  
    // The bar keeps to the container's far side, the card to its near side.
    const barLeft = isRTL ? containerLeft : containerLeft + containerWidth - barWidth;
    const pillTop = containerTop + BAR_OFFSET + BAR_PAD_TOP;
    const menuLeft = isRTL ? containerLeft + containerWidth - menuWidth : containerLeft;
 -  const menuTop = hasReactions ? containerTop + BAR_OFFSET + BAR_TO_MENU : containerTop;
-+  const menuTop = containerTop + opened.menuOffset;
++  const menuTop = containerTop + followed.menuOffset;
  
    // The expanded panel keeps the bar's top and far side, moving up if it would not fit.
    const panelWidth = Math.min(Math.max(barWidth, PANEL_COLUMNS * 40 + BAR_INSET * 2), screenWidth - SIDE_INSET * 2);
