@@ -2,6 +2,7 @@ import type { ChannelHistory, ChannelList, Member, Message } from '@phon/api-typ
 import { act, fireEvent, screen, waitFor } from 'expo-router/testing-library'
 import type { SharedValue } from 'react-native-reanimated'
 import { answerServer, storeSession } from './fakes'
+import type { HostElement } from './reading-order'
 import { startApp } from './start-app'
 
 /**
@@ -261,5 +262,40 @@ export async function tapTheLink(text: RegExp): Promise<void> {
   const link = await screen.findByText(text)
   await act(async () => {
     link.props.onPress()
+  })
+}
+
+/**
+ * The element a screen reader focuses for the message whose text reads `text`: the nearest host
+ * element around the text that is `accessible`, which VoiceOver and TalkBack read as one stop.
+ * Fails when no such element wraps the text.
+ */
+export async function theMessageForScreenReaders(text: string): Promise<HostElement> {
+  let element: HostElement | null = (await screen.findByText(text)).parent
+  while (element !== null) {
+    if (typeof element.type === 'string' && element.props.accessible === true) return element
+    element = element.parent
+  }
+  throw new Error(`No element a screen reader focuses wraps the message "${text}"`)
+}
+
+/** Every host element in the screen that offers a screen reader the action named `name`. */
+export function elementsOfferingTheAction(name: string): HostElement[] {
+  return screen.container.queryAll(
+    (element) =>
+      typeof element.type === 'string' &&
+      Array.isArray(element.props.accessibilityActions) &&
+      element.props.accessibilityActions.some((action: { name: string }) => action.name === name),
+  )
+}
+
+/**
+ * A screen reader's custom action on `element`, the one VoiceOver's actions rotor and TalkBack's
+ * actions menu offer. The message list takes touches only once it has measured its rows, which
+ * Jest never does, so this calls the element's own handler, as a screen reader's action reaches it.
+ */
+export async function performTheAction(element: HostElement, actionName: string): Promise<void> {
+  await act(async () => {
+    element.props.onAccessibilityAction({ nativeEvent: { actionName } })
   })
 }

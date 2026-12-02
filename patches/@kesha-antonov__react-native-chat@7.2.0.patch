@@ -20,10 +20,10 @@ index 0c33639af9e903c138bfb1c64c54be9e4aa618a4..3dd05ce37ba261ed4bd921b9e3391741
  //# sourceMappingURL=PressableBubbleRow.d.ts.map
 \ No newline at end of file
 diff --git a/lib/Bubble/PressableBubbleRow.js b/lib/Bubble/PressableBubbleRow.js
-index c9959c244cadbb5fe610c21b260a771502e86950..561fa1c426ad83ed2e0f6303baff970152cc0b91 100644
+index c9959c244cadbb5fe610c21b260a771502e86950..abfe04e1cd56f7103a51aa939e366e3d3ffc9d35 100644
 --- a/lib/Bubble/PressableBubbleRow.js
 +++ b/lib/Bubble/PressableBubbleRow.js
-@@ -1,9 +1,9 @@
+@@ -1,9 +1,10 @@
  import { c as _c } from "react/compiler-runtime";
 -import React from 'react';
 +import React, { useCallback, useEffect, useMemo, useRef } from 'react';
@@ -32,15 +32,16 @@ index c9959c244cadbb5fe610c21b260a771502e86950..561fa1c426ad83ed2e0f6303baff9701
  import Animated, { runOnJS } from 'react-native-reanimated';
 -import { PRESS_HOLD_MS } from '../components/messagePress';
 +import { DOUBLE_TAP_MS, DoubleTapWindowContext, PRESS_HOLD_MS, TAP_HOLD_MS } from '../components/messagePress';
++import { useLabels } from '../hooks/useLabels';
  /** The original bubble while the long-press overlay shows its lifted copy. */
  export const hiddenStyle = {
    opacity: 0
-@@ -19,12 +19,13 @@ export const hiddenStyle = {
+@@ -19,12 +20,13 @@ export const hiddenStyle = {
   * most of them could never play.
   */
  export const PressableBubbleRow = t0 => {
 -  const $ = _c(33);
-+  const $ = _c(34);
++  const $ = _c(35);
    const {
      isGestureEnabled,
      isLifted: t1,
@@ -50,7 +51,7 @@ index c9959c244cadbb5fe610c21b260a771502e86950..561fa1c426ad83ed2e0f6303baff9701
      measureBubble,
      context,
      currentMessage,
-@@ -64,6 +65,37 @@ export const PressableBubbleRow = t0 => {
+@@ -64,6 +66,37 @@ export const PressableBubbleRow = t0 => {
      t4 = $[6];
    }
    const tapGesture = useTapGesture(t4);
@@ -88,7 +89,7 @@ index c9959c244cadbb5fe610c21b260a771502e86950..561fa1c426ad83ed2e0f6303baff9701
    let t5;
    if ($[7] !== measureBubble) {
      t5 = () => {
-@@ -75,11 +107,11 @@ export const PressableBubbleRow = t0 => {
+@@ -75,11 +108,11 @@ export const PressableBubbleRow = t0 => {
      t5 = $[8];
    }
    let t6;
@@ -103,7 +104,7 @@ index c9959c244cadbb5fe610c21b260a771502e86950..561fa1c426ad83ed2e0f6303baff9701
      $[10] = t6;
    } else {
      t6 = $[10];
-@@ -100,14 +132,59 @@ export const PressableBubbleRow = t0 => {
+@@ -100,14 +133,79 @@ export const PressableBubbleRow = t0 => {
      t7 = $[13];
    }
    const longPressGesture = useLongPressGesture(t7);
@@ -153,16 +154,36 @@ index c9959c244cadbb5fe610c21b260a771502e86950..561fa1c426ad83ed2e0f6303baff9701
 +  }), [holdPendingPress, measureBubble, onDoubleTap, openOnDoubleTap]);
 +  const doubleTapGesture = useTapGesture(doubleTapConfig);
 +  const gesture = useExclusiveGestures(longPressGesture, doubleTapGesture, tapGesture);
++  // A screen reader keeps the double tap for itself, so where a double tap opens the overlay the
++  // message is one screen-reader element with a "React" action that opens it too. A screen reader
++  // action has no finger position, so the overlay places itself from the bubble's measured frame.
++  // A row with no double tap reads exactly as it does without this.
++  const labels = useLabels();
++  const reactForScreenReaders = useMemo(() => onDoubleTap ? {
++    accessible: true,
++    accessibilityActions: [{
++      name: 'react',
++      label: labels.reactAction
++    }],
++    onAccessibilityAction: event_2 => {
++      if (event_2.nativeEvent.actionName === 'react') {
++        cancelPendingPress();
++        measureBubble();
++        onDoubleTap();
++      }
++    }
++  } : undefined, [cancelPendingPress, labels.reactAction, measureBubble, onDoubleTap]);
    const t8 = isLifted ? hiddenStyle : undefined;
    let t9;
 -  if ($[14] !== bubbleContainerRef || $[15] !== children || $[16] !== wrapperStyleList) {
 -    t9 = <Animated.View style={wrapperStyleList} ref={bubbleContainerRef}>{children}</Animated.View>;
-+  if ($[14] !== bubbleContainerRef || $[15] !== children || $[16] !== wrapperStyleList || $[33] !== deferPress) {
-+    t9 = <Animated.View style={wrapperStyleList} ref={bubbleContainerRef}><DoubleTapWindowContext.Provider value={deferPress}>{children}</DoubleTapWindowContext.Provider></Animated.View>;
++  if ($[14] !== bubbleContainerRef || $[15] !== children || $[16] !== wrapperStyleList || $[33] !== deferPress || $[34] !== reactForScreenReaders) {
++    t9 = <Animated.View style={wrapperStyleList} ref={bubbleContainerRef} {...reactForScreenReaders}><DoubleTapWindowContext.Provider value={deferPress}>{children}</DoubleTapWindowContext.Provider></Animated.View>;
      $[14] = bubbleContainerRef;
      $[15] = children;
      $[16] = wrapperStyleList;
 +    $[33] = deferPress;
++    $[34] = reactForScreenReaders;
      $[17] = t9;
    } else {
      t9 = $[17];
@@ -329,6 +350,31 @@ index d9ebd031c94aa4868966305be38a6326fede1549..58f843e1beeda187d16085f91f61ab56
  const noop = () => {};
  
  /**
+diff --git a/lib/i18n.d.ts b/lib/i18n.d.ts
+index 742f1ca2e89b4ac27129aedab94cf8dbb22bd0e3..e626dfa64e060fd5a4eca4f2deaa32345e599dcb 100644
+--- a/lib/i18n.d.ts
++++ b/lib/i18n.d.ts
+@@ -95,6 +95,8 @@ export interface ChatLabels {
+     actionDelete: string;
+     /** Message context menu: send a message that failed again. */
+     actionRetry: string;
++    /** Screen-reader action on a message that opens its reaction bar, where a double tap opens it. */
++    reactAction: string;
+     /** Emoji keyboard: the search field placeholder. */
+     emojiSearch: string;
+     /** Emoji keyboard: the recents tab. */
+diff --git a/lib/i18n.js b/lib/i18n.js
+index 09d9160e66625ab7c17c158851ad8377fbea6ea8..28c609b448ffb43be1a2c3a288a53c768ccfc3ca 100644
+--- a/lib/i18n.js
++++ b/lib/i18n.js
+@@ -54,6 +54,7 @@ export const defaultLabels = {
+   actionForward: 'Forward',
+   actionDelete: 'Delete',
+   actionRetry: 'Retry',
++  reactAction: 'React',
+   emojiSearch: 'Search Emoji',
+   emojiRecent: 'Recently Used',
+   emojiSmileys: 'Smileys & People',
 diff --git a/lib/linkParser.js b/lib/linkParser.js
 index 889b09019bd05796ee31449d17257814126a381d..4c2750dc8eea3d4e3bb42b6f3af6adcee8a866d9 100644
 --- a/lib/linkParser.js
