@@ -34,6 +34,7 @@
 - Carried from rounds 1 and 2: one flag (`reactions.isEnabled`, set to `!overseeing`) gates the double tap, the in-bubble wait and the React action; a reactor is named by `authorName`; the who-reacted sheet is a transparent `Modal`; pill colours are token names in `REACTION_PILL_COLOURS`; every callback the patch hands to a Gesture Handler hook or the UI thread is a worklet, pinned by `apps/app/test/chat-patch-worklets.test.ts`.
 - The library change is one pnpm patch of the compiled `lib/` output, regenerated with `pnpm patch` / `pnpm patch-commit`, or hand-edited only when the `index` post-image ids, the hunk counts and the lockfile hash are each checked afterwards. Close-out fix 2 hand-edited it and passed all three checks.
 - New in this round: with reactions and a measured bubble, the popup is placed by the lit message, not by the finger (`placeBlocks`): bar above the message and card below it; else bar and card stacked below the message; else the old finger placement (`placeTop`, unchanged). A popup with no reactions keeps the old placement exactly. When the message moves, the popup is re-placed by the same function and both the bar and the card take the re-placed positions (finding 1 makes the card do so).
+- Remediation of round 3: finding 1 took the brief's two-line fix verbatim, hand-edited in the `placement.js` hunk with the three checks above (pre-image `49371d0` reverse-applies, post-image `877cb9a` matches the install, `shasum` matches the lockfile). A router test observes the follow glide by swapping Reanimated's mocked `useAnimatedStyle` for a style that re-evaluates on each read (the mock evaluates once at render, so a shared value set in an effect never reaches the view), and triggers the move with `DeviceEventEmitter.emit('keyboardDidHide')`, the library's own re-measure path. `placedTop` adds each ancestor's `translateY`. Later follow tests reuse these two in `reaction-bar-placement.test.tsx`.
 
 ## Confirmed Issues
 
@@ -164,3 +165,21 @@ Round 2 confirmed 2 findings, both LOW: fully fixed 0, partially fixed 0, untouc
 ## Verdict
 
 Not ready as-is; ready once finding 1 is fixed. Finding 1 (MEDIUM) is a regression the close-out fix introduced in the follow path, with a two-line fix in the same hunk, proved on the sweep, and it should land in this branch before the PR opens. Findings 2 and 3 (LOW) can ride with it or go to a follow-up; round 1's and round 2's LOWs stay as those rounds placed them. The walk gate remains: Needs Further Investigation A (the keyboard on a long press, which also settles finding 1's severity) and round 1's A, B and C. The round's count is small and real: one behaviour defect in the new code, one test gap, one comment batch.
+
+## Remediation — 2026-12-01
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `a3ae2b8` phon#13 pre-PR review 3 finding 1: the card keeps its open distance from the bar when the message moves | red→green: `cd apps/app && npx jest test/router/reaction-bar-placement.test.tsx` (new test 3 red before, card top 335 against the moved message's bottom 390; green after) and `sh docs/reviews/phon-13/repro/follow-card-over-message.sh` (exit 1 "card covers the message" before, exit 0 "card clear of the message" after) | 4 (test file only: the `KEYBOARD_SETTLE_MS` source, the Reanimated 4.7.1 mock workaround, the updated `placedTop` JSDoc, the follow test's choice of frame) | fixed, proved by execution |
+| 2 (LOW) | — deferred | — | — | LOW tail, left for Nick (eng-pipeline#34) |
+| 3 (LOW, comment hygiene) | — deferred | — | — | LOW tail, left for Nick (eng-pipeline#34) |
+
+Must preserve, checked: `apps/app/test/router/reaction-bar-placement.test.tsx` tests 1 and 2 green, `apps/app/test/chat-patch-worklets.test.ts` green. Differential sweep in a scratch dir, `placeMenu` at `bae592d` against `a3ae2b8` over 402 × 874 (insets 62 / 34), bubble y 80 to 760, heights 30 and 60, 0 to 5 rows, moved by −300 to +336, three finger positions: `movedBy === 0` identical in 1,890 of 1,890 inputs, no reactions identical in every input, bar or card over the moved message in 1,635 of 6,720 cases before and 0 after. Patch file checks: the `placement.js` pre-image `49371d0` reverse-applies to the installed copy, the new post-image `877cb9a` matches the install after `pnpm install --frozen-lockfile`, and the three `patch_hash` occurrences in `pnpm-lock.yaml` carry `f5be813c…`, the patch's `shasum -a 256`. Full checks at `a3ae2b8`: `pnpm lint`, `pnpm typecheck`, `pnpm test` (app node 404 / 404, app Jest 25 suites / 47 tests, server 39 files, root 7 files), `pnpm build`, `pnpm check:private --range origin/main..HEAD`, all exit 0 on the first run. No verify agent: one MEDIUM fix proved by execution, with the sweep standing in for the differential harness.
+
+### Known regressions, deferred
+
+None.
+
+### Rework briefs
+
+None; no rework pass ran.
