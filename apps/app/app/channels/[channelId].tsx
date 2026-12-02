@@ -648,6 +648,10 @@ export default function ChannelScreen() {
     if (shown === undefined || shown.reactions.length === 0) return null
     return reactorNames(shown.reactions, me, names)
   }, [reactorsOf, me, messages, names])
+  // A sheet closed that way is closed for good: a later reaction to the message does not reopen it.
+  useEffect(() => {
+    if (reactorsOf !== null && reactors === null) setReactorsOf(null)
+  }, [reactorsOf, reactors])
   const closeReactors = useCallback(() => setReactorsOf(null), [])
   // Phon draws the pills under each bubble (`src/chat-reactions.tsx`), in place of the library's.
   const renderReactions = useMemo(

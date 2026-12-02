@@ -137,4 +137,18 @@ test('a long press on a reaction pill, or its screen-reader action, opens a shee
   expect(sheet()).toBeTruthy()
   await fireEvent(sheet(), 'accessibilityEscape')
   expect(screen.queryByLabelText('Who reacted')).toBeNull()
+
+  // The open sheet closes when the message's last reaction is taken back, and stays closed when
+  // someone reacts to that message again: only a long press opens it.
+  await fireEvent(screen.getByRole('button', { name: '❤️, 1 person' }), 'longPress')
+  expect(sheet()).toBeTruthy()
+  await socket.deliver({ type: 'reactions', messageId: 'message-1', reactions: [] })
+  expect(screen.queryByLabelText('Who reacted')).toBeNull()
+  await socket.deliver({
+    type: 'reactions',
+    messageId: 'message-1',
+    reactions: [{ emoji: '❤️', personIds: ['person-3'] }],
+  })
+  expect(screen.getByRole('button', { name: '❤️, 1 person' })).toBeTruthy()
+  expect(screen.queryByLabelText('Who reacted')).toBeNull()
 })
