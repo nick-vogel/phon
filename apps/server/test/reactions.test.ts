@@ -135,6 +135,22 @@ describe('reacting to a message', () => {
       { ...second, reactions: [{ emoji: '🎸', personIds: ['ben'] }] },
     ])
   })
+
+  it('names a reactor who never posted among the history authors, so the app does not call them a former member', async () => {
+    const { churchId } = await seedChurch({ people: [ben, cy, dee], channels: [general] })
+    const benSocket = await openSocket(churchId, 'ben', 'general')
+    const cySocket = await openSocket(churchId, 'cy', 'general')
+    const message = await post(benSocket, 'Rehearsal at 6')
+    await cySocket.nextFrame()
+
+    cySocket.send({ type: 'react', messageId: message.id, emoji: '👍' })
+    await cySocket.nextFrame()
+
+    expect((await readHistory(churchId, 'dee', 'general')).authors).toEqual([
+      { personId: 'ben', name: 'Ben Okafor', avatar: null },
+      { personId: 'cy', name: 'Cy Park', avatar: null },
+    ])
+  })
 })
 
 describe('a reaction the server refuses', () => {

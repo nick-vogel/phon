@@ -1165,8 +1165,8 @@ export class ChurchDirectory extends DurableObject<Env> {
 
   /**
    * The name and photo of each of these authors who is a current person of the church, once each,
-   * in the order given: the authors a channel's history names. Whoever may read the history may
-   * read them, since its messages already show who wrote them.
+   * in the order given: the authors and reactors a channel's history names. Whoever may read the
+   * history may read them, since its messages already show who wrote and who reacted to them.
    */
   authorNames(
     churchId: string,

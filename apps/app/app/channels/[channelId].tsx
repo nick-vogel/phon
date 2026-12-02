@@ -62,6 +62,7 @@ import {
   SendOptions,
   sendButtonProps,
 } from '../../src/chat-composer'
+import { reactionsDisplay } from '../../src/chat-reactions'
 import { composerArea } from '../../src/composer-area'
 import { GifPicker } from '../../src/gif-picker'
 import { imagePickers } from '../../src/image-picker'
@@ -74,6 +75,8 @@ import {
   mentionSuggestions,
 } from '../../src/mention-completion'
 import { noticeBanner } from '../../src/notice-banner'
+import { reactorNames } from '../../src/reaction-pills'
+import { ReactorsSheet } from '../../src/reactors-sheet'
 import { READ_MARKER_VIEWABILITY, type ReadMarks, readMarks } from '../../src/read-marker'
 import type { ThemeTokens } from '../../src/theme/theme'
 import { useTheme } from '../../src/theme/use-theme'
@@ -156,6 +159,8 @@ export default function ChannelScreen() {
   const requestedImages = useRef(new Set<string>())
   // The GIF keyboard's sheet is open.
   const [choosingGif, setChoosingGif] = useState(false)
+  // The message whose who-reacted sheet is open, by message ID, or null when none is.
+  const [reactorsOf, setReactorsOf] = useState<string | null>(null)
 
   useLayoutEffect(() => {
     navigation.setOptions({
@@ -552,10 +557,11 @@ export default function ChannelScreen() {
   )
 
   // A tap on an emoji takes the person's reaction off when the server already lists them under it,
-  // and adds it otherwise. Nothing changes here: the server's `reactions` frame does that.
+  // and adds it otherwise. Nothing changes here: the server's `reactions` frame does that. Under
+  // oversight nothing is sent, whatever reached here: the pills are disabled there as well.
   const onReactionPress = useCallback(
     (message: ChannelChatMessage, emoji: string) => {
-      if (me === null) return
+      if (me === null || overseeing) return
       const shown = messages.find((candidate) => candidate.id === String(message._id))
       if (shown === undefined) return
       const sent = hasReacted(shown, me.personId, emoji)
@@ -565,7 +571,7 @@ export default function ChannelScreen() {
         setStatus({ state: 'notice', text: 'Not connected. The reaction was not sent.' })
       }
     },
-    [me, messages, socket],
+    [me, messages, socket, overseeing],
   )
 
   // Uploads each picked image in turn, the caption and the send options with the first, and sends
@@ -630,10 +636,33 @@ export default function ChannelScreen() {
         : false,
     [composing, onPick],
   )
+  // A long press on a pill, or its screen-reader action, opens the who-reacted sheet.
+  const onShowReactors = useCallback((message: ChannelChatMessage) => {
+    setReactorsOf(String(message._id))
+  }, [])
+  // The sheet lists the message's reactions as the screen holds them now, so a `reactions` frame
+  // that arrives while it is open changes it. It closes when the message goes or has no reactions.
+  const reactors = useMemo(() => {
+    if (reactorsOf === null || me === null) return null
+    const shown = messages.find((candidate) => candidate.id === reactorsOf)
+    if (shown === undefined || shown.reactions.length === 0) return null
+    return reactorNames(shown.reactions, me, names)
+  }, [reactorsOf, me, messages, names])
+  // A sheet closed that way is closed for good: a later reaction to the message does not reopen it.
+  useEffect(() => {
+    if (reactorsOf !== null && reactors === null) setReactorsOf(null)
+  }, [reactorsOf, reactors])
+  const closeReactors = useCallback(() => setReactorsOf(null), [])
+  // Phon draws the pills under each bubble (`src/chat-reactions.tsx`), in place of the library's.
+  const renderReactions = useMemo(
+    () => reactionsDisplay({ readOnly: overseeing, onShowReactors }),
+    [overseeing, onShowReactors],
+  )
   // An admin reading by oversight cannot react: oversight is read only, and the server refuses it.
+  // The pills still show, as disabled buttons.
   const reactions = useMemo(
-    () => ({ isEnabled: !overseeing, onReactionPress }),
-    [overseeing, onReactionPress],
+    () => ({ isEnabled: !overseeing, onReactionPress, renderReactions }),
+    [overseeing, onReactionPress, renderReactions],
   )
 
   // In place of the composer when this person reads by oversight or may not post here.
@@ -764,6 +793,7 @@ export default function ChannelScreen() {
         darkTheme={theme.chat.darkTheme}
         colorScheme={theme.mode}
       />
+      <ReactorsSheet sections={reactors} onClose={closeReactors} />
       {composing && (
         <GifPicker visible={choosingGif} onPick={onPickGif} onClose={() => setChoosingGif(false)} />
       )}

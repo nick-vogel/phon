@@ -370,9 +370,14 @@ export function createWorker(deps: WorkerDeps): ExportedHandler<Env> {
         const { messages } = await channel.history(identity.churchId, channelId, {
           withDeleted: opened.seesDeleted,
         })
+        // Reactors too, so the app names a reactor who never posted rather than calling them a
+        // former member.
         const authors = await env.CHURCH_DIRECTORY.getByName(identity.churchId).authorNames(
           identity.churchId,
-          messages.map((message) => message.authorId),
+          messages.flatMap((message) => [
+            message.authorId,
+            ...message.reactions.flatMap((reaction) => reaction.personIds),
+          ]),
         )
         return Response.json({ messages, authors } satisfies ChannelHistory)
       }
