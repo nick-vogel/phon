@@ -1,6 +1,7 @@
 import { screen } from 'expo-router/testing-library'
 import {
   elementsOfferingTheAction,
+  holdTheUiThread,
   longPressTheBubble,
   openChannelShowing,
   performTheAction,
@@ -34,6 +35,23 @@ test('a message offers a screen reader a React action, which opens the reaction 
   expect(message.props.accessibilityActions).toEqual([{ name: 'react', label: 'React' }])
   expect(elementsOfferingTheAction('react')).toEqual([message])
   await performTheAction(message, 'react')
+
+  expect(await screen.findByRole('button', { name: '👍' })).toBeOnTheScreen()
+  expect(screen.getByRole('button', { name: 'Report' })).toBeOnTheScreen()
+})
+
+// A screen reader's action sends no touch, so nothing has measured the message when it fires. The
+// overlay places itself from the message's frame once, when it opens, so it opens only after the
+// measurement comes back from the UI thread: opened first, it was placed from an empty frame, at
+// the top of the screen, and slid down over the message.
+test('the React action opens the reaction bar once the message has been measured', async () => {
+  await openChannelShowing(textFromGrace('Bring a dish to share'))
+  const message = await theMessageForScreenReaders('Bring a dish to share')
+  const uiThread = holdTheUiThread()
+
+  await performTheAction(message, 'react')
+  expect(screen.queryByRole('button', { name: '👍' })).not.toBeOnTheScreen()
+  await uiThread.release()
 
   expect(await screen.findByRole('button', { name: '👍' })).toBeOnTheScreen()
   expect(screen.getByRole('button', { name: 'Report' })).toBeOnTheScreen()

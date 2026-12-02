@@ -290,6 +290,33 @@ export function elementsOfferingTheAction(name: string): HostElement[] {
 }
 
 /**
+ * Holds every worklet sent to the UI thread until `release` runs them, as a phone runs them on the
+ * UI thread after the JS call that sent them has returned. Reanimated's mock runs them at once, so
+ * without this a test cannot see JS act before a measurement on the UI thread has come back.
+ * `release` runs the held worklets, and the ones they send, and stops holding.
+ */
+export function holdTheUiThread(): { release: () => Promise<void> } {
+  type RunOnUI = <Args extends unknown[]>(
+    worklet: (...args: Args) => void,
+  ) => (...args: Args) => void
+  const reanimated = jest.requireMock<{ runOnUI: RunOnUI }>('react-native-reanimated')
+  const runOnUI = reanimated.runOnUI
+  const held: (() => void)[] = []
+  reanimated.runOnUI =
+    (worklet) =>
+    (...args) => {
+      held.push(() => worklet(...args))
+    }
+  return {
+    release: () =>
+      act(async () => {
+        reanimated.runOnUI = runOnUI
+        for (const worklet of held.splice(0)) worklet()
+      }),
+  }
+}
+
+/**
  * A screen reader's custom action on `element`, the one VoiceOver's actions rotor and TalkBack's
  * actions menu offer. The message list takes touches only once it has measured its rows, which
  * Jest never does, so this calls the element's own handler, as a screen reader's action reaches it.

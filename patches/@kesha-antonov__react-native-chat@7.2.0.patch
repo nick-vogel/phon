@@ -1,16 +1,57 @@
+diff --git a/lib/Bubble/BubbleMenu.d.ts b/lib/Bubble/BubbleMenu.d.ts
+index 7de6edfd6168076e2971f039e1c3be10b89230ec..74ec7f77e60a5b8a5949da4e0964063f70c539c7 100644
+--- a/lib/Bubble/BubbleMenu.d.ts
++++ b/lib/Bubble/BubbleMenu.d.ts
+@@ -31,7 +31,8 @@ export declare function useBubbleMenu(): {
+     setIsLifted: React.Dispatch<React.SetStateAction<boolean>>;
+     open: (touchX?: number, touchY?: number) => void;
+     close: () => void;
+-    measureBubble: () => void;
++    /** Measures the bubble's frame on the UI thread, then calls `onMeasured` on the JS thread. */
++    measureBubble: (onMeasured?: () => void) => void;
+ };
+ export type BubbleMenuState = ReturnType<typeof useBubbleMenu>;
+ /**
+diff --git a/lib/Bubble/BubbleMenu.js b/lib/Bubble/BubbleMenu.js
+index 70f005a8f4ddedaed61c3543ff8d63346b05ffca..7716be543b5369d7b0ed1a2f4a91194064b9e720 100644
+--- a/lib/Bubble/BubbleMenu.js
++++ b/lib/Bubble/BubbleMenu.js
+@@ -99,7 +99,9 @@ export function useBubbleMenu() {
+   const close = t2;
+   let t3;
+   if ($[3] !== bubbleContainerRef) {
+-    t3 = () => {
++    // `onMeasured` runs on the JS thread once the frame is set, for a caller that must not act
++    // before the bubble has been measured.
++    t3 = onMeasured => {
+       runOnUI(() => {
+         "worklet";
+ 
+@@ -112,6 +114,9 @@ export function useBubbleMenu() {
+             bubbleHeight: frame.height
+           });
+         }
++        if (onMeasured) {
++          runOnJS(onMeasured)();
++        }
+       })();
+     };
+     $[3] = bubbleContainerRef;
 diff --git a/lib/Bubble/PressableBubbleRow.d.ts b/lib/Bubble/PressableBubbleRow.d.ts
-index 0c33639af9e903c138bfb1c64c54be9e4aa618a4..3dd05ce37ba261ed4bd921b9e3391741cf58815c 100644
+index 0c33639af9e903c138bfb1c64c54be9e4aa618a4..0734691dedcdf8abbda036b2bc9b6d5875057d2d 100644
 --- a/lib/Bubble/PressableBubbleRow.d.ts
 +++ b/lib/Bubble/PressableBubbleRow.d.ts
-@@ -11,6 +11,8 @@ export type PressableBubbleRowProps<TMessage extends IMessage> = {
+@@ -11,7 +11,9 @@ export type PressableBubbleRowProps<TMessage extends IMessage> = {
      onPressMessage?: (context: unknown, message: TMessage) => void;
      /** The long-press fired; the finger's window coordinates, when known. */
      onLongPressStart: (touchX?: number, touchY?: number) => void;
+-    measureBubble: () => void;
 +    /** Opens the overlay on a double tap. The double tap is off when it is not given. */
 +    onDoubleTap?: (touchX?: number, touchY?: number) => void;
-     measureBubble: () => void;
++    measureBubble: (onMeasured?: () => void) => void;
      context: unknown;
      currentMessage: TMessage;
+     rowSurfaceStyle: StyleProp<ViewStyle>;
 @@ -29,5 +31,5 @@ export type PressableBubbleRowProps<TMessage extends IMessage> = {
   * shared value and a UI-thread worklet on every message in the conversation for a scale animation
   * most of them could never play.
@@ -20,7 +61,7 @@ index 0c33639af9e903c138bfb1c64c54be9e4aa618a4..3dd05ce37ba261ed4bd921b9e3391741
  //# sourceMappingURL=PressableBubbleRow.d.ts.map
 \ No newline at end of file
 diff --git a/lib/Bubble/PressableBubbleRow.js b/lib/Bubble/PressableBubbleRow.js
-index c9959c244cadbb5fe610c21b260a771502e86950..abfe04e1cd56f7103a51aa939e366e3d3ffc9d35 100644
+index c9959c244cadbb5fe610c21b260a771502e86950..d3289eda20363597881650c34edcf0b36368979b 100644
 --- a/lib/Bubble/PressableBubbleRow.js
 +++ b/lib/Bubble/PressableBubbleRow.js
 @@ -1,9 +1,10 @@
@@ -156,7 +197,8 @@ index c9959c244cadbb5fe610c21b260a771502e86950..abfe04e1cd56f7103a51aa939e366e3d
 +  const gesture = useExclusiveGestures(longPressGesture, doubleTapGesture, tapGesture);
 +  // A screen reader keeps the double tap for itself, so where a double tap opens the overlay the
 +  // message is one screen-reader element with a "React" action that opens it too. A screen reader
-+  // action has no finger position, so the overlay places itself from the bubble's measured frame.
++  // action has no finger position and no touch has measured the bubble, so the overlay opens once
++  // the bubble's frame is measured, and places itself from it.
 +  // A row with no double tap reads exactly as it does without this.
 +  const labels = useLabels();
 +  const reactForScreenReaders = useMemo(() => onDoubleTap ? {
@@ -168,8 +210,7 @@ index c9959c244cadbb5fe610c21b260a771502e86950..abfe04e1cd56f7103a51aa939e366e3d
 +    onAccessibilityAction: event_2 => {
 +      if (event_2.nativeEvent.actionName === 'react') {
 +        cancelPendingPress();
-+        measureBubble();
-+        onDoubleTap();
++        measureBubble(() => onDoubleTap());
 +      }
 +    }
 +  } : undefined, [cancelPendingPress, labels.reactAction, measureBubble, onDoubleTap]);
