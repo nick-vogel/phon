@@ -507,10 +507,15 @@ export default function ChannelScreen() {
     [overseeing, readOnly, leadsTeam, canMarkUrgent],
   )
   const composing = area.kind === 'compose'
-  // The server sends each flag on `GET /me` (phon#49), and a missing one is off, so a server that
-  // has turned GIF search off gets no search from this screen.
-  const searchingGifs = composing && me?.flags?.ops_gif_search === true
+  // The server sends each flag on `GET /me` (phon#49), and a missing one is off. A search answered
+  // turned off also ends GIF search here, since the flag can go off after `GET /me` was read.
+  const [gifsTurnedOff, setGifsTurnedOff] = useState(false)
+  const searchingGifs = composing && me?.flags?.ops_gif_search === true && !gifsTurnedOff
   const openGif = useCallback(() => setChoosingGif(true), [])
+  const turnOffGifs = useCallback(() => {
+    setChoosingGif(false)
+    setGifsTurnedOff(true)
+  }, [])
   const toggleTeamAnnouncement = useCallback(() => setAsTeamAnnouncement((on) => !on), [])
   const toggleUrgent = useCallback(() => setAsUrgent((on) => !on), [])
   const reconnectShown =
@@ -798,7 +803,12 @@ export default function ChannelScreen() {
       />
       <ReactorsSheet sections={reactors} onClose={closeReactors} />
       {searchingGifs && (
-        <GifPicker visible={choosingGif} onPick={onPickGif} onClose={() => setChoosingGif(false)} />
+        <GifPicker
+          visible={choosingGif}
+          onPick={onPickGif}
+          onClose={() => setChoosingGif(false)}
+          onTurnedOff={turnOffGifs}
+        />
       )}
     </View>
   )

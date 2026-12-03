@@ -22,7 +22,7 @@ describe('the deployed Worker and the seeded test identities', () => {
     ['people without a birthdate', '/people/without-birthdate', {}],
     ['GIF search', '/gifs?q=hi', {}],
   ])('refuses a test identity on the %s route', async (_label, path, headers) => {
-    // On, so the GIF search refusal below comes from the identity, not from the flag.
+    // On, so the test entry answers the GIF search 200 and the 401 below is the identity's alone.
     turnFlag('ops_gif_search', true)
     fakeKlipy()
     const { churchId } = await seedChurch({

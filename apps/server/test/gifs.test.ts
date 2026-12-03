@@ -13,18 +13,7 @@ async function church() {
 }
 
 describe('with GIF search turned off', () => {
-  it('refuses a search with 503 turned-off at the registry default, and asks KLIPY nothing', async () => {
-    const churchId = await church()
-    fakeKlipy({ pages: [[klipyItem('wave')]] })
-
-    const answered = await asMember(churchId, 'ben', '/gifs?q=hello')
-
-    expect(answered.status).toBe(503)
-    expect(await answered.json()).toEqual({ problem: 'turned-off' } satisfies GifSearchRefusal)
-    expect(klipyCalls()).toHaveLength(0)
-  })
-
-  it('refuses a search with 503 when the flag is turned off', async () => {
+  it('refuses a search with 503 turned-off while the var is off, and asks KLIPY nothing', async () => {
     const churchId = await church()
     turnFlag('ops_gif_search', false)
     fakeKlipy({ pages: [[klipyItem('wave')]] })
@@ -32,6 +21,7 @@ describe('with GIF search turned off', () => {
     const answered = await asMember(churchId, 'ben', '/gifs?q=hello')
 
     expect(answered.status).toBe(503)
+    expect(await answered.json()).toEqual({ problem: 'turned-off' } satisfies GifSearchRefusal)
     expect(klipyCalls()).toHaveLength(0)
   })
 })

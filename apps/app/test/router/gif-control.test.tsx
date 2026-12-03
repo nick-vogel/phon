@@ -1,5 +1,5 @@
 import type { ChannelHistory, ChannelList, ChannelPeople, Flags, Member } from '@phon/api-types'
-import { fireEvent, screen } from 'expo-router/testing-library'
+import { fireEvent, screen, waitFor } from 'expo-router/testing-library'
 import { forgetMe } from '../../src/api/client'
 import { answerServer, storeSession } from './fakes'
 import { startApp } from './start-app'
@@ -77,8 +77,28 @@ test.each([
   expect(screen.queryByRole('button', { name: 'Add a GIF' })).toBeNull()
 })
 
-test('the composer has the GIF control when the server sends ops_gif_search on', async () => {
+// phon#49: the flag can go off while the app holds a `GET /me` that says on. The first search
+// then answers 503 turned-off, and the app takes GIF search away instead of showing an error.
+test('a search that answers turned-off closes the GIF keyboard, removes its control, and shows no error', async () => {
   await openChannel({ ops_gif_search: true })
+  answerServer('GET', '/gifs', { status: 503, body: { problem: 'turned-off' } })
 
+  await fireEvent.press(screen.getByRole('button', { name: 'Add a GIF' }))
+  await fireEvent.changeText(await screen.findByPlaceholderText('Search KLIPY'), 'wave')
+
+  await waitFor(() => expect(screen.queryByPlaceholderText('Search KLIPY')).toBeNull())
+  expect(screen.queryByRole('button', { name: 'Add a GIF' })).toBeNull()
+  expect(screen.queryByText('GIFs could not be loaded. Try again.')).toBeNull()
+})
+
+test('a search that answers 503 with no turned-off problem shows the error and keeps the GIF control', async () => {
+  await openChannel({ ops_gif_search: true })
+  answerServer('GET', '/gifs', { status: 503 })
+
+  await fireEvent.press(screen.getByRole('button', { name: 'Add a GIF' }))
+  await fireEvent.changeText(await screen.findByPlaceholderText('Search KLIPY'), 'wave')
+
+  expect(await screen.findByText('GIFs could not be loaded. Try again.')).toBeOnTheScreen()
+  await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }))
   expect(screen.getByRole('button', { name: 'Add a GIF' })).toBeOnTheScreen()
 })

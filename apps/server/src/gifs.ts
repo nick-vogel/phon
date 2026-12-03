@@ -36,10 +36,10 @@ export async function searchGifs(
   identity: Identity,
 ): Promise<Response> {
   if (request.method !== 'GET') return new Response('Method not allowed', { status: 405 })
-  if (!readFlag(env, 'ops_gif_search')) return turnedOff()
   if (!(await env.CHURCH_DIRECTORY.getByName(identity.churchId).knows(identity))) {
     return new Response('Not found', { status: 404 })
   }
+  if (!readFlag(env, 'ops_gif_search')) return turnedOff()
 
   const asked = new URL(request.url).searchParams
   const q = (asked.get('q') ?? '').trim()

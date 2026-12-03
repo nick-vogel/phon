@@ -69,9 +69,9 @@
       "simple": { "limit": 1, "period": 60 }
     }
   ],
-  // Flags (phon#49, src/flags.ts), one var each. There are no named environments, so this value
-  // serves both `wrangler dev` and the deployed Worker. GIF search is on, as it was before the flag.
-  // The Vitest suite sets every flag off, its registry default (vitest.config.ts).
+  // Flags (phon#49, src/flags.ts), one JSON boolean each. There are no named environments, so each
+  // value serves both `wrangler dev` and the deployed Worker. FLAG_OPS_GIF_SEARCH: false stops
+  // every KLIPY call, for when the KLIPY quota runs short.
   "vars": { "FLAG_OPS_GIF_SEARCH": true },
   // The roster sync: every connected church, every 15 minutes.
   "triggers": { "crons": ["*/15 * * * *"] },

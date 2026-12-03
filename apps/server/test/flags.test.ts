@@ -1,44 +1,37 @@
 import { describe, expect, it } from 'vitest'
-import { readFlag } from '../src/flags.ts'
 import { readMe, seedChurch } from './support/church.ts'
-import { turnFlag } from './support/flags.ts'
+import { setFlagVar, turnFlag } from './support/flags.ts'
 
 const ben = { personId: 'ben', name: 'Ben Okafor' }
 
-function envWith(vars: Record<string, unknown>): Env {
-  return vars as unknown as Env
+async function church() {
+  return (await seedChurch({ people: [ben], channels: [] })).churchId
 }
 
-describe('reading a flag', () => {
+describe('sending flags to the app on GET /me', () => {
   it.each([
-    ['a JSON true', true],
-    ['the dashboard text "true"', 'true'],
-  ])('reads %s as on', (_label, value) => {
-    expect(readFlag(envWith({ FLAG_OPS_GIF_SEARCH: value }), 'ops_gif_search')).toBe(true)
+    ['on', true],
+    ['off', false],
+  ])('sends ops_gif_search %s while its var is %s', async (_label, on) => {
+    const churchId = await church()
+    turnFlag('ops_gif_search', on)
+
+    expect((await readMe(churchId, 'ben')).flags).toEqual({ ops_gif_search: on })
   })
 
+  // A flip is a commit (eng-pipeline#87): the var is a JSON boolean in wrangler.jsonc, so text
+  // set outside git, such as a dashboard variable, turns nothing on.
   it.each([
-    ['a JSON false', false],
-    ['the dashboard text "false"', 'false'],
-    ['a missing var', undefined],
-    ['any other text', 'yes'],
+    ['missing', undefined],
+    ['the text "true"', 'true'],
     ['a number', 1],
-  ])('reads %s as off, the registry default of ops_gif_search', (_label, value) => {
-    expect(readFlag(envWith({ FLAG_OPS_GIF_SEARCH: value }), 'ops_gif_search')).toBe(false)
-  })
-})
+  ])(
+    'sends ops_gif_search off, its registry default, while its var is %s',
+    async (_label, value) => {
+      const churchId = await church()
+      setFlagVar('ops_gif_search', value)
 
-describe('sending flags to the app', () => {
-  it('sends ops_gif_search off on GET /me at the registry default', async () => {
-    const { churchId } = await seedChurch({ people: [ben], channels: [] })
-
-    expect((await readMe(churchId, 'ben')).flags).toEqual({ ops_gif_search: false })
-  })
-
-  it('sends ops_gif_search on on GET /me when its var is on', async () => {
-    const { churchId } = await seedChurch({ people: [ben], channels: [] })
-    turnFlag('ops_gif_search', true)
-
-    expect((await readMe(churchId, 'ben')).flags).toEqual({ ops_gif_search: true })
-  })
+      expect((await readMe(churchId, 'ben')).flags).toEqual({ ops_gif_search: false })
+    },
+  )
 })
