@@ -507,6 +507,9 @@ export default function ChannelScreen() {
     [overseeing, readOnly, leadsTeam, canMarkUrgent],
   )
   const composing = area.kind === 'compose'
+  // The server sends each flag on `GET /me` (phon#49), and a missing one is off, so a server that
+  // has turned GIF search off gets no search from this screen.
+  const searchingGifs = composing && me?.flags?.ops_gif_search === true
   const openGif = useCallback(() => setChoosingGif(true), [])
   const toggleTeamAnnouncement = useCallback(() => setAsTeamAnnouncement((on) => !on), [])
   const toggleUrgent = useCallback(() => setAsUrgent((on) => !on), [])
@@ -781,7 +784,7 @@ export default function ChannelScreen() {
         listProps={listProps}
         renderTime={hideTime}
         renderInputToolbar={renderInputToolbar}
-        onPressEmoji={composing ? openGif : undefined}
+        onPressEmoji={searchingGifs ? openGif : undefined}
         emojiKeyboard={false}
         icons={chatIcons}
         labels={chatLabels}
@@ -794,7 +797,7 @@ export default function ChannelScreen() {
         colorScheme={theme.mode}
       />
       <ReactorsSheet sections={reactors} onClose={closeReactors} />
-      {composing && (
+      {searchingGifs && (
         <GifPicker visible={choosingGif} onPick={onPickGif} onClose={() => setChoosingGif(false)} />
       )}
     </View>

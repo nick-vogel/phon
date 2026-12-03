@@ -2,6 +2,7 @@ import { runInDurableObject } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { afterEach, beforeEach } from 'vitest'
 import { churchListCache } from '../../src/church-list.ts'
+import { clearTurnedFlags } from './flags.ts'
 import { network } from './network.ts'
 
 beforeEach(() => {
@@ -25,5 +26,6 @@ afterEach(async () => {
     // The church list cache outlives a test too, so the next test's list would otherwise answer
     // with this test's churches.
     churchListCache.clear()
+    clearTurnedFlags()
   }
 })

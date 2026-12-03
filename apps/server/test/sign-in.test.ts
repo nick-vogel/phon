@@ -142,6 +142,7 @@ describe('signing in with Planning Center', () => {
       canManageBirthdates: false,
       canModerate: false,
       avatar: null,
+      flags: { ops_gif_search: false },
     })
   })
 })

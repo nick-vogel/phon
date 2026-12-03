@@ -1,4 +1,5 @@
-import type { Gif, GifRendition, GifSearchResults } from '@phon/api-types'
+import type { Gif, GifRendition, GifSearchRefusal, GifSearchResults } from '@phon/api-types'
+import { readFlag } from './flags.ts'
 import type { Identity } from './identity.ts'
 import { MAX_IMAGE_BYTES } from './images.ts'
 
@@ -11,6 +12,9 @@ import { MAX_IMAGE_BYTES } from './images.ts'
  * the page. Its answer is built only from allow-listed fields of KLIPY's, so nothing KLIPY adds,
  * and no string carrying the key, reaches the app. A picked GIF is posted through
  * `POST /channels/:channelId/images` like any image, so the post gate decides there.
+ *
+ * While the `ops_gif_search` flag is off (phon#49), every search answers 503 before KLIPY is asked,
+ * so the KLIPY quota is spent on nothing.
  */
 
 /** KLIPY's API host (docs.klipy.com). */
@@ -32,6 +36,7 @@ export async function searchGifs(
   identity: Identity,
 ): Promise<Response> {
   if (request.method !== 'GET') return new Response('Method not allowed', { status: 405 })
+  if (!readFlag(env, 'ops_gif_search')) return turnedOff()
   if (!(await env.CHURCH_DIRECTORY.getByName(identity.churchId).knows(identity))) {
     return new Response('Not found', { status: 404 })
   }
@@ -141,6 +146,10 @@ function isObject(value: unknown): value is Record<string, unknown> {
 
 function badRequest(): Response {
   return new Response('Bad request', { status: 400 })
+}
+
+function turnedOff(): Response {
+  return Response.json({ problem: 'turned-off' } satisfies GifSearchRefusal, { status: 503 })
 }
 
 /** KLIPY failed or answered something unexpected. Phon's own body, never KLIPY's. */

@@ -29,6 +29,7 @@ describe('who the signed-in person is, with their role', () => {
       canManageBirthdates: false,
       canModerate: false,
       avatar: null,
+      flags: { ops_gif_search: false },
     })
   })
 
@@ -46,6 +47,7 @@ describe('who the signed-in person is, with their role', () => {
       canManageBirthdates: false,
       canModerate: true,
       avatar: null,
+      flags: { ops_gif_search: false },
     })
   })
 
@@ -63,6 +65,7 @@ describe('who the signed-in person is, with their role', () => {
       canManageBirthdates: true,
       canModerate: true,
       avatar: null,
+      flags: { ops_gif_search: false },
     })
   })
 })

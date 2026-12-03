@@ -69,6 +69,10 @@
       "simple": { "limit": 1, "period": 60 }
     }
   ],
+  // Flags (phon#49, src/flags.ts), one var each. There are no named environments, so this value
+  // serves both `wrangler dev` and the deployed Worker. GIF search is on, as it was before the flag.
+  // The Vitest suite sets every flag off, its registry default (vitest.config.ts).
+  "vars": { "FLAG_OPS_GIF_SEARCH": true },
   // The roster sync: every connected church, every 15 minutes.
   "triggers": { "crons": ["*/15 * * * *"] },
   // The Planning Center OAuth application (phon#14), the HMAC key of the email sign-in address and

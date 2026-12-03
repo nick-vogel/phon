@@ -20,6 +20,7 @@ describe('who the signed-in member is', () => {
       canManageBirthdates: false,
       canModerate: false,
       avatar: null,
+      flags: { ops_gif_search: false },
     })
   })
 

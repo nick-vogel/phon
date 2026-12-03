@@ -115,6 +115,16 @@ The Worker binds the bucket `phon-images` as `IMAGES` (`apps/server/wrangler.jso
 
 The composer's GIF button opens a GIF keyboard, whose search field reads "Search KLIPY", the attribution KLIPY requires. The app searches with `GET /gifs?q=<text>&page=<n>`, open to any current person of the church. The server searches KLIPY with its own key and fixed parameters: `content_filter=high` (G rated only) and `format_filter=gif` on every request, whatever the app's query says. It answers only allow-listed fields, each GIF's slug, title, a preview file and the file to post, and drops any GIF whose kept strings carry the key. A KLIPY failure answers 502 with Phon's own body. The app downloads the picked GIF's file from KLIPY's CDN and posts it with `POST /channels/:channelId/images` like any image, so the post gate, the send options and the 10 MiB limit apply as they do to a photo.
 
+GIF search sits behind the `ops_gif_search` flag, a kill switch for the KLIPY quota. While it is off, `GET /gifs` answers 503 with `{ "problem": "turned-off" }` and asks KLIPY nothing, and the composer shows no GIF button. To turn it off, set `FLAG_OPS_GIF_SEARCH` to `false` in `vars` in `apps/server/wrangler.jsonc` and deploy. See Flags below.
+
+### Flags
+
+`apps/server/src/flags.ts` holds the one registry of flags: each flag's name, kind and default, and the wrangler var that holds its value. `apps/server/wrangler.jsonc` sets each var in `vars`, and a missing var or one that is neither on nor off reads as the flag's default. The Worker sends every flag's value to the app as `flags` on `GET /me`, and the app holds no value of its own, so a flag missing there is off. The Vitest suite runs every flag at its registry default, and a test that needs one on turns it with `turnFlag` from `apps/server/test/support/flags.ts`.
+
+| Flag             | Kind  | Default | Var                       | Guards                                   |
+| ---------------- | ----- | ------- | ------------------------- | ---------------------------------------- |
+| `ops_gif_search` | `ops` | off     | `FLAG_OPS_GIF_SEARCH`, on | GIF search, which spends the KLIPY quota |
+
 ## Roster sync
 
 Planning Center Services, and the Groups of the Group types an admin turns on, are the source of truth for who is in which channel. The sync reads with one dedicated Planning Center account per church, the sync account, and never with a volunteer's token: sign-in drops every volunteer token, as above.
