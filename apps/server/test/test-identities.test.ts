@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { asMember, openSocket, readHistory, seedChurch, testIdentity } from './support/church.ts'
 import { fetchDeployed } from './support/deployed.ts'
+import { turnFlag } from './support/flags.ts'
 import { fakeKlipy, klipyCalls } from './support/klipy.ts'
 
 describe('the deployed Worker and the seeded test identities', () => {
@@ -21,6 +22,8 @@ describe('the deployed Worker and the seeded test identities', () => {
     ['people without a birthdate', '/people/without-birthdate', {}],
     ['GIF search', '/gifs?q=hi', {}],
   ])('refuses a test identity on the %s route', async (_label, path, headers) => {
+    // On, so the test entry answers the GIF search 200 and the 401 below is the identity's alone.
+    turnFlag('ops_gif_search', true)
     fakeKlipy()
     const { churchId } = await seedChurch({
       people: [

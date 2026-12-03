@@ -425,6 +425,7 @@ describe('connecting a church, which names its first admin', () => {
       canManageBirthdates: true,
       canModerate: true,
       avatar: null,
+      flags: { ops_gif_search: false },
     })
   })
 

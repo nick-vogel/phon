@@ -7,6 +7,7 @@ import type { ChurchSeed } from '../../src/church-directory.ts'
 import type { Authenticate } from '../../src/identity.ts'
 import { createWorker } from '../../src/worker.ts'
 import { withCaller } from './callers.ts'
+import { withTurnedFlags } from './flags.ts'
 import { refusingMailer } from './mailer.ts'
 
 export { Channel, ChurchDirectory, ChurchRegistry } from '../../src/index.ts'
@@ -34,6 +35,9 @@ export default {
     const asCaller = new Request(request, {
       headers: withCaller(request.headers),
     }) as typeof request
-    return worker.fetch?.(asCaller, env, ctx) ?? new Response('Not found', { status: 404 })
+    return (
+      worker.fetch?.(asCaller, withTurnedFlags(env), ctx) ??
+      new Response('Not found', { status: 404 })
+    )
   },
 } satisfies ExportedHandler<Env>

@@ -97,6 +97,23 @@ export interface GifSearchResults {
 }
 
 /**
+ * The 503 answer to `GET /gifs` while the `ops_gif_search` flag is off. The server asks KLIPY
+ * nothing, so the quota is spent on nothing.
+ */
+export interface GifSearchRefusal {
+  problem: 'turned-off'
+}
+
+/** The flags the server reads, by name (phon#49). */
+export type FlagName = 'ops_gif_search'
+
+/**
+ * Each flag's value, as the server reads it. The app holds no value of its own: a flag missing
+ * here is off.
+ */
+export type Flags = Partial<Record<FlagName, boolean>>
+
+/**
  * A channel's history, oldest message first, with the name of each of its authors and reactors who
  * is a current person of the church: the authors in the order each first posted, then each reactor
  * who never posted. A person who left the church is not in `authors`.
@@ -269,6 +286,11 @@ export interface Member {
    * `Authorization` header as every call.
    */
   avatar?: string | null
+  /**
+   * The flag values, which `GET /me` adds. Missing from an older server, so a missing flag is off,
+   * and the app shows no feature a flag guards.
+   */
+  flags?: Flags
 }
 
 /**

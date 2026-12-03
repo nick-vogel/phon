@@ -24,6 +24,7 @@ import { type ChurchListCache, churchListRoute } from './church-list.ts'
 import { REGISTRY_NAME } from './church-registry.ts'
 import { connectRoute } from './connect.ts'
 import { emailSignInRoute } from './email-sign-in.ts'
+import { readFlags } from './flags.ts'
 import { searchGifs } from './gifs.ts'
 import type { Authenticate, Identity } from './identity.ts'
 import { acceptImage, type ImageRefusal, imageKey, MAX_IMAGE_BYTES } from './images.ts'
@@ -86,7 +87,8 @@ export function createWorker(deps: WorkerDeps): ExportedHandler<Env> {
         if (identity === null) return signInFirst()
         if (request.method !== 'GET') return methodNotAllowed()
         const member = await env.CHURCH_DIRECTORY.getByName(identity.churchId).member(identity)
-        return member === null ? notFound() : Response.json(member satisfies Member)
+        if (member === null) return notFound()
+        return Response.json({ ...member, flags: readFlags(env) } satisfies Member)
       }
 
       if (url.pathname === '/me/oversight-notice') {

@@ -38,7 +38,8 @@ import { authorizationHeader, bearerToken, clearSession, subscribeSession } from
 /**
  * What went wrong with a server call, as the server said it. The app shows it and decides nothing
  * from it: a 401 is "not signed in", a 403 "not allowed", a 404 "not found", a 400 "invalid", a
- * 409 "conflict", a 413 "too large", a 415 "unsupported", and anything else is "unavailable".
+ * 409 "conflict", a 413 "too large", a 415 "unsupported", a 503 `{ problem: 'turned-off' }` "turned
+ * off" (a feature behind a flag the server turned off, phon#49), and anything else "unavailable".
  */
 export type ServerProblem =
   | 'not-signed-in'
@@ -48,6 +49,7 @@ export type ServerProblem =
   | 'conflict'
   | 'too-large'
   | 'unsupported'
+  | 'turned-off'
   | 'unavailable'
 
 export class ServerError extends Error {
@@ -89,7 +91,20 @@ async function call(path: string, init: { method: string; body?: unknown }): Pro
   } catch (error) {
     throw new ServerError('unavailable', `${path} could not be reached: ${String(error)}`)
   }
+  if (response.status === 503 && (await problemOf(response)) === 'turned-off') {
+    throw new ServerError('turned-off', `${path} is turned off`)
+  }
   return checked(path, token, response)
+}
+
+/** The `problem` of a refusal's JSON body, or null when the body has none. */
+async function problemOf(response: Response): Promise<unknown> {
+  try {
+    const body: unknown = await response.clone().json()
+    return typeof body === 'object' && body !== null && 'problem' in body ? body.problem : null
+  } catch {
+    return null
+  }
 }
 
 /** A response the server answered, once checked: a 401 clears the session as `call` says. */

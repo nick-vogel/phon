@@ -1,7 +1,8 @@
 import { exports } from 'cloudflare:workers'
-import type { GifSearchResults } from '@phon/api-types'
-import { describe, expect, it } from 'vitest'
+import type { GifSearchRefusal, GifSearchResults } from '@phon/api-types'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { asMember, seedChurch } from './support/church.ts'
+import { turnFlag } from './support/flags.ts'
 import { fakeKlipy, KLIPY_SEARCH, KLIPY_TEST_KEY, klipyCalls, klipyItem } from './support/klipy.ts'
 import { network } from './support/network.ts'
 
@@ -11,7 +12,25 @@ async function church() {
   return (await seedChurch({ people: [ben], channels: [] })).churchId
 }
 
+describe('with GIF search turned off', () => {
+  it('refuses a search with 503 turned-off while the var is off, and asks KLIPY nothing', async () => {
+    const churchId = await church()
+    turnFlag('ops_gif_search', false)
+    fakeKlipy({ pages: [[klipyItem('wave')]] })
+
+    const answered = await asMember(churchId, 'ben', '/gifs?q=hello')
+
+    expect(answered.status).toBe(503)
+    expect(await answered.json()).toEqual({ problem: 'turned-off' } satisfies GifSearchRefusal)
+    expect(klipyCalls()).toHaveLength(0)
+  })
+})
+
 describe('searching GIFs', () => {
+  beforeEach(() => {
+    turnFlag('ops_gif_search', true)
+  })
+
   it('asks KLIPY for G-rated GIFs only, on every search, whatever the app asks for', async () => {
     const churchId = await church()
     fakeKlipy({ pages: [[klipyItem('wave')], [klipyItem('wave-again')]] })

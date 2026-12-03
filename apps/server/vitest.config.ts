@@ -1,5 +1,6 @@
 import { cloudflareTest } from '@cloudflare/vitest-plugin'
 import { defineConfig } from 'vitest/config'
+import { FLAGS } from './src/flags.ts'
 
 export default defineConfig({
   plugins: [
@@ -9,12 +10,14 @@ export default defineConfig({
       wrangler: { configPath: './wrangler.jsonc' },
       miniflare: {
         // Test values for the Planning Center OAuth application's secrets, the email hash key and
-        // the KLIPY API key.
+        // the KLIPY API key. Each flag's var holds its registry default, which replaces the
+        // wrangler.jsonc value: a test that needs another value turns it (test/support/flags.ts).
         bindings: {
           PCO_CLIENT_ID: 'phon-test-client',
           PCO_CLIENT_SECRET: 'phon-test-secret',
           EMAIL_HASH_KEY: 'phon-test-email-hash-key',
           KLIPY_API_KEY: 'phon-test-klipy-key',
+          ...Object.fromEntries(Object.values(FLAGS).map((flag) => [flag.variable, flag.default])),
         },
         // A local bucket, which replaces the wrangler.jsonc binding: no test reaches a real one,
         // even if that binding later sets `remote: true`.

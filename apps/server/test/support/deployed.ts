@@ -6,6 +6,7 @@ import {
 import { env } from 'cloudflare:workers'
 import deployed from '../../src/index.ts'
 import { withCaller } from './callers.ts'
+import { withTurnedFlags } from './flags.ts'
 
 /** The origin every test request is sent to. */
 export const DEPLOYED_ORIGIN = 'https://phon.test'
@@ -13,13 +14,13 @@ export const DEPLOYED_ORIGIN = 'https://phon.test'
 /**
  * Sends a request to the deployed entry, src/index.ts, rather than the test entry. The handler is
  * called directly, so a redirect comes back as the 302 itself and a test can read its `Location`.
- * It runs on the Worker's own bindings unless the test gives it others, and as a new caller unless
- * the test names one.
+ * It runs on the Worker's own bindings, with the flags the test turned, unless the test gives it
+ * others, and as a new caller unless the test names one.
  */
 export async function fetchDeployed(
   path: string,
   init: RequestInit = {},
-  bindings: Env = env,
+  bindings: Env = withTurnedFlags(env),
 ): Promise<Response> {
   const ctx = createExecutionContext()
   const request = new Request(`${DEPLOYED_ORIGIN}${path}`, {
