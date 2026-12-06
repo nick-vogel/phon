@@ -2,9 +2,9 @@ import type { FlagName, Flags } from '@phon/api-types'
 import { type AppVersion, parseAppVersion } from './app-version.ts'
 
 /**
- * The one registry of Phon's flags (phon#49). Each flag's value comes from a wrangler var in
- * wrangler.jsonc, so a flip is a commit and a deploy. The app holds no value of its own: the
- * Worker sends it each flag on `GET /me`.
+ * The one registry of Phon's flags (phon#49), and beside it the minimum app version (phon#46). Each
+ * value comes from a wrangler var in wrangler.jsonc, so a flip or a new minimum is a commit and a
+ * deploy. The app holds no flag value of its own: the Worker sends it each flag on `GET /me`.
  *
  * An `ops` flag is a kill switch for a feature that spends something outside Phon, such as a
  * third party's quota.

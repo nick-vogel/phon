@@ -7,7 +7,7 @@ import { NO_STORE } from './sign-in.ts'
  * answers 426 before any route runs, and the app shows its update screen.
  */
 
-/** The request header that carries the app's version. */
+/** `APP_VERSION_HEADER` in `apps/app/src/api/app-version.ts`, and the two must stay the same. */
 export const APP_VERSION_HEADER = 'Phon-App-Version'
 
 /**

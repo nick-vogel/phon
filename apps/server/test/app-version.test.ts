@@ -51,7 +51,6 @@ describe('refusing an app below the minimum version', () => {
     expect(await response.json()).toEqual(UPDATE_REQUIRED)
   })
 
-  // Semver precedence: a pre-release comes before its release.
   it('answers 426 to a pre-release of the minimum version', async () => {
     setMinimumAppVersion('2.0.0')
 
@@ -74,11 +73,18 @@ describe('letting every other request through', () => {
     socket.close()
   })
 
-  it('passes an old version while no minimum is set', async () => {
-    setMinimumAppVersion(undefined)
+  // A minimum that is not a semver string reads as none, so a typo never locks every app out.
+  it.each([
+    ['no minimum is set', undefined],
+    ['the minimum is not semver', '2.0'],
+    ['the minimum is not a string', 2],
+  ])('passes an old version while %s', async (_label, minimum) => {
+    setMinimumAppVersion(minimum)
 
     expect((await readMe('0.0.1')).status).toBe(200)
     expect((await listChurches('0.0.1')).status).toBe(200)
+    const socket = await acceptSocket(await upgradeSocket('0.0.1'), 'sunday-team')
+    socket.close()
   })
 })
 
