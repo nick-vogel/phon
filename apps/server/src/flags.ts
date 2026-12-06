@@ -22,9 +22,11 @@ export const FLAGS = {
   ops_gif_search: { kind: 'ops', default: false, variable: 'FLAG_OPS_GIF_SEARCH' },
 } as const satisfies Record<FlagName, FlagDefinition>
 
-export function readFlag(env: Env, name: FlagName): boolean {
+type FlagVars = Partial<Record<(typeof FLAGS)[FlagName]['variable'], unknown>>
+
+export function readFlag(vars: FlagVars, name: FlagName): boolean {
   const { default: fallback, variable } = FLAGS[name]
-  const value: unknown = env[variable]
+  const value: unknown = vars[variable]
   return typeof value === 'boolean' ? value : fallback
 }
 
