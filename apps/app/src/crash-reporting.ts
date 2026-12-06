@@ -22,8 +22,9 @@ export function startCrashReporting(): void {
     // GlitchTip's React Native page turns sessions off: GlitchTip does not track them.
     enableAutoSessionTracking: false,
     // iOS records each request's full URL natively, query included, where `beforeBreadcrumb`
-    // never sees it. The JavaScript breadcrumbs already record the app's requests: Expo SDK 58
-    // replaces the global `fetch`, and the SDK records its calls as `fetch` breadcrumbs.
+    // never sees it. The JavaScript breadcrumbs already record the app's requests but the photo
+    // upload: Expo SDK 58 replaces the global `fetch`, and the SDK records its calls as `fetch`
+    // breadcrumbs. The upload calls `expo/fetch` itself, so it leaves none.
     enableNetworkBreadcrumbs: false,
     // iOS's native touch and screen breadcrumbs, and the accessibility identifiers they carry,
     // reach a native crash report without passing `beforeSend`.
