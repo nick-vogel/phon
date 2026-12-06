@@ -14,7 +14,8 @@ kind.
 
 **An epic in flight keeps the epic-branch flow until it lands.** An epic is in flight when its epic branch is on
 `origin`, which `git ls-remote --heads origin 'phon-<epic number>-*'` shows. Its tickets keep landing on that branch,
-and the epic reaches `main` through one pull request. On 2026-12-05 `origin` holds only `main`, so no epic is in flight.
+and the epic reaches `main` through one pull request. On 2026-12-05 `origin` holds no epic branch, only `main` and a
+ticket's own branch, so no epic is in flight.
 A branch from the private archive is not an epic branch here: it shares no history with `main`.
 
 **The merge owner** runs in the main checkout and merges every pull request into `main`, one at a time, by
