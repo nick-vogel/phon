@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { unstable_convertConfigBindingsToStartWorkerBindings, unstable_readConfig } from 'wrangler'
@@ -116,5 +117,21 @@ describe('the Worker Previews configuration', () => {
   it('keeps GIF search off, so a Preview never spends the KLIPY quota', () => {
     const vars = previews(config()).vars ?? {}
     assert.equal(readFlag(vars, 'ops_gif_search'), false)
+  })
+})
+
+describe('the Preview deploy script', () => {
+  /**
+   * A new Preview starts from the account's Preview base config, set in the dashboard, unless the
+   * deploy passes --ignore-base-config. A binding set there would never pass through the tests
+   * above, so the script that deploys a Preview takes its settings from wrangler.jsonc alone.
+   */
+  it('deploys from wrangler.jsonc alone, never from the dashboard base config', async () => {
+    const manifest = JSON.parse(
+      await readFile(join(import.meta.dirname, '..', '..', 'package.json'), 'utf8'),
+    ) as { scripts?: Record<string, string> }
+    const script = manifest.scripts?.preview ?? ''
+    assert.match(script, /^wrangler preview\b/, 'package.json has no preview script')
+    assert.ok(script.split(/\s+/).includes('--ignore-base-config'), script)
   })
 })
