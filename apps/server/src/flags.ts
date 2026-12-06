@@ -1,4 +1,5 @@
 import type { FlagName, Flags } from '@phon/api-types'
+import { type AppVersion, parseAppVersion } from './app-version.ts'
 
 /**
  * The one registry of Phon's flags (phon#49). Each flag's value comes from a wrangler var in
@@ -32,4 +33,15 @@ export function readFlags(env: Env): Flags {
   return Object.fromEntries(
     (Object.keys(FLAGS) as FlagName[]).map((name) => [name, readFlag(env, name)]),
   )
+}
+
+/**
+ * The minimum app version (phon#46), from the `MIN_APP_VERSION` wrangler var, so raising it is a
+ * commit and a deploy, as a flag flip is. Unset, or anything but a semver string, reads as no
+ * minimum, so a typo never locks every app out; `test/app-version.test.ts` fails on a committed
+ * value that does not parse.
+ */
+export function readMinimumAppVersion(env: Env): AppVersion | null {
+  const value: unknown = (env as unknown as Record<string, unknown>).MIN_APP_VERSION
+  return typeof value === 'string' ? parseAppVersion(value) : null
 }

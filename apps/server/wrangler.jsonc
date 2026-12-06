@@ -72,6 +72,10 @@
   // Flags (phon#49, src/flags.ts), one JSON boolean each. There are no named environments, so each
   // value serves both `wrangler dev` and the deployed Worker. FLAG_OPS_GIF_SEARCH: false stops
   // every KLIPY call, for when the KLIPY quota runs short.
+  // MIN_APP_VERSION (phon#46, src/app-version.ts), unset: no app is refused. Set to a semver
+  // version such as "1.2.0", it refuses every request from an app whose `Phon-App-Version` is
+  // below it with 426, and the app shows its update screen. test/app-version.test.ts fails on a
+  // value that is not semver.
   "vars": { "FLAG_OPS_GIF_SEARCH": true },
   // The roster sync: every connected church, every 15 minutes.
   "triggers": { "crons": ["*/15 * * * *"] },
