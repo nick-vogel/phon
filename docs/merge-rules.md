@@ -8,11 +8,10 @@ The merge owner (`/km:merge-owner`) reads this file before its first gate. Read 
   bypass. A push to a PR dismisses a stale review, but no review is required, so a push costs
   nothing. Every review thread must be resolved before the merge. The ruleset requires an
   up-to-date branch (`strict_required_status_checks_policy: true`): a PR merges only when its head
-  contains the current `main`, so its required check ran on the tree the merge puts on `main`. It
-  also blocks a force push and a deletion of `main`, so every change to `main`, this file
-  included, lands through a PR.
-- **Merge method.** A merge commit (`gh pr merge <n> --merge`) for every branch, epic and lane
-  alike. The ruleset allows no other method.
+  contains the current `main`. It also blocks a force push and a deletion of `main`, so every
+  change to `main`, this file included, lands through a PR.
+- **Merge method.** A merge commit (`gh pr merge <n> --merge`) for every pull request, an epic's
+  and a ticket's alike. The ruleset allows no other method.
 - **Together check.** CI runs it on every pull request: `pnpm install --frozen-lockfile`,
   `pnpm lint`, `pnpm typecheck`, `pnpm test`. "Lint, type check and test" is a required check.
   When `main` moved under a PR, update the branch and let CI test the combined tree.
