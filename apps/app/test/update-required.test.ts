@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { reportsUpdateRequired } from '../src/update-required.ts'
+import {
+  isUpdateRequired,
+  reportsUpdateRequired,
+  watchForUpdateRequired,
+} from '../src/update-required.ts'
 
 // Each message is the native library's own, as `src/update-required.ts` cites them. A test against
 // these strings cannot observe a library that changes its wording; the Simulator demo of phon#46
@@ -32,4 +36,34 @@ describe('reading a 426 from a native failure message', () => {
       assert.equal(reportsUpdateRequired(message as string), false)
     })
   }
+})
+
+// The update-required state lasts for the rest of the run, so the failures that leave it unset are
+// checked first.
+describe('a native request watched for a 426', () => {
+  it('answers what the request answered', async () => {
+    assert.equal(
+      await watchForUpdateRequired(Promise.resolve('file:///image.jpg')),
+      'file:///image.jpg',
+    )
+    assert.equal(isUpdateRequired(), false)
+  })
+
+  it("fails with the request's own error, and leaves the app as it is, on any other failure", async () => {
+    const failure = new Error('Unable to download a file: response has status 404')
+    await assert.rejects(
+      watchForUpdateRequired(Promise.reject(failure)),
+      (error) => error === failure,
+    )
+    assert.equal(isUpdateRequired(), false)
+  })
+
+  it("fails with the request's own error, and requires an update, on a 426", async () => {
+    const failure = new Error('Unable to download a file: response has status 426')
+    await assert.rejects(
+      watchForUpdateRequired(Promise.reject(failure)),
+      (error) => error === failure,
+    )
+    assert.equal(isUpdateRequired(), true)
+  })
 })

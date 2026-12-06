@@ -20,7 +20,6 @@ import { loadUrgentSetup, useUrgentSetup } from '../src/urgent-setup'
 void SplashScreen.preventAutoHideAsync()
 
 export default function RootLayout() {
-  // An app below the minimum supported version shows the update screen in place of every screen.
   const updateRequired = useUpdateRequired()
   const session = useSession()
   const signedIn = session.token !== null

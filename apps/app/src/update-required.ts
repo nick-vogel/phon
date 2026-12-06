@@ -48,3 +48,21 @@ export function isUpdateRequired(): boolean {
 export function reportsUpdateRequired(message: string): boolean {
   return /\b426\b/.test(message)
 }
+
+/** Sets the update-required state when a native failure's message reports a 426. */
+export function noteFailureMessage(message: string): void {
+  if (reportsUpdateRequired(message)) requireUpdate()
+}
+
+/**
+ * Answers a native request's result as it is, its failure included, once a failure whose message
+ * reports a 426 has set the update-required state.
+ */
+export async function watchForUpdateRequired<T>(request: Promise<T>): Promise<T> {
+  try {
+    return await request
+  } catch (error) {
+    noteFailureMessage(String(error))
+    throw error
+  }
+}

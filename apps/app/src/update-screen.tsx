@@ -1,11 +1,6 @@
-import { useMemo } from 'react'
-import { Linking, Platform, ScrollView, StyleSheet, Text, View } from 'react-native'
-import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import type { ThemeTokens } from './theme/theme'
-import { useTheme } from './theme/use-theme'
+import { Linking, Platform, Text } from 'react-native'
 import { Button } from './ui/button'
-import { ONE_TIME_SCREEN_COLOURS } from './ui/screen-colours'
-import { headerlessPadding, type VerticalInsets } from './ui/screen-padding'
+import { NoticeScreen, useNoticeBodyStyle } from './ui/notice-screen'
 
 /**
  * Phon's store listings, which the update screen's button opens. Empty until the listings exist,
@@ -26,48 +21,19 @@ function storeFor(os: typeof Platform.OS): { name: string; url: string } {
  * says this app is below the minimum supported version (phon#46).
  */
 export function UpdateScreen() {
-  const { tokens } = useTheme()
-  const { top, bottom } = useSafeAreaInsets()
-  const styles = useMemo(() => stylesFor(tokens, { top, bottom }), [tokens, top, bottom])
+  const body = useNoticeBodyStyle()
   const store = storeFor(Platform.OS)
-
   return (
-    <View style={styles.frame}>
-      <ScrollView contentContainerStyle={styles.screen}>
-        <View style={styles.column}>
-          <Text style={styles.title} accessibilityRole="header">
-            Update Phon
-          </Text>
-          <Text style={styles.body}>This version of Phon is out of date and no longer works.</Text>
-          {store.url === '' ? (
-            <Text style={styles.body}>Update Phon from {store.name} to keep using it.</Text>
-          ) : (
-            <>
-              <Text style={styles.body}>Update to the latest version to keep using Phon.</Text>
-              <Button
-                label={`Open ${store.name}`}
-                onPress={() => void Linking.openURL(store.url)}
-              />
-            </>
-          )}
-        </View>
-      </ScrollView>
-    </View>
+    <NoticeScreen title="Update Phon">
+      <Text style={body}>This version of Phon is out of date and no longer works.</Text>
+      {store.url === '' ? (
+        <Text style={body}>Update Phon from {store.name} to keep using it.</Text>
+      ) : (
+        <>
+          <Text style={body}>Update to the latest version to keep using Phon.</Text>
+          <Button label={`Open ${store.name}`} onPress={() => void Linking.openURL(store.url)} />
+        </>
+      )}
+    </NoticeScreen>
   )
-}
-
-/** Laid out as the oversight notice is: a centred column that scrolls at the largest text size. */
-function stylesFor(tokens: ThemeTokens, insets: VerticalInsets) {
-  const padding = headerlessPadding(tokens.spacing.xl, insets)
-  return StyleSheet.create({
-    frame: { flex: 1, backgroundColor: tokens[ONE_TIME_SCREEN_COLOURS.surface], ...padding.frame },
-    screen: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', ...padding.content },
-    column: { width: '100%', maxWidth: 400, gap: tokens.spacing.lg },
-    title: {
-      color: tokens[ONE_TIME_SCREEN_COLOURS.text],
-      fontSize: tokens.type.title1,
-      fontWeight: '700',
-    },
-    body: { color: tokens[ONE_TIME_SCREEN_COLOURS.text], fontSize: tokens.type.body },
-  })
 }

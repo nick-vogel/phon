@@ -1,8 +1,7 @@
 import type { ClientFrame, ServerFrame } from '@phon/api-types'
-import { appVersionHeader } from './app-version'
+import { serverHeaders } from './app-version'
 import { channelSocketEvents } from './channel-socket-events'
 import { socketOrigin } from './config'
-import { authorizationHeader } from './session'
 
 export interface ChannelSocketHandlers {
   /** The server accepted the socket, so every message stored from now on comes as a frame. */
@@ -50,7 +49,7 @@ export function openChannelSocket(
   const socket = new WebSocket(
     `${socketOrigin()}/channels/${encodeURIComponent(channelId)}/socket`,
     null,
-    { headers: { ...authorizationHeader(), ...appVersionHeader() } },
+    { headers: serverHeaders() },
   )
   const events = channelSocketEvents(handlers, () => socket.close(1000, 'left the channel'))
   socket.onopen = () => events.opened()

@@ -1,5 +1,6 @@
 import * as Application from 'expo-application'
 import { requireUpdate } from '../update-required'
+import { authorizationHeader } from './session'
 
 /**
  * The request header that carries the app's version to the Worker (phon#46). It is
@@ -16,6 +17,14 @@ export const APP_VERSION_HEADER = 'Phon-App-Version'
 export function appVersionHeader(): Record<string, string> {
   const version = Application.nativeApplicationVersion
   return version === null ? {} : { [APP_VERSION_HEADER]: version }
+}
+
+/**
+ * The headers of a request to the Worker that does not go through `serverFetch`, such as the
+ * channel socket's upgrade: the session and the app's version.
+ */
+export function serverHeaders(): Record<string, string> {
+  return { ...authorizationHeader(), ...appVersionHeader() }
 }
 
 /** Notes a 426 from the Worker as the app-wide update-required state, and answers the response. */

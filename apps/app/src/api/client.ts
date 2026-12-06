@@ -31,7 +31,7 @@ import type {
 } from '@phon/api-types'
 import { fetch as expoFetch } from 'expo/fetch'
 import { File } from 'expo-file-system'
-import { appVersionHeader, noteUpdateRequired, serverFetch } from './app-version'
+import { noteUpdateRequired, serverFetch, serverHeaders } from './app-version'
 import { apiOrigin } from './config'
 import { imagePart } from './image-part'
 import { authorizationHeader, bearerToken, clearSession, subscribeSession } from './session'
@@ -308,7 +308,7 @@ export async function postImage(
     response = noteUpdateRequired(
       await expoFetch(`${apiOrigin()}${path}`, {
         method: 'POST',
-        headers: { ...authorizationHeader(), ...appVersionHeader() },
+        headers: serverHeaders(),
         body: form,
       }),
     )

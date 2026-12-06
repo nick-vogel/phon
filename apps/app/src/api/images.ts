@@ -1,9 +1,8 @@
 import type { Gif, MessageImage } from '@phon/api-types'
 import { Directory, File, Paths } from 'expo-file-system'
-import { reportsUpdateRequired, requireUpdate } from '../update-required'
-import { appVersionHeader } from './app-version'
+import { watchForUpdateRequired } from '../update-required'
+import { serverHeaders } from './app-version'
 import { imageUrl } from './client'
-import { authorizationHeader } from './session'
 
 /** The file extension for each image type the server serves. */
 const EXTENSIONS: Record<string, string> = {
@@ -39,17 +38,13 @@ async function fetchOnce(channelId: string, image: MessageImage): Promise<string
   if (file.exists) return file.uri
   directory.create({ intermediates: true, idempotent: true })
   const partial = new File(directory, `${name}.part`)
-  let downloaded: File
-  try {
-    downloaded = await File.downloadFileAsync(imageUrl(channelId, image.id), partial, {
-      headers: { ...authorizationHeader(), ...appVersionHeader() },
+  // The download hands the app no status on a failure, only a message that carries it.
+  const downloaded = await watchForUpdateRequired(
+    File.downloadFileAsync(imageUrl(channelId, image.id), partial, {
+      headers: serverHeaders(),
       idempotent: true,
-    })
-  } catch (error) {
-    // The download hands the app no status, only a message that carries it.
-    if (reportsUpdateRequired(String(error))) requireUpdate()
-    throw error
-  }
+    }),
+  )
   await downloaded.move(file)
   return file.uri
 }
