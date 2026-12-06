@@ -14,7 +14,8 @@ The merge owner (`/km:merge-owner`) reads this file before its first gate. Read 
   and a ticket's alike. The ruleset allows no other method.
 - **Together check.** CI runs it on every pull request: `pnpm install --frozen-lockfile`,
   `pnpm lint`, `pnpm typecheck`, `pnpm test`. "Lint, type check and test" is a required check.
-  When `main` moved under a PR, update the branch and let CI test the combined tree.
+  When `main` moved under a PR, GitHub blocks the merge until the branch is updated, and CI then
+  tests the combined tree.
 - **Repo gates.**
   - `pnpm check:private --range origin/main..origin/<head>` passes on the PR's commits, and
     `pnpm check:private --stdin` passes on the PR's title and body. The repository is public, so
