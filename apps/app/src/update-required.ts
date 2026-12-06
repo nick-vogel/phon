@@ -50,7 +50,7 @@ export function reportsUpdateRequired(message: string): boolean {
 }
 
 /** Sets the update-required state when a native failure's message reports a 426. */
-export function noteFailureMessage(message: string): void {
+export function noteUpdateRequiredMessage(message: string): void {
   if (reportsUpdateRequired(message)) requireUpdate()
 }
 
@@ -62,7 +62,7 @@ export async function watchForUpdateRequired<T>(request: Promise<T>): Promise<T>
   try {
     return await request
   } catch (error) {
-    noteFailureMessage(String(error))
+    noteUpdateRequiredMessage(String(error))
     throw error
   }
 }

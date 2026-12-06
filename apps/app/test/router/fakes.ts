@@ -16,9 +16,9 @@ import { SESSION_STORAGE_KEY } from '../../src/api/session'
  * - the app's push module, whose import already reaches the native notifications module;
  * - the native application version, which expo-application reads from the build: `1.4.2`;
  * - the server: the global `fetch`, answering only the routes a test gave it, and recording the
- *   headers of every request. Two paths to the
- *   server do not go through it: photo uploads, which use `expo/fetch`, and the channel's
- *   WebSocket. A test that reaches either fakes it first;
+ *   headers of every request. Three paths to the server do not go through it: photo uploads,
+ *   which use `expo/fetch`, image downloads, which use expo-file-system, and the channel's
+ *   WebSocket. A test that reaches one fakes it first;
  * - Planning Center's auth session: `WebBrowser.openAuthSessionAsync`, answering as a test said;
  * - links that reach the running app: expo-linking's `url` event, which `openLink` sends;
  * - the native alert: `Alert.alert`, which taps the button a test named.
