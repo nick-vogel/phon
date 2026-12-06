@@ -45,6 +45,18 @@ The app reads one variable when it is bundled, from the same local env as the Wo
 
 - `EXPO_PUBLIC_PHON_API_URL`: the Worker's origin, such as `https://phon.example.workers.dev`. The app derives the WebSocket origin from it.
 
+### Crash reporting
+
+The app reports crashes to the maintainer's self-hosted GlitchTip through the Sentry React Native SDK and its Expo config plugin (phon#47). The setup is `apps/app/src/crash-reporting.ts`. GlitchTip's address names the maintainer's own host, so it lives only in EAS, in the `preview` and `production` environments:
+
+- `EXPO_PUBLIC_GLITCHTIP_DSN`: the GlitchTip project's DSN. A build without it, such as every local build, starts no reporting.
+- `SENTRY_URL`, `SENTRY_ORG` and `SENTRY_PROJECT`: the GlitchTip instance, and the slugs of its organization and project. The plugin in `app.json` names none of them, and Sentry's CLI reads them from the build's environment ahead of the `sentry.properties` file the plugin writes.
+- `SENTRY_AUTH_TOKEN`, a secret: a GlitchTip API token, which uploads the source maps.
+
+A release build uploads its Hermes source maps during the native build, through the plugin's Xcode and Gradle steps, and GlitchTip matches a crash to its map by the debug ID that `apps/app/metro.config.js` writes into both. Without the token the Xcode step fails the build; set `SENTRY_DISABLE_AUTO_UPLOAD=true` to build a release locally. A report carries the release, `chat.phon.app@<version>+<build>`, and no person, device name, console line or URL query, so no name, email or message leaves the phone.
+
+The crash drill proves it end to end. The `preview-simulator` build profile, the only one that turns the drill on, makes a preview build for the iOS Simulator. Opening `phon://crash-drill` in it throws a `CrashDrillError` from `apps/app/src/crash-drill.ts`, and the report in GlitchTip names that file and line.
+
 ## Sign-in
 
 A volunteer signs in with their Planning Center account: OAuth 2.0 with PKCE and the `openid` scope, through one confidential OAuth application. The Worker keeps no state between the three routes:

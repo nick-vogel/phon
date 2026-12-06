@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { redirectSystemPath } from '../app/+native-intent.ts'
+import { CrashDrillError } from '../src/crash-drill.ts'
 
 // The router tests run this through `renderRouter`, which passes it only a path such as
 // `/connect` (see `test/router/start-app.ts`). A phone passes the full URL, tested here.
@@ -36,5 +37,23 @@ describe('the link rewrite', () => {
 
     assert.equal(answer, '/')
     assert.ok(reported.mock.calls[0]?.arguments.some((value) => value instanceof TypeError))
+  })
+
+  it('crashes the app on the crash drill link in a build with the drill on', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    process.env.EXPO_PUBLIC_CRASH_DRILL = 'on'
+    t.after(() => delete process.env.EXPO_PUBLIC_CRASH_DRILL)
+
+    assert.equal(redirectSystemPath({ path: 'phon://crash-drill', initial: false }), null)
+    assert.throws(() => t.mock.timers.tick(0), CrashDrillError)
+  })
+
+  it('passes the crash drill link through without a crash in a build with the drill off', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    delete process.env.EXPO_PUBLIC_CRASH_DRILL
+
+    const link = 'phon://crash-drill'
+    assert.equal(redirectSystemPath({ path: link, initial: false }), link)
+    assert.doesNotThrow(() => t.mock.timers.tick(0))
   })
 })

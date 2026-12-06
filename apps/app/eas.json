@@ -6,6 +6,15 @@
       "distribution": "internal",
       "env": { "EXPO_PUBLIC_PHON_API_URL": "https://api.phon.chat" }
     },
+    "preview-simulator": {
+      "distribution": "internal",
+      "environment": "preview",
+      "ios": { "simulator": true },
+      "env": {
+        "EXPO_PUBLIC_PHON_API_URL": "https://api.phon.chat",
+        "EXPO_PUBLIC_CRASH_DRILL": "on"
+      }
+    },
     "production": {
       "autoIncrement": true,
       "env": { "EXPO_PUBLIC_PHON_API_URL": "https://api.phon.chat" }

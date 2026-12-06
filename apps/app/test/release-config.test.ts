@@ -40,15 +40,38 @@ describe('the release configuration for the store builds', () => {
   })
 
   // The pilot builds (phon-archive#240) are preview builds, and the store builds are production
-  // builds. The app stops at start without the address, so each one names the production Worker.
+  // builds. The app stops at start without the address, so each one names the production Worker,
+  // as does the Simulator build of the preview that runs the crash drill.
   it('points the preview and production builds at the production Worker', () => {
     const eas = appFile('eas.json')
-    for (const profile of ['preview', 'production']) {
+    for (const profile of ['preview', 'preview-simulator', 'production']) {
       assert.equal(
         eas.build[profile].env?.EXPO_PUBLIC_PHON_API_URL,
         'https://api.phon.chat',
         profile,
       )
     }
+  })
+
+  // A member's app ignores `phon://crash-drill`, so no one can crash it with a link (phon#47).
+  it('turns the crash drill on in the Simulator build of the preview only', () => {
+    const eas = appFile('eas.json')
+    for (const [profile, config] of Object.entries<{ env?: Record<string, string> }>(eas.build)) {
+      assert.equal(
+        config.env?.EXPO_PUBLIC_CRASH_DRILL === 'on',
+        profile === 'preview-simulator',
+        profile,
+      )
+    }
+  })
+
+  // The source map upload reads GlitchTip's address from SENTRY_URL in EAS, because the address
+  // names the maintainer's own host and the repository is public (phon#47).
+  it('names no crash reporting server in the Sentry config plugin', () => {
+    const { expo } = appFile('app.json')
+    const sentry = expo.plugins.filter((plugin: string | [string, unknown]) =>
+      (Array.isArray(plugin) ? plugin[0] : plugin).startsWith('@sentry/react-native'),
+    )
+    assert.deepEqual(sentry, ['@sentry/react-native'])
   })
 })

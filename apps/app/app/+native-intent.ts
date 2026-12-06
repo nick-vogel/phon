@@ -1,4 +1,5 @@
 import type { NativeIntent } from 'expo-router'
+import { crashDrillOn, crashTheApp } from '../src/crash-drill.ts'
 
 /**
  * The routes the Planning Center auth sessions return to the app on: `phon://sign-in` and
@@ -12,6 +13,9 @@ const AUTH_RETURN_ROUTES = new Set(['sign-in', 'connect'])
  * code sign-in screen, which only ever opens on top of the sign-in screen so its Back leads there.
  */
 const SIGN_IN_FIRST_ROUTES = new Set([...AUTH_RETURN_ROUTES, 'email-sign-in'])
+
+/** The link that crashes a build with the crash drill on: `phon://crash-drill` (`src/crash-drill.ts`). */
+const CRASH_DRILL_ROUTE = 'crash-drill'
 
 /**
  * Rewrites each link before the router acts on it, without reading the session: this runs
@@ -31,6 +35,10 @@ export const redirectSystemPath: NonNullable<NativeIntent['redirectSystemPath']>
 }) => {
   try {
     const route = routeOf(path)
+    if (route === CRASH_DRILL_ROUTE && crashDrillOn()) {
+      crashTheApp()
+      return initial ? '/' : null
+    }
     if (initial) return SIGN_IN_FIRST_ROUTES.has(route) ? '/sign-in' : path
     return AUTH_RETURN_ROUTES.has(route) ? null : path
   } catch (error) {
