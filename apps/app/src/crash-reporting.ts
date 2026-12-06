@@ -33,24 +33,13 @@ export function startCrashReporting(): void {
   })
 }
 
-const SYSTEM_CATEGORIES = new Set([
-  'app.lifecycle',
-  'ui.lifecycle',
-  'device.event',
-  'device.orientation',
-  'network.event',
-])
-const REQUEST_CATEGORIES = new Set(['xhr', 'fetch', 'http'])
-
 /**
  * The breadcrumbs a report keeps: the app's requests, with their method, status and path without
- * IDs, and what the operating system did to the app. Everything else goes, the console first,
- * since a log line may quote a message or a name.
+ * IDs. Everything else goes, the console first, since a log line may quote a message or a name.
  */
 function keptBreadcrumb(breadcrumb: ReportBreadcrumb): ReportBreadcrumb | null {
   const category = breadcrumb.category ?? ''
-  if (SYSTEM_CATEGORIES.has(category)) return breadcrumb
-  if (!REQUEST_CATEGORIES.has(category)) return null
+  if (category !== 'xhr' && category !== 'fetch') return null
   const { method, status_code, url } = breadcrumb.data ?? {}
   return {
     type: breadcrumb.type,
@@ -67,7 +56,7 @@ function keptBreadcrumb(breadcrumb: ReportBreadcrumb): ReportBreadcrumb | null {
 
 /**
  * The report as it leaves the phone. It drops each field the SDK or a library can fill with a
- * person or their words, since the app itself sets none: the user, the request, the extra data,
+ * person or their words, since the app itself sets none: the user, the extra data,
  * and the device's name (an iPhone's name is often its owner's). It keeps the kept breadcrumbs
  * only, and takes the IDs and the query out of every URL in its message and its errors: the
  * client's errors name the path they called, a path such as `/people/<id>/role` names a person,
@@ -75,16 +64,12 @@ function keptBreadcrumb(breadcrumb: ReportBreadcrumb): ReportBreadcrumb | null {
  */
 function withoutPersonalContent(event: ReportEvent): ReportEvent {
   delete event.user
-  delete event.request
   delete event.extra
   if (event.contexts?.device !== undefined) delete event.contexts.device.name
   if (event.breadcrumbs !== undefined) {
     event.breadcrumbs = event.breadcrumbs.flatMap((breadcrumb) => keptBreadcrumb(breadcrumb) ?? [])
   }
   if (event.message !== undefined) event.message = withoutIdsOrQueries(event.message)
-  if (event.logentry?.message !== undefined) {
-    event.logentry.message = withoutIdsOrQueries(event.logentry.message)
-  }
   for (const exception of event.exception?.values ?? []) {
     if (exception.value !== undefined) exception.value = withoutIdsOrQueries(exception.value)
   }

@@ -4,9 +4,9 @@ export class CrashDrillError extends Error {
 }
 
 /**
- * Whether this build answers the crash drill link, `phon://crash-drill`: only the
- * `preview-simulator` build profile in `eas.json` turns it on, so a pilot or store build ignores
- * the link and no one can crash a member's app with it.
+ * Whether this build answers the crash drill link, `phon://crash-drill`. A pilot or store build
+ * ignores it, so no one can crash a member's app with a link; `test/release-config.test.ts` holds
+ * which build profile turns it on.
  */
 export function crashDrillOn(): boolean {
   return process.env.EXPO_PUBLIC_CRASH_DRILL === 'on'

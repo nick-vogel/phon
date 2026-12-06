@@ -51,5 +51,8 @@ describe('the link rewrite', () => {
     process.env.EXPO_PUBLIC_CRASH_DRILL = 'on'
     assert.equal(redirectSystemPath({ path: link, initial: false }), null)
     assert.throws(() => t.mock.timers.tick(0), CrashDrillError)
+    // A cold start on the link opens the root path, since the router needs somewhere to start.
+    assert.equal(redirectSystemPath({ path: link, initial: true }), '/')
+    assert.throws(() => t.mock.timers.tick(0), CrashDrillError)
   })
 })

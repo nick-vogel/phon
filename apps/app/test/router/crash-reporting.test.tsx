@@ -87,19 +87,27 @@ describe('a report from a build with a DSN', () => {
       data: { method: 'GET', status_code: 500, url: 'https://phon.example/gifs?q=birthday%20cake' },
     })
     Sentry.captureException(new Error('/gifs?q=birthday%20cake&page=1 answered 500'))
+    Sentry.captureMessage('/gifs?q=birthday%20cake could not be read')
     await Sentry.flush()
 
-    const [report, ...more] = sentReports()
+    // The scope's breadcrumbs are the ones the native SDK copies, for a crash in native code.
+    expect(
+      Sentry.getIsolationScope()
+        .getScopeData()
+        .breadcrumbs.map((b) => b.category),
+    ).toEqual(['xhr'])
+    const [error, message, ...more] = sentReports()
     expect(more).toHaveLength(0)
-    expect(report?.exception).toMatchObject({
+    expect(error?.exception).toMatchObject({
       values: [{ type: 'Error', value: '/gifs answered 500' }],
     })
-    expect(report?.breadcrumbs).toEqual([
+    expect(error?.breadcrumbs).toEqual([
       expect.objectContaining({
         category: 'xhr',
         data: { method: 'GET', status_code: 500, url: 'https://phon.example/gifs' },
       }),
     ])
-    expect(JSON.stringify(report)).not.toMatch(/rehearsal|birthday/)
+    expect(message?.message).toBe('/gifs could not be read')
+    expect(JSON.stringify([error, message])).not.toMatch(/rehearsal|birthday/)
   })
 })
