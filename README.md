@@ -125,6 +125,18 @@ GIF search sits behind the `ops_gif_search` flag, a kill switch for the KLIPY qu
 | ---------------- | ----- | ------- | ------------------------- | ---------------------------------------- |
 | `ops_gif_search` | `ops` | off     | `FLAG_OPS_GIF_SEARCH`, on | GIF search, which spends the KLIPY quota |
 
+### Minimum app version
+
+The app sends its marketing version, the native application version (`version` in `apps/app/app.json` at build time), as the `Phon-App-Version` header on every request to the Worker, signed in or not, and on the channel socket's upgrade. The Worker reads it before any route, the caller limits included. When the header parses as semver and is below `MIN_APP_VERSION`, it answers `426 Upgrade Required` with `{ "problem": "update-required" }`. A request with no header (curl, Planning Center's OAuth redirects), or with one that does not parse as semver, goes on.
+
+`MIN_APP_VERSION` is a wrangler var in `vars` in `apps/server/wrangler.jsonc`, read by `readMinimumAppVersion` in `apps/server/src/flags.ts`. Unset, as it is now, it means no minimum. Raising it is a commit and a deploy, like a flag flip. `apps/server/test/app-version.test.ts` fails when the committed value is set and not semver, since the Worker would read it as no minimum.
+
+The first 426 from any call or from the socket puts the app in one update-required state for the rest of its run, and the root layout shows the update screen in place of every other screen. Its store button opens the listing in `STORE_URLS` (`apps/app/src/update-screen.tsx`); while a platform's URL is empty, as both are until the listings exist, the screen has no button and says to update from the store. To see it locally, run the Worker with a minimum above the app's version:
+
+```sh
+pnpm dev:server --var MIN_APP_VERSION:99.0.0
+```
+
 ## Roster sync
 
 Planning Center Services, and the Groups of the Group types an admin turns on, are the source of truth for who is in which channel. The sync reads with one dedicated Planning Center account per church, the sync account, and never with a volunteer's token: sign-in drops every volunteer token, as above.

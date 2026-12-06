@@ -1,0 +1,23 @@
+import { screen } from 'expo-router/testing-library'
+import { answerServer, storeSession } from './fakes'
+import { startApp } from './start-app'
+
+// What this test cannot observe, and the Simulator walk that covers it: see `startApp`. The
+// Simulator demo of phon#46 shows the update screen against a local Worker whose minimum is above
+// the app's version.
+
+test('a 426 from a server call shows the update screen in place of every other screen', async () => {
+  storeSession('test-session')
+  answerServer('GET', '/me/oversight-notice', {
+    status: 426,
+    body: { problem: 'update-required' },
+  })
+
+  await startApp({ initialUrl: '/' })
+
+  expect(await screen.findByRole('header', { name: 'Update Phon' })).toBeOnTheScreen()
+  // The store listings do not exist yet, so the screen sends the person to the store by name.
+  expect(screen.getByText('Update Phon from the App Store to keep using it.')).toBeOnTheScreen()
+  expect(screen.queryByRole('button')).not.toBeOnTheScreen()
+  expect(screen.queryByText('Before you start')).not.toBeOnTheScreen()
+})

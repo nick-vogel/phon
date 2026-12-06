@@ -1,11 +1,13 @@
 import type { ServerFrame } from '@phon/api-types'
+import { reportsUpdateRequired, requireUpdate } from '../update-required.ts'
 import type { ChannelSocketHandlers } from './channel-socket'
 
 /** What a channel socket's platform events do, and the app's own close. */
 export interface ChannelSocketEvents {
   opened(): void
   message(data: unknown): void
-  closed(code: number | undefined): void
+  /** The platform closed the socket, with the close code and reason when it reports them. */
+  closed(code: number | undefined, reason?: string): void
   /** The app closes the socket: no event of it is passed on from now. */
   close(): void
 }
@@ -41,7 +43,9 @@ export function channelSocketEvents(
       }
       handlers.onFrame(frame)
     },
-    closed(code) {
+    closed(code, reason) {
+      // A refused upgrade never opens, and only its reason carries the status.
+      if (!opened && reason !== undefined && reportsUpdateRequired(reason)) requireUpdate()
       if (!closedByApp) handlers.onClose(opened, code)
     },
     close() {

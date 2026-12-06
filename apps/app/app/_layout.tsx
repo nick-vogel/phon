@@ -11,6 +11,8 @@ import { keepRegisteredForPush } from '../src/push'
 import { loadAppearance, useAppearance } from '../src/theme/appearance'
 import { headerOptions, navigationColours } from '../src/theme/header-options'
 import { useTheme } from '../src/theme/use-theme'
+import { useUpdateRequired } from '../src/update-required'
+import { UpdateScreen } from '../src/update-screen'
 import { loadUrgentSetup, useUrgentSetup } from '../src/urgent-setup'
 
 // The launch screen stays up until the layout below has something to show, so the app opens on it
@@ -18,6 +20,8 @@ import { loadUrgentSetup, useUrgentSetup } from '../src/urgent-setup'
 void SplashScreen.preventAutoHideAsync()
 
 export default function RootLayout() {
+  // An app below the minimum supported version shows the update screen in place of every screen.
+  const updateRequired = useUpdateRequired()
   const session = useSession()
   const signedIn = session.token !== null
   const notice = useOversightNotice()
@@ -46,12 +50,12 @@ export default function RootLayout() {
   // Nothing shows until the stored session is read, so a signed-in member never sees sign-in flash,
   // nor until the server says whether they have seen the notice, so no channel flashes before it,
   // nor until the stored appearance is read, so a member who chose Dark never sees a light frame.
-  // The launch screen covers the wait, and every one of these loads settles on failure too.
+  // The launch screen covers the wait, and every one of these loads settles on failure too. The
+  // update screen waits only for the appearance it is drawn in.
   const launching =
-    !session.loaded ||
     !appearance.loaded ||
-    (signedIn && !notice.loaded) ||
-    (sawNotice && !urgentSetup.loaded)
+    (!updateRequired &&
+      (!session.loaded || (signedIn && !notice.loaded) || (sawNotice && !urgentSetup.loaded)))
 
   useEffect(() => {
     void loadSession()
@@ -80,6 +84,15 @@ export default function RootLayout() {
   }, [launching])
 
   if (launching) return null
+
+  if (updateRequired) {
+    return (
+      <SafeAreaProvider>
+        <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
+        <UpdateScreen />
+      </SafeAreaProvider>
+    )
+  }
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
