@@ -4,7 +4,7 @@ import { describe, it } from 'node:test'
 import { unstable_convertConfigBindingsToStartWorkerBindings, unstable_readConfig } from 'wrangler'
 import { readFlag } from '../../src/flags.ts'
 
-/** The settings of one half of the configuration that these tests read, as wrangler names them. */
+/** What these tests read of one half of the configuration. */
 interface Settings {
   r2_buckets?: { binding: string; bucket_name?: string; preview_bucket_name?: string }[]
   ratelimits?: { name: string; namespace_id: string; simple: { limit: number; period: number } }[]
@@ -20,7 +20,7 @@ type Config = Settings & { previews?: Settings }
 
 /**
  * The Worker's configuration as wrangler reads it to deploy. A Preview takes no setting from the top
- * level: `npx wrangler preview` deploys the `previews` block alone, so each test below reads the two
+ * level: `wrangler preview` deploys the `previews` block alone, so each test below reads the two
  * halves side by side. The return type is this file's own: wrangler declares its own with a type
  * from a package it bundles and does not install, so TypeScript reads that one as `any`.
  */
@@ -52,20 +52,20 @@ function bindingNames(of: Settings): string[] {
 
 describe('the Worker Previews configuration', () => {
   it('declares every binding production declares, under the same name', () => {
-    const production = config()
-    assert.deepEqual(bindingNames(previews(production)), bindingNames(production))
+    const worker = config()
+    assert.deepEqual(bindingNames(previews(worker)), bindingNames(worker))
   })
 
   it('binds a test bucket, never one of production', () => {
-    const production = config()
+    const worker = config()
     const productionBuckets = new Set(
-      (production.r2_buckets ?? []).flatMap((bucket) => [
+      (worker.r2_buckets ?? []).flatMap((bucket) => [
         bucket.bucket_name,
         bucket.preview_bucket_name,
       ]),
     )
     assert.ok(productionBuckets.has('phon-images'))
-    for (const bucket of previews(production).r2_buckets ?? []) {
+    for (const bucket of previews(worker).r2_buckets ?? []) {
       assert.ok(
         !productionBuckets.has(bucket.bucket_name),
         `${bucket.binding} names ${bucket.bucket_name}, a production bucket`,
@@ -73,26 +73,25 @@ describe('the Worker Previews configuration', () => {
     }
   })
 
-  it("holds each rate limit to production's limit, in a namespace of its own", () => {
-    const production = config()
-    const productionLimits = new Map(
-      (production.ratelimits ?? []).map((limit) => [limit.name, limit]),
-    )
-    const counted = new Map<string, string>()
-    for (const limit of previews(production).ratelimits ?? []) {
+  it("holds each rate limit to production's limit", () => {
+    const worker = config()
+    const productionLimits = new Map((worker.ratelimits ?? []).map((limit) => [limit.name, limit]))
+    for (const limit of previews(worker).ratelimits ?? []) {
       const productionLimit = productionLimits.get(limit.name)
       assert.ok(productionLimit, `${limit.name} has no production limit`)
       assert.deepEqual(limit.simple, productionLimit.simple, limit.name)
-      for (const other of productionLimits.values()) {
-        assert.notEqual(
-          limit.namespace_id,
-          other.namespace_id,
-          `${limit.name} counts in ${other.name}'s production namespace`,
-        )
-      }
+    }
+  })
+
+  it('counts each rate limit in a namespace no other limit uses', () => {
+    const worker = config()
+    const counted = new Map(
+      (worker.ratelimits ?? []).map((limit) => [limit.namespace_id, `production's ${limit.name}`]),
+    )
+    for (const limit of previews(worker).ratelimits ?? []) {
       const sharer = counted.get(limit.namespace_id)
-      assert.equal(sharer, undefined, `${limit.name} counts in ${sharer}'s Preview namespace`)
-      counted.set(limit.namespace_id, limit.name)
+      assert.equal(sharer, undefined, `${limit.name} counts in ${sharer}'s namespace`)
+      counted.set(limit.namespace_id, `the Preview's ${limit.name}`)
     }
   })
 
@@ -113,6 +112,6 @@ describe('the Worker Previews configuration', () => {
 
   it('keeps GIF search off, so a Preview never spends the KLIPY quota', () => {
     const vars = previews(config()).vars ?? {}
-    assert.equal(readFlag(vars as unknown as Env, 'ops_gif_search'), false)
+    assert.equal(readFlag(vars, 'ops_gif_search'), false)
   })
 })

@@ -83,7 +83,7 @@
   "secrets": {
     "required": ["PCO_CLIENT_ID", "PCO_CLIENT_SECRET", "EMAIL_HASH_KEY", "KLIPY_API_KEY"]
   },
-  // Worker Previews (phon#48): `npx wrangler preview` deploys a Preview with its own URL and its own
+  // Worker Previews (phon#48): `wrangler preview` deploys a Preview with its own URL and its own
   // Durable Object storage, and takes no setting from the top level, so this block names every
   // binding the Worker reads from `env`. A binding left out fails the Preview with error 1101. Each
   // one is a test resource, never production's, and test/config/previews.test.ts holds it to that.
@@ -125,8 +125,9 @@
     // GIF search off, so testing never spends the KLIPY quota.
     "vars": { "FLAG_OPS_GIF_SEARCH": false }
   },
-  // Serves Previews on workers.dev, and leaves production's own workers.dev address off. A deploy
-  // writes it; on 2026-12-05 it was turned on through the API, and production's versions then
-  // answered 404 at `<version>-phon-server.<subdomain>.workers.dev`.
+  // Serves Previews on workers.dev, and leaves production's own workers.dev address off. The same
+  // setting serves version URLs, which Cloudflare does not make for a Worker with Durable Objects
+  // (the "Limitations" of developers.cloudflare.com/workers/versions-and-deployments/version-urls/),
+  // so no production version answers at one: on 2026-12-05 each answered 404.
   "preview_urls": true
 }

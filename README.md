@@ -182,7 +182,7 @@ A minor opens fewer channels than an adult (phon#17): announcements while they c
 
 A risky Worker change runs first on a Worker Preview: the branch's Worker on real Cloudflare, at a URL of its own, with test resources only. Installed apps always call production, so one bad deploy breaks every one of them at once. Give a change a Preview before it merges when it adds or changes a Durable Object migration, or changes the shape of a route the app calls (a route, a request or response body, a socket frame).
 
-`npx wrangler preview` deploys the Worker's code from the current branch, with the `previews` block of `apps/server/wrangler.jsonc` and none of its top-level bindings. That block binds:
+`wrangler preview` deploys the Worker's code from the current branch, with the `previews` block of `apps/server/wrangler.jsonc` and none of its top-level bindings. That block binds:
 
 - the three Durable Object classes, in namespaces Cloudflare makes for each Preview, so a Preview starts with no church and its migrations never touch production's storage;
 - the bucket `phon-images-preview`, shared by every Preview, never `phon-images`;
@@ -190,7 +190,7 @@ A risky Worker change runs first on a Worker Preview: the branch's Worker on rea
 - the send-email binding, allowed to send only to `previews@phon.chat`, an Email Routing address that forwards to the maintainer;
 - `FLAG_OPS_GIF_SEARCH` off, so testing never spends the KLIPY quota.
 
-`apps/server/test/config/previews.test.ts` fails when the block leaves out a binding production declares (the Preview would fail with error 1101 when the Worker reads it), names a production bucket or rate limit namespace, lets email go to anyone but a phon.chat address, or turns GIF search on. A Preview runs no Cron Trigger, so the roster sync never runs there, and it holds no secrets, so neither sign-in works on it.
+`apps/server/test/config/previews.test.ts` fails when the block leaves out a binding production declares (the Preview would fail with error 1101 when the Worker reads it), names a production bucket, holds a rate limit to another limit than production's or counts it in a namespace another limit uses, lets email go anywhere but one phon.chat address, or turns GIF search on. A Preview runs no Cron Trigger, so the roster sync never runs there, and it holds no secrets, so neither sign-in works on it.
 
 To deploy one, from the branch:
 
