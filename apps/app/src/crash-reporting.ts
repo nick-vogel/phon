@@ -77,11 +77,11 @@ function withoutPersonalContent(event: ReportEvent): ReportEvent {
 }
 
 /**
- * Each path or URL in the text without its query or fragment, and with each segment that holds a
+ * Each path or URL in the text without its query, and with each segment that holds a
  * digit, which is an ID such as a person's, as `:id`: `/people/4821/role?x=1` is `/people/:id/role`.
  */
 function withoutIdsOrQueries(text: string): string {
-  return text.replace(/(\/[^\s?#]*)(?:[?#]\S*)?/g, (_match, path: string) =>
+  return text.replace(/(\/[^\s?]*)(?:\?\S*)?/g, (_match, path: string) =>
     path
       .split('/')
       .map((segment) => (/\d/.test(segment) ? ':id' : segment))
