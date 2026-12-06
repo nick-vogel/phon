@@ -4,8 +4,9 @@ import { startCrashReporting } from '../../src/crash-reporting'
 /**
  * Crash reporting through the real Sentry SDK, which sends each report with the global `fetch`
  * here because Jest has no native SDK. `fakes.ts` replaces that `fetch` and records every call, so
- * the report is read from the request it made. A phone sends through the native SDK instead, and a
- * native crash never passes `beforeSend`: the crash drill in a preview build covers both (phon#47).
+ * the report is read from the request it made. A phone sends through the native SDK instead, which
+ * the crash drill in a preview build covers (phon#47). A crash in native code never passes
+ * `beforeSend`, and nothing here or in the drill observes one.
  */
 
 /** A DSN on a reserved name (RFC 2606): the real one is in EAS only. */
@@ -33,41 +34,72 @@ afterEach(() => {
 
 afterAll(() => Sentry.close())
 
-it('starts no crash reporting in a build without a DSN', () => {
-  delete process.env.EXPO_PUBLIC_GLITCHTIP_DSN
-
+it('starts crash reporting only in a build that carries a DSN', () => {
   startCrashReporting()
-
   expect(Sentry.getClient()).toBeUndefined()
-})
 
-it('sends a report without the person, their device name, or what they wrote or searched', async () => {
   process.env.EXPO_PUBLIC_GLITCHTIP_DSN = TEST_DSN
   startCrashReporting()
+  expect(Sentry.getClient()?.getDsn()?.host).toBe('glitchtip.example')
+})
 
-  Sentry.setUser({ id: 'person-1', email: 'jamie@example.com', username: 'Jamie Rivera' })
-  Sentry.setContext('device', { name: "Jamie's iPhone", model: 'iPhone17,1' })
-  Sentry.addBreadcrumb({ category: 'console', message: 'see you at rehearsal' })
-  Sentry.addBreadcrumb({
-    category: 'xhr',
-    type: 'http',
-    data: { method: 'GET', status_code: 500, url: 'https://phon.example/gifs?q=birthday%20cake' },
+describe('a report from a build with a DSN', () => {
+  beforeEach(() => {
+    process.env.EXPO_PUBLIC_GLITCHTIP_DSN = TEST_DSN
+    startCrashReporting()
+    Sentry.getIsolationScope().clear()
+    Sentry.getCurrentScope().clear()
+    ;(globalThis.fetch as jest.Mock).mockClear()
   })
-  Sentry.captureException(new Error('/gifs?q=birthday%20cake&page=1 answered 500'))
-  await Sentry.flush()
 
-  const [report, ...more] = sentReports()
-  expect(more).toHaveLength(0)
-  expect(report?.user).toBeUndefined()
-  expect(report?.contexts).toMatchObject({ device: { model: 'iPhone17,1' } })
-  expect(report?.exception).toMatchObject({
-    values: [{ type: 'Error', value: '/gifs answered 500' }],
-  })
-  expect(report?.breadcrumbs).toEqual([
-    expect.objectContaining({
+  it('names no one: not the person, their device, or anyone whose ID a path holds', async () => {
+    Sentry.setUser({ id: 'person-1', email: 'jamie@example.com', username: 'Jamie Rivera' })
+    Sentry.setContext('device', { name: "Jamie's iPhone", model: 'iPhone17,1' })
+    Sentry.addBreadcrumb({
       category: 'xhr',
-      data: { method: 'GET', status_code: 500, url: 'https://phon.example/gifs' },
-    }),
-  ])
-  expect(JSON.stringify(report)).not.toMatch(/Jamie|jamie@|person-1|rehearsal|birthday/)
+      type: 'http',
+      data: { method: 'PUT', status_code: 500, url: 'https://phon.example/people/4821/role' },
+    })
+    Sentry.captureException(new Error('/people/4821/role answered 500'))
+    await Sentry.flush()
+
+    const [report, ...more] = sentReports()
+    expect(more).toHaveLength(0)
+    expect(report?.user).toBeUndefined()
+    expect(report?.contexts).toMatchObject({ device: { model: 'iPhone17,1' } })
+    expect(report?.exception).toMatchObject({
+      values: [{ value: '/people/:id/role answered 500' }],
+    })
+    expect(report?.breadcrumbs).toEqual([
+      expect.objectContaining({
+        data: expect.objectContaining({ url: 'https://phon.example/people/:id/role' }),
+      }),
+    ])
+    expect(JSON.stringify(report)).not.toMatch(/Jamie|jamie@|person-1|4821/)
+  })
+
+  it('carries nothing a person wrote or searched for', async () => {
+    Sentry.addBreadcrumb({ category: 'console', message: 'see you at rehearsal' })
+    Sentry.setExtra('draft', 'bring the birthday cake')
+    Sentry.addBreadcrumb({
+      category: 'xhr',
+      type: 'http',
+      data: { method: 'GET', status_code: 500, url: 'https://phon.example/gifs?q=birthday%20cake' },
+    })
+    Sentry.captureException(new Error('/gifs?q=birthday%20cake&page=1 answered 500'))
+    await Sentry.flush()
+
+    const [report, ...more] = sentReports()
+    expect(more).toHaveLength(0)
+    expect(report?.exception).toMatchObject({
+      values: [{ type: 'Error', value: '/gifs answered 500' }],
+    })
+    expect(report?.breadcrumbs).toEqual([
+      expect.objectContaining({
+        category: 'xhr',
+        data: { method: 'GET', status_code: 500, url: 'https://phon.example/gifs' },
+      }),
+    ])
+    expect(JSON.stringify(report)).not.toMatch(/rehearsal|birthday/)
+  })
 })

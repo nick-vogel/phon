@@ -14,7 +14,6 @@ const AUTH_RETURN_ROUTES = new Set(['sign-in', 'connect'])
  */
 const SIGN_IN_FIRST_ROUTES = new Set([...AUTH_RETURN_ROUTES, 'email-sign-in'])
 
-/** The link that crashes a build with the crash drill on: `phon://crash-drill` (`src/crash-drill.ts`). */
 const CRASH_DRILL_ROUTE = 'crash-drill'
 
 /**

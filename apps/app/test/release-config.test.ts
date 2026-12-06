@@ -56,13 +56,11 @@ describe('the release configuration for the store builds', () => {
   // A member's app ignores `phon://crash-drill`, so no one can crash it with a link (phon#47).
   it('turns the crash drill on in the Simulator build of the preview only', () => {
     const eas = appFile('eas.json')
-    for (const [profile, config] of Object.entries<{ env?: Record<string, string> }>(eas.build)) {
-      assert.equal(
-        config.env?.EXPO_PUBLIC_CRASH_DRILL === 'on',
-        profile === 'preview-simulator',
-        profile,
-      )
-    }
+    const drilling = Object.entries<{ env?: Record<string, string> }>(eas.build)
+      .filter(([, config]) => config.env?.EXPO_PUBLIC_CRASH_DRILL === 'on')
+      .map(([profile]) => profile)
+    assert.deepEqual(drilling, ['preview-simulator'])
+    assert.equal(eas.build['preview-simulator'].ios?.simulator, true)
   })
 
   // The source map upload reads GlitchTip's address from SENTRY_URL in EAS, because the address

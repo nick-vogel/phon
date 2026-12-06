@@ -33,11 +33,6 @@ export function startCrashReporting(): void {
   })
 }
 
-/**
- * The breadcrumbs a report keeps: the app's requests, with their method, status and path only,
- * and what the operating system did to the app. Everything else goes, the console first, since a
- * log line may quote a message or a name.
- */
 const SYSTEM_CATEGORIES = new Set([
   'app.lifecycle',
   'ui.lifecycle',
@@ -47,6 +42,11 @@ const SYSTEM_CATEGORIES = new Set([
 ])
 const REQUEST_CATEGORIES = new Set(['xhr', 'fetch', 'http'])
 
+/**
+ * The breadcrumbs a report keeps: the app's requests, with their method, status and path without
+ * IDs, and what the operating system did to the app. Everything else goes, the console first,
+ * since a log line may quote a message or a name.
+ */
 function keptBreadcrumb(breadcrumb: ReportBreadcrumb): ReportBreadcrumb | null {
   const category = breadcrumb.category ?? ''
   if (SYSTEM_CATEGORIES.has(category)) return breadcrumb
@@ -57,29 +57,49 @@ function keptBreadcrumb(breadcrumb: ReportBreadcrumb): ReportBreadcrumb | null {
     category,
     level: breadcrumb.level,
     timestamp: breadcrumb.timestamp,
-    data: { method, status_code, url: typeof url === 'string' ? withoutQueries(url) : undefined },
+    data: {
+      method,
+      status_code,
+      url: typeof url === 'string' ? withoutIdsOrQueries(url) : undefined,
+    },
   }
 }
 
 /**
- * The report as it leaves the phone: no person, no device name (an iPhone's name is often its
- * owner's), the kept breadcrumbs only, and every URL in an error without its query, since the GIF
- * search sends the words a person typed as `?q=` and the client's errors name the path they called.
+ * The report as it leaves the phone. It drops each field the SDK or a library can fill with a
+ * person or their words, since the app itself sets none: the user, the request, the extra data,
+ * and the device's name (an iPhone's name is often its owner's). It keeps the kept breadcrumbs
+ * only, and takes the IDs and the query out of every URL in its message and its errors: the
+ * client's errors name the path they called, a path such as `/people/<id>/role` names a person,
+ * and the GIF search sends the words a person typed as `?q=`.
  */
 function withoutPersonalContent(event: ReportEvent): ReportEvent {
   delete event.user
+  delete event.request
+  delete event.extra
   if (event.contexts?.device !== undefined) delete event.contexts.device.name
   if (event.breadcrumbs !== undefined) {
     event.breadcrumbs = event.breadcrumbs.flatMap((breadcrumb) => keptBreadcrumb(breadcrumb) ?? [])
   }
-  if (event.message !== undefined) event.message = withoutQueries(event.message)
+  if (event.message !== undefined) event.message = withoutIdsOrQueries(event.message)
+  if (event.logentry?.message !== undefined) {
+    event.logentry.message = withoutIdsOrQueries(event.logentry.message)
+  }
   for (const exception of event.exception?.values ?? []) {
-    if (exception.value !== undefined) exception.value = withoutQueries(exception.value)
+    if (exception.value !== undefined) exception.value = withoutIdsOrQueries(exception.value)
   }
   return event
 }
 
-/** Each path or URL in the text without its query or fragment: `/gifs?q=hi&page=1` is `/gifs`. */
-function withoutQueries(text: string): string {
-  return text.replace(/(\/[^\s?#]*)[?#]\S*/g, '$1')
+/**
+ * Each path or URL in the text without its query or fragment, and with each segment that holds a
+ * digit, which is an ID such as a person's, as `:id`: `/people/4821/role?x=1` is `/people/:id/role`.
+ */
+function withoutIdsOrQueries(text: string): string {
+  return text.replace(/(\/[^\s?#]*)(?:[?#]\S*)?/g, (_match, path: string) =>
+    path
+      .split('/')
+      .map((segment) => (/\d/.test(segment) ? ':id' : segment))
+      .join('/'),
+  )
 }
