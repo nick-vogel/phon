@@ -178,9 +178,43 @@ The age rule lives once, in `apps/server/src/age.ts`, counted on today's UTC dat
 
 A minor opens fewer channels than an adult (phon#17): announcements while they count as serving, and the team and team leads channels they are a synced member of. They open no open channel, no small group and no private channel, whatever their role, and an admin's oversight never widens that, so a minor admin or chat admin reads only what any minor reads and creates no channel. A private channel refuses a minor: a create or a member change that names one answers 400 and changes nothing. Only adults count toward the three a small group or a private channel needs, so a Group of two adults and a minor stays closed to everyone. A pending 18+ birthdate changes nothing until an admin approves it. When a sync takes an adult's birthdate away, or corrects it to 13 to 17, the channels a minor cannot open close to them on that sync, live sockets included. The sync never reads the birthdate of an admin or chat admin on no team and in no Group, so one with none on file is a minor until an 18+ birthdate they enter is approved by another admin.
 
+## Worker Previews
+
+A risky Worker change runs first on a Worker Preview: the branch's Worker on real Cloudflare, at a URL of its own, with test resources only. Installed apps always call production, so one bad deploy breaks every one of them at once. Give a change a Preview before it merges when it adds or changes a Durable Object migration, or changes the shape of a route the app calls (a route, a request or response body, a socket frame).
+
+`npx wrangler preview` deploys the Worker's code from the current branch, with the `previews` block of `apps/server/wrangler.jsonc` and none of its top-level bindings. That block binds:
+
+- the three Durable Object classes, in namespaces Cloudflare makes for each Preview, so a Preview starts with no church and its migrations never touch production's storage;
+- the bucket `phon-images-preview`, shared by every Preview, never `phon-images`;
+- the three caller limits at production's limits, in namespaces of their own;
+- the send-email binding, allowed to send only to `previews@phon.chat`, an Email Routing address that forwards to the maintainer;
+- `FLAG_OPS_GIF_SEARCH` off, so testing never spends the KLIPY quota.
+
+`apps/server/test/config/previews.test.ts` fails when the block leaves out a binding production declares (the Preview would fail with error 1101 when the Worker reads it), names a production bucket or rate limit namespace, lets email go to anyone but a phon.chat address, or turns GIF search on. A Preview runs no Cron Trigger, so the roster sync never runs there, and it holds no secrets, so neither sign-in works on it.
+
+To deploy one, from the branch:
+
+```sh
+pnpm --filter @phon/server exec wrangler preview --name <preview-name>
+```
+
+It answers with the Preview URL, `https://<preview-name>-phon-server.<subdomain>.workers.dev`, which always serves the Preview's latest deploy. Running it again with the same name updates that Preview. `preview_urls` in `wrangler.jsonc` serves Previews on `workers.dev`, which sends `X-Robots-Tag: noindex`. It also serves each production version at its own `workers.dev` URL. Keep the Preview URL out of the repository, since the subdomain is the account's.
+
+To point a Simulator dev build at it, start Expo with the Preview URL as `EXPO_PUBLIC_PHON_API_URL`, and open the app in the iOS Simulator from T3 Code's Device panel. Call Expo directly, not through `pnpm dev:app`: the wrapper's secrets repo file wins over the shell, so it would bundle the local address instead.
+
+```sh
+EXPO_PUBLIC_PHON_API_URL=https://<preview-name>-phon-server.<subdomain>.workers.dev pnpm --filter @phon/app exec expo start
+```
+
+Delete the Preview once its change has merged or been dropped. Deleting it deletes its Durable Object storage. The objects it wrote stay in `phon-images-preview`.
+
+```sh
+pnpm --filter @phon/server exec wrangler preview delete --name <preview-name> --skip-confirmation
+```
+
 ## Tests
 
-The server's tests run inside Cloudflare's Vitest integration (`@cloudflare/vitest-plugin`), against the Worker's public surface: its HTTP routes and its WebSockets. Every outgoing fetch goes through one recorder, `apps/server/test/support/network.ts`, which answers only the calls a test stubs and fails the test on any other. The R2 bucket is Miniflare's local simulation: the `IMAGES` binding in `wrangler.jsonc` has no `remote` key, and `apps/server/vitest.config.ts` replaces it with a local bucket in any case, so no test reaches a real one.
+The server's tests run inside Cloudflare's Vitest integration (`@cloudflare/vitest-plugin`), against the Worker's public surface: its HTTP routes and its WebSockets. Every outgoing fetch goes through one recorder, `apps/server/test/support/network.ts`, which answers only the calls a test stubs and fails the test on any other. The R2 bucket is Miniflare's local simulation: the `IMAGES` binding in `wrangler.jsonc` has no `remote` key, and `apps/server/vitest.config.ts` replaces it with a local bucket in any case, so no test reaches a real one. The configuration tests, `apps/server/test/config/*.test.ts`, run with `node --test` instead, because they read `wrangler.jsonc` with wrangler itself, which runs in Node.
 
 The tests run against a test entry, `apps/server/test/support/test-worker.ts`, which accepts seeded test identities and has a seed route. The deployed entry, `apps/server/src/index.ts`, has neither. The sign-in, connect and roster sync tests drive the deployed entry against a fake Planning Center, `apps/server/test/support/planning-center.ts`, fake Services and Groups APIs, `apps/server/test/support/services.ts` and `apps/server/test/support/groups.ts`, which page and throttle the same way through `apps/server/test/support/json-api.ts`, and a fake People API for birthdate reads and writes, `apps/server/test/support/people.ts`. The GIF search tests run against a fake KLIPY, `apps/server/test/support/klipy.ts`, which records every search's query. The roster sync tests run the deployed entry's `scheduled` handler, and assert only on what people can list and open afterwards and on the recorded Planning Center calls. In the fakes and the seed, a person whose fixture names no birthdate has an adult's (`ADULT_BIRTHDATE` in `apps/server/test/support/people.ts`), and `null` is none on file.
 

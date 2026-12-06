@@ -82,5 +82,50 @@
   // and the root `.env.example` lists them (eng-pipeline#54).
   "secrets": {
     "required": ["PCO_CLIENT_ID", "PCO_CLIENT_SECRET", "EMAIL_HASH_KEY", "KLIPY_API_KEY"]
-  }
+  },
+  // Worker Previews (phon#48): `npx wrangler preview` deploys a Preview with its own URL and its own
+  // Durable Object storage, and takes no setting from the top level, so this block names every
+  // binding the Worker reads from `env`. A binding left out fails the Preview with error 1101. Each
+  // one is a test resource, never production's, and test/previews-config.test.ts holds it to that.
+  // The Preview URL is `<preview-name>-phon-server.<subdomain>.workers.dev`, which `preview_urls`
+  // below turns on. A Preview gets no Cron Trigger, so the roster sync never runs there.
+  "previews": {
+    // A Preview gets its own Durable Object namespaces, from the classes and migrations above.
+    "durable_objects": {
+      "bindings": [
+        { "name": "CHURCH_DIRECTORY", "class_name": "ChurchDirectory" },
+        { "name": "CHANNEL", "class_name": "Channel" },
+        { "name": "CHURCH_REGISTRY", "class_name": "ChurchRegistry" }
+      ]
+    },
+    // Every Preview shares this one test bucket, never `phon-images`.
+    "r2_buckets": [{ "binding": "IMAGES", "bucket_name": "phon-images-preview" }],
+    // Only the test inbox, an Email Routing address on phon.chat: a send to anyone else fails with
+    // E_RECIPIENT_NOT_ALLOWED, so a Preview can never email a real person.
+    "send_email": [{ "name": "EMAIL", "allowed_destination_addresses": ["previews@phon.chat"] }],
+    // Production's limits in namespaces of their own (unused on the account on 2026-12-05), so a
+    // Preview never spends production's counts.
+    "ratelimits": [
+      {
+        "name": "ANONYMOUS_REQUESTS",
+        "namespace_id": "1771",
+        "simple": { "limit": 100, "period": 60 }
+      },
+      {
+        "name": "EMAIL_CODE_REQUESTS",
+        "namespace_id": "1772",
+        "simple": { "limit": 10, "period": 60 }
+      },
+      {
+        "name": "EMAIL_CODE_CHECKS",
+        "namespace_id": "1773",
+        "simple": { "limit": 1, "period": 60 }
+      }
+    ],
+    // GIF search off, so testing never spends the KLIPY quota.
+    "vars": { "FLAG_OPS_GIF_SEARCH": false }
+  },
+  // Serves Previews on workers.dev. It takes effect on the next `wrangler deploy`, and it also
+  // serves each production version at `<version>-phon-server.<subdomain>.workers.dev`.
+  "preview_urls": true
 }
