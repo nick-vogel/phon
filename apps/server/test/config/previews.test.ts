@@ -66,10 +66,13 @@ describe('the Worker Previews configuration', () => {
     )
     assert.ok(productionBuckets.has('phon-images'))
     for (const bucket of previews(worker).r2_buckets ?? []) {
-      assert.ok(
-        !productionBuckets.has(bucket.bucket_name),
-        `${bucket.binding} names ${bucket.bucket_name}, a production bucket`,
-      )
+      for (const name of [bucket.bucket_name, bucket.preview_bucket_name]) {
+        if (name === undefined) continue
+        assert.ok(
+          !productionBuckets.has(name),
+          `${bucket.binding} names ${name}, a production bucket`,
+        )
+      }
     }
   })
 
