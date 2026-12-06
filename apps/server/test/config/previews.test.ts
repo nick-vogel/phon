@@ -1,28 +1,22 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { unstable_readConfig } from 'wrangler'
-import { FLAGS } from '../../src/flags.ts'
+import { unstable_convertConfigBindingsToStartWorkerBindings, unstable_readConfig } from 'wrangler'
+import { readFlag } from '../../src/flags.ts'
 
-/** The bindings of one half of the configuration that these tests read, as wrangler names them. */
-interface Bindings {
-  durable_objects?: { bindings: { name: string }[] }
+/** The settings of one half of the configuration that these tests read, as wrangler names them. */
+interface Settings {
   r2_buckets?: { binding: string; bucket_name?: string; preview_bucket_name?: string }[]
-  kv_namespaces?: { binding: string }[]
-  d1_databases?: { binding: string }[]
   ratelimits?: { name: string; namespace_id: string; simple: { limit: number; period: number } }[]
   send_email?: {
     name: string
     destination_address?: string
     allowed_destination_addresses?: string[]
   }[]
-  services?: { binding: string }[]
-  queues?: { producers?: { binding: string }[] }
-  version_metadata?: { binding: string }
   vars?: Record<string, unknown>
 }
 
-type Config = Bindings & { previews?: Bindings }
+type Config = Settings & { previews?: Settings }
 
 /**
  * The Worker's configuration as wrangler reads it to deploy. A Preview takes no setting from the top
@@ -34,29 +28,26 @@ function config(): Config {
   return unstable_readConfig({ config: join(import.meta.dirname, '..', '..', 'wrangler.jsonc') })
 }
 
-/** The `previews` block, which fails the test when it is missing. */
-function previews(of: Config): Bindings {
+function previews(of: Config): Settings {
   assert.ok(of.previews, 'wrangler.jsonc has no previews block')
   return of.previews
 }
 
 /**
- * The name the Worker reads from `env` for each binding of one kind, so a test can match the
- * Preview's bindings to production's. A Preview without one of production's bindings fails with
- * error 1101 when the Worker reads it.
+ * The name of each binding one half declares, of every kind wrangler deploys, except vars: a var
+ * left out reads as unset, while a binding left out fails the Preview with error 1101 when the
+ * Worker reads it.
  */
-function bindingNames(of: Bindings): string[] {
-  return [
-    ...(of.durable_objects?.bindings ?? []).map((binding) => `durable object ${binding.name}`),
-    ...(of.r2_buckets ?? []).map((bucket) => `r2 ${bucket.binding}`),
-    ...(of.kv_namespaces ?? []).map((namespace) => `kv ${namespace.binding}`),
-    ...(of.d1_databases ?? []).map((database) => `d1 ${database.binding}`),
-    ...(of.ratelimits ?? []).map((limit) => `rate limit ${limit.name}`),
-    ...(of.send_email ?? []).map((email) => `send email ${email.name}`),
-    ...(of.services ?? []).map((service) => `service ${service.binding}`),
-    ...(of.queues?.producers ?? []).map((queue) => `queue ${queue.binding}`),
-    ...(of.version_metadata ? [`version metadata ${of.version_metadata.binding}`] : []),
-  ].sort()
+function bindingNames(of: Settings): string[] {
+  // Typed here for the same reason as config(): wrangler's own binding type reads as `unknown`.
+  const bindings = (unstable_convertConfigBindingsToStartWorkerBindings(of) ?? {}) as Record<
+    string,
+    { type: string }
+  >
+  return Object.entries(bindings)
+    .filter(([, binding]) => binding.type !== 'plain_text' && binding.type !== 'json')
+    .map(([name, binding]) => `${binding.type} ${name}`)
+    .sort()
 }
 
 describe('the Worker Previews configuration', () => {
@@ -87,6 +78,7 @@ describe('the Worker Previews configuration', () => {
     const productionLimits = new Map(
       (production.ratelimits ?? []).map((limit) => [limit.name, limit]),
     )
+    const counted = new Map<string, string>()
     for (const limit of previews(production).ratelimits ?? []) {
       const productionLimit = productionLimits.get(limit.name)
       assert.ok(productionLimit, `${limit.name} has no production limit`)
@@ -98,25 +90,29 @@ describe('the Worker Previews configuration', () => {
           `${limit.name} counts in ${other.name}'s production namespace`,
         )
       }
+      const sharer = counted.get(limit.namespace_id)
+      assert.equal(sharer, undefined, `${limit.name} counts in ${sharer}'s Preview namespace`)
+      counted.set(limit.namespace_id, limit.name)
     }
   })
 
-  it('sends email only to a test inbox on phon.chat', () => {
+  it('sends email only to the one test inbox on phon.chat', () => {
     for (const email of previews(config()).send_email ?? []) {
       const allowed =
         email.destination_address !== undefined
           ? [email.destination_address]
           : (email.allowed_destination_addresses ?? [])
-      assert.notEqual(allowed.length, 0, `${email.name} may send to anyone`)
-      for (const address of allowed) {
-        assert.match(address, /^[^@\s]+@phon\.chat$/, `${email.name} may send to ${address}`)
-      }
+      assert.equal(allowed.length, 1, `${email.name} may send to ${allowed.length} addresses`)
+      assert.match(
+        allowed[0] ?? '',
+        /^[^@\s]+@phon\.chat$/,
+        `${email.name} may send to ${allowed[0]}`,
+      )
     }
   })
 
   it('keeps GIF search off, so a Preview never spends the KLIPY quota', () => {
-    const { variable } = FLAGS.ops_gif_search
-    // readFlag reads a flag as on only when its var is the JSON boolean `true`.
-    assert.notEqual(previews(config()).vars?.[variable], true)
+    const vars = previews(config()).vars ?? {}
+    assert.equal(readFlag(vars as unknown as Env, 'ops_gif_search'), false)
   })
 })

@@ -198,7 +198,7 @@ To deploy one, from the branch:
 pnpm --filter @phon/server exec wrangler preview --name <preview-name>
 ```
 
-It answers with the Preview URL, `https://<preview-name>-phon-server.<subdomain>.workers.dev`, which always serves the Preview's latest deploy. Running it again with the same name updates that Preview. `preview_urls` in `wrangler.jsonc` serves Previews on `workers.dev`, which sends `X-Robots-Tag: noindex`. It also serves each production version at its own `workers.dev` URL. Keep the Preview URL out of the repository, since the subdomain is the account's.
+It answers with the Preview URL, `https://<preview-name>-phon-server.<subdomain>.workers.dev`, which always serves the Preview's latest deploy. Running it again with the same name updates that Preview. `preview_urls` in `wrangler.jsonc` serves Previews on `workers.dev`, which sends `X-Robots-Tag: noindex`. Keep the Preview URL out of the repository, since the subdomain is the account's.
 
 To point a Simulator dev build at it, start Expo with the Preview URL as `EXPO_PUBLIC_PHON_API_URL`, and open the app in the iOS Simulator from T3 Code's Device panel. Call Expo directly, not through `pnpm dev:app`: the wrapper's secrets repo file wins over the shell, so it would bundle the local address instead.
 
