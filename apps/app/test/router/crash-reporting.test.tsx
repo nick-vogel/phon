@@ -61,14 +61,18 @@ describe('a report from a build with a DSN', () => {
     Sentry.setUser({ id: 'person-1', email: 'jamie@example.com', username: 'Jamie Rivera' })
     Sentry.setContext('device', { name: "Jamie's iPhone", model: 'iPhone17,1' })
     Sentry.addBreadcrumb({
-      category: 'xhr',
+      category: 'fetch',
       type: 'http',
       data: { method: 'PUT', status_code: 500, url: 'https://phon.example/people/4821/role' },
     })
     Sentry.addBreadcrumb({
-      category: 'fetch',
+      category: 'xhr',
       type: 'http',
-      data: { method: 'POST', status_code: 201, url: 'https://phon.example/channels/c4821/images' },
+      data: {
+        method: 'GET',
+        status_code: 200,
+        url: 'https://phon.example/channels/c4821/messages',
+      },
     })
     Sentry.captureException(new Error('/people/4821/role answered 500'))
     await Sentry.flush()
@@ -85,7 +89,7 @@ describe('a report from a build with a DSN', () => {
         data: expect.objectContaining({ url: 'https://phon.example/people/:id/role' }),
       }),
       expect.objectContaining({
-        data: expect.objectContaining({ url: 'https://phon.example/channels/:id/images' }),
+        data: expect.objectContaining({ url: 'https://phon.example/channels/:id/messages' }),
       }),
     ])
     expect(JSON.stringify(report)).not.toMatch(/Jamie|jamie@|person-1|4821/)
@@ -95,7 +99,7 @@ describe('a report from a build with a DSN', () => {
     Sentry.addBreadcrumb({ category: 'console', message: 'see you at rehearsal' })
     Sentry.setExtra('draft', 'bring the birthday cake')
     Sentry.addBreadcrumb({
-      category: 'xhr',
+      category: 'fetch',
       type: 'http',
       data: { method: 'GET', status_code: 500, url: 'https://phon.example/gifs?q=birthday%20cake' },
     })
@@ -113,7 +117,7 @@ describe('a report from a build with a DSN', () => {
       Sentry.getIsolationScope()
         .getScopeData()
         .breadcrumbs.map((b) => b.category),
-    ).toEqual(['xhr'])
+    ).toEqual(['fetch'])
     const reports = sentReports()
     expect(reports).toHaveLength(2)
     const error = reports.find((report) => report.exception !== undefined)
@@ -123,7 +127,7 @@ describe('a report from a build with a DSN', () => {
     })
     expect(error?.breadcrumbs).toEqual([
       expect.objectContaining({
-        category: 'xhr',
+        category: 'fetch',
         data: { method: 'GET', status_code: 500, url: 'https://phon.example/gifs' },
       }),
     ])
