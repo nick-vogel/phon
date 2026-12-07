@@ -198,7 +198,7 @@ A production deploy of the Worker is a published GitHub release (phon#45), never
 2. A second job, in the `production` GitHub environment, runs `wrangler deploy` with the commit SHA as the version tag and the release tag as its message, so `wrangler deployments list` names the commit and the release that are live.
 3. The same job runs the smoke check, `scripts/smoke-check.mjs`: `GET /health` must name the commit, and `GET /churches` must answer 200 with its list. A new version takes a few seconds to reach every Cloudflare location, so it tries 12 times, 5 seconds apart, then fails naming the check that failed last.
 
-The release workflow runs in the concurrency group `production`, which the rollback workflow joins with phon#54: one runs at a time, a running one is never cancelled, and a waiting one keeps its place.
+The release workflow and the rollback workflow (Rolling back, below) share the concurrency group `production`: one runs at a time, a running one is never cancelled, and a waiting one keeps its place.
 
 `GET /health` is public, needs no session and counts toward no caller limit. It answers `{ "commit": "<sha>" }` from the version's tag (the `CF_VERSION_METADATA` binding), or `{ "commit": null }` for a version with no tag, such as `wrangler dev`.
 
@@ -208,12 +208,58 @@ To release, publish a release on `main`'s newest commit, with the next free tag 
 gh release create server-2026-12-06.1 --repo nick-vogel/phon --target main --title server-2026-12-06.1 --generate-notes
 ```
 
-GitHub holds one secret for this, `CLOUDFLARE_API_TOKEN` in the `production` environment: an Account API token from Cloudflare's "Edit Cloudflare Workers" template, limited to phon's account and the phon.chat zone. The Worker's own secrets never pass through GitHub. They stay in `phon/prod.env` in the private secrets repo and go out with `pnpm secrets:push phon` (see Sign-in). A release whose `wrangler.jsonc` adds a name to `secrets.required` fails at the deploy until that secret is pushed, so push it first. The workflow pins Wrangler to the version `phon/cloudflare.json` in the secrets repo pins, and refuses a lockfile that installs another: bump the two together.
+GitHub holds one secret for this, `CLOUDFLARE_API_TOKEN` in the `production` environment, which the release and rollback workflows both use. It is an Account API token from Cloudflare's "Edit Cloudflare Workers" template, scoped in two parts ([API token templates](https://developers.cloudflare.com/fundamentals/api/reference/template/), [Workers roles and permissions](https://developers.cloudflare.com/workers/authorization/workers/)):
+
+- The template's Workers permissions (Workers Scripts Write and the rest) on phon's account, never on a zone. Workers Scripts Write is Cloudflare's legacy name for the Workers Editor role, which `wrangler deploy` and `wrangler rollback` need.
+- Only Workers Routes Write on the phon.chat zone, which a deploy needs for the `api.phon.chat` Custom Domain.
+
+A token whose Workers permissions sit on the zone instead fails the deploy with "No access to the specified service" on `GET /accounts/<id>/workers/services/phon-server`, as the first release's first two attempts did. Move those permissions to the account. The Worker's own secrets never pass through GitHub. They stay in `phon/prod.env` in the private secrets repo and go out with `pnpm secrets:push phon` (see Sign-in). A release whose `wrangler.jsonc` adds a name to `secrets.required` fails at the deploy until that secret is pushed, so push it first. The workflow pins Wrangler to the version `phon/cloudflare.json` in the secrets repo pins, and refuses a lockfile that installs another: bump it there and in both workflows together.
 
 When the smoke check fails, the new version is already live. Read the failed check in the run's log:
 
 - `GET /health` names another commit, or fails: the new version may not have reached every location. Check `curl https://api.phon.chat/health` and `pnpm --filter @phon/server exec wrangler deployments list`. When the list shows the release's commit and `/health` answers it, re-run the failed job, which deploys the same commit again and checks it.
-- `GET /churches` fails while `/health` names the commit: the new version is broken. Roll back to the version before it with `pnpm --filter @phon/server exec wrangler rollback`, in your own terminal, then fix forward with a new release. Cloudflare refuses a rollback across a Durable Object migration (a change to `migrations` in `wrangler.jsonc`), so a release that adds one can only be fixed forward ([Rollbacks](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/), "Bindings").
+- `GET /churches` fails while `/health` names the commit: the new version is broken. Roll back to the version before it (Rolling back, below), then fix forward with a new release.
+
+### Rolling back
+
+A rollback is a run of `.github/workflows/rollback.yml` (phon#54), not a `wrangler rollback` from a laptop, which would run outside the `production` concurrency group, beside a release. The workflow takes the ID of the Worker version to roll back to. Cloudflare can roll back to any of the Worker's 100 most recent versions.
+
+1. A first job, which holds no secret, refuses a run on a branch, and runs `scripts/check-release-tag.mjs --newest` on the run's own tag: it must be the newest server tag, on `main`. The `production` environment admits only `server-*` tags, so a run on `main` could not deploy anyway, and the newest release's `wrangler.jsonc` names every Durable Object migration production carries.
+2. A second job, in the `production` environment, reads the version with `wrangler versions view`, then runs `scripts/check-rollback-target.mjs`. It refuses a version that carries no commit SHA as its tag, which every version a release deploys carries, and a version deployed before the newest Durable Object migration in the run's `wrangler.jsonc` (below). It names the version's commit when it allows it.
+3. The same job runs `wrangler rollback` to that version, then the smoke check against the version's commit.
+
+To roll back, find the version a release deployed. `wrangler versions list` shows each recent version's ID, its tag (the commit) and its message (the release tag):
+
+```sh
+pnpm --filter @phon/server exec wrangler versions list
+```
+
+Then run the workflow on the newest release's tag, which `gh release list --repo nick-vogel/phon --limit 1` shows:
+
+```sh
+gh workflow run rollback.yml --repo nick-vogel/phon --ref server-2026-12-06.2 -f version-id=<version-id>
+```
+
+Production then runs the older commit until the next release, which returns it to `main`. When the newest server tag never deployed (a pre-release, or a release whose run failed before `wrangler deploy` ran), it can name a migration production never received, and the workflow refuses a rollback Cloudflare would allow: delete that release and its tag, then run it on the release before.
+
+When a bad release broke the workflow or its scripts on its own tag, the workflow cannot run. Then check that no Release or Rollback run is in progress (`gh run list --repo nick-vogel/phon`), and work from an up-to-date `main` in your own checkout. Its `wrangler.jsonc` may hold a migration not yet released, in which case the refusal turns down a rollback Cloudflare would allow. Run the refusal, and only when it allows the version and prints its commit, roll back and smoke-check that commit:
+
+```sh
+pnpm --filter @phon/server exec wrangler versions view <version-id> --json > "${TMPDIR:-/tmp}/version.json"
+node scripts/check-rollback-target.mjs --version-id <version-id> --version-file "${TMPDIR:-/tmp}/version.json" --config apps/server/wrangler.jsonc
+pnpm --filter @phon/server exec wrangler rollback <version-id>
+node scripts/smoke-check.mjs --origin https://api.phon.chat --commit <commit>
+```
+
+A rollback does not change a resource the Worker binds: Durable Object storage, R2 objects and rate-limit counts stay as the newer version left them, so the older code must read what the newer one wrote. The older version also comes back with the secret values it was deployed with: Wrangler asks before a rollback across a changed secret, and the workflow's Wrangler answers yes, so a rollback across a rotated secret brings the old value back. See Cloudflare's [Rollbacks](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/) and its 2024-06-20 [Workers changelog](https://developers.cloudflare.com/workers/platform/changelog/) entry.
+
+#### The Durable Object migration limit
+
+Cloudflare cannot roll back across a Durable Object migration: once a release has deployed a new entry in `migrations` in `apps/server/wrangler.jsonc`, no version from before it can serve production again ([Rollbacks](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/), "Bindings"). A release carries the migrations its commit's `wrangler.jsonc` lists, so the refusal reads that file at the version's commit and requires the newest tag of the run's `wrangler.jsonc` in it. Cloudflare would refuse such a rollback itself, and the check refuses it first, naming the migration, before anything changes.
+
+When a bad release carried a migration, the release itself is the oldest version production can return to, so fix forward: a new release that keeps the migration and fixes the code. Never remove or reorder an entry in `migrations` to undo one, since Cloudflare has applied it already. To keep a migration from blocking a later rollback, give it a Worker Preview first (below), and release it on its own: the commit that adds the migration and its class, with no other change, as Cloudflare advises for Durable Object lifecycle changes ([Gradual deployments with Durable Objects](https://developers.cloudflare.com/workers/versions-and-deployments/gradual-deployments/with-durable-objects/)). A later bad release can then roll back to that one.
+
+The refusal reads only the `migrations` array. Should `wrangler.jsonc` move to the `exports` field for Durable Objects, which carries no tags, it refuses every rollback until it learns that field.
 
 ## Worker Previews
 

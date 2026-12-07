@@ -110,6 +110,54 @@ describe('the release tag check', () => {
     expect(result.stderr).toContain('origin/main')
   })
 
+  describe('with --newest, for a rollback run on a release tag', () => {
+    /** Tags each name on the scratch repository's only commit, and answers that commit. */
+    async function tagged(...tags) {
+      const sha = await scratch()
+      for (const name of tags) git('tag', name)
+      return sha
+    }
+
+    it('accepts the newest server tag, ignoring tags in other formats', async () => {
+      const sha = await tagged('server-2026-12-06.1', 'server-2026-12-06.2', 'v9', 'server-next')
+
+      const result = check([
+        '--tag',
+        'server-2026-12-06.2',
+        '--commit',
+        sha,
+        '--main',
+        'main',
+        '--newest',
+      ])
+
+      expect(result.stderr).toBe('')
+      expect(result.status).toBe(0)
+    })
+
+    it.each([
+      ['a later release the same day', ['server-2026-12-06.2'], 'server-2026-12-06.2'],
+      [
+        'a tenth release, by number and not by text',
+        ['server-2026-12-06.9', 'server-2026-12-06.10'],
+        'server-2026-12-06.10',
+      ],
+      [
+        'a release on a later day',
+        ['server-2026-12-06.9', 'server-2026-12-07.1'],
+        'server-2026-12-07.1',
+      ],
+    ])('refuses an older tag when there is %s, naming the newest', async (_case, later, newest) => {
+      const sha = await tagged('server-2026-12-06.1', ...later)
+
+      const tag = 'server-2026-12-06.1'
+      const result = check(['--tag', tag, '--commit', sha, '--main', 'main', '--newest'])
+
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain(`${newest} is newer`)
+    })
+  })
+
   it('refuses to run without a tag, a commit and a main branch', async () => {
     const sha = await scratch()
 

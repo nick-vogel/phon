@@ -24,16 +24,20 @@ const SCRIPTS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
 /**
  * Scripts that read the checkout they are CALLED from, on purpose, so they must not move to
- * their own. `check-private-terms.mjs` checks the repository its caller is in, and
- * `check-release-tag.mjs` asks the caller's git about the release's commit. The tests of both run
- * them inside scratch repositories, so moving them to their own checkout would check the wrong
- * repository and pass. Their tests spawn them the same way.
+ * their own. `check-private-terms.mjs` checks the repository its caller is in,
+ * `check-release-tag.mjs` asks the caller's git about the release's commit, and
+ * `check-rollback-target.mjs` reads the caller's wrangler.jsonc, and asks the caller's git for it
+ * at the version's commit. The tests of each run them inside scratch repositories, so moving them
+ * to their own checkout would check the wrong repository and pass. Their tests spawn them the same
+ * way.
  */
 const READS_THE_CALLERS_CHECKOUT = [
   'check-private-terms.mjs',
   'check-private-terms.test.mjs',
   'check-release-tag.mjs',
   'check-release-tag.test.mjs',
+  'check-rollback-target.mjs',
+  'check-rollback-target.test.mjs',
 ]
 
 /**
