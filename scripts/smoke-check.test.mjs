@@ -14,13 +14,17 @@ const listed = { status: 200, body: { churches: [{ churchId: 'c1', name: 'Rivers
 
 let server
 afterEach(async () => {
-  if (server) await new Promise((resolve) => server.close(resolve))
+  if (server) {
+    server.closeAllConnections()
+    await new Promise((resolve) => server.close(resolve))
+  }
   server = undefined
 })
 
 /**
  * Starts the stand-in, which answers attempt n with `attempts[n]` (the last one once they run
- * out), and answers its origin. An attempt starts with its `GET /health`.
+ * out), and answers its origin. An attempt starts with its `GET /health`. An answer of
+ * `'no answer'` never answers.
  */
 async function worker(attempts) {
   let attempt = -1
@@ -28,6 +32,8 @@ async function worker(attempts) {
     if (request.url === '/health') attempt += 1
     const answers = attempts[Math.min(Math.max(attempt, 0), attempts.length - 1)]
     const answer = request.url === '/health' ? answers.health : answers.churches
+    // Held open until afterEach closes every connection.
+    if (answer === 'no answer') return
     if (answer === undefined) {
       response.writeHead(404).end()
       return
@@ -40,12 +46,16 @@ async function worker(attempts) {
 }
 
 /** Runs the check against an origin, two attempts 10 ms apart unless told otherwise. */
-function smokeCheck(origin, { commit = SHA, attempts = '2' } = {}) {
-  const child = spawn(
-    'node',
-    [SCRIPT, '--origin', origin, '--commit', commit, '--attempts', attempts, '--wait-ms', '10'],
-    { stdio: ['ignore', 'pipe', 'pipe'] },
-  )
+function smokeCheck(origin, { commit = SHA, attempts = '2', timeoutMs = '10000' } = {}) {
+  return run([
+    ...['--origin', origin, '--commit', commit, '--attempts', attempts],
+    ...['--wait-ms', '10', '--timeout-ms', timeoutMs],
+  ])
+}
+
+/** Runs the check with exactly these arguments, and answers its exit code and output. */
+function run(args) {
+  const child = spawn('node', [SCRIPT, ...args], { stdio: ['ignore', 'pipe', 'pipe'] })
   let stdout = ''
   let stderr = ''
   child.stdout.on('data', (chunk) => {
@@ -152,15 +162,19 @@ describe('the smoke check', () => {
     expect(result.stderr).toContain('GET /health')
   })
 
-  it('refuses to run without a commit', async () => {
-    const child = spawn('node', [SCRIPT, '--origin', 'http://127.0.0.1:9'], { stdio: 'pipe' })
-    let stderr = ''
-    child.stderr.on('data', (chunk) => {
-      stderr += chunk
-    })
-    const status = await new Promise((resolve) => child.on('close', resolve))
+  it('fails, naming the check, when the Worker does not answer in time', async () => {
+    const origin = await worker([{ health: 'no answer', churches: listed }])
 
-    expect(status).toBe(2)
-    expect(stderr).toContain('--commit')
+    const result = await smokeCheck(origin, { timeoutMs: '50' })
+
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('GET /health failed')
+  })
+
+  it('refuses to run without a commit', async () => {
+    const result = await run(['--origin', 'http://127.0.0.1:9'])
+
+    expect(result.status).toBe(2)
+    expect(result.stderr).toContain('--commit')
   })
 })

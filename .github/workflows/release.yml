@@ -7,9 +7,9 @@ on:
   release:
     types: [published]
 
-# One production change at a time, and the rollback workflow joins this group. A running release is
-# never cancelled, and `queue: max` keeps every waiting run in order, where the default queue of one
-# would cancel an older waiting run in favour of a newer one.
+# One production change at a time: the rollback workflow, phon#54, joins this group. A running
+# release is never cancelled, and `queue: max` keeps every waiting run in order, where the default
+# queue of one would cancel an older waiting run in favour of a newer one.
 concurrency:
   group: production
   cancel-in-progress: false

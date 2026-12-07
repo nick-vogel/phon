@@ -198,7 +198,7 @@ A production deploy of the Worker is a published GitHub release (phon#45), never
 2. A second job, in the `production` GitHub environment, runs `wrangler deploy` with the commit SHA as the version tag and the release tag as its message, so `wrangler deployments list` names the commit and the release that are live.
 3. The same job runs the smoke check, `scripts/smoke-check.mjs`: `GET /health` must name the commit, and `GET /churches` must answer 200 with its list. A new version takes a few seconds to reach every Cloudflare location, so it tries 12 times, 5 seconds apart, then fails naming the check that failed last.
 
-The release workflow and the rollback workflow share the concurrency group `production`: one runs at a time, a running one is never cancelled, and a waiting one keeps its place.
+The release workflow runs in the concurrency group `production`, which the rollback workflow joins with phon#54: one runs at a time, a running one is never cancelled, and a waiting one keeps its place.
 
 `GET /health` is public, needs no session and counts toward no caller limit. It answers `{ "commit": "<sha>" }` from the version's tag (the `CF_VERSION_METADATA` binding), or `{ "commit": null }` for a version with no tag, such as `wrangler dev`.
 
