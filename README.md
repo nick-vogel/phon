@@ -208,7 +208,12 @@ To release, publish a release on `main`'s newest commit, with the next free tag 
 gh release create server-2026-12-06.1 --repo nick-vogel/phon --target main --title server-2026-12-06.1 --generate-notes
 ```
 
-GitHub holds one secret for this, `CLOUDFLARE_API_TOKEN` in the `production` environment: an Account API token from Cloudflare's "Edit Cloudflare Workers" template, limited to phon's account and the phon.chat zone. The Worker's own secrets never pass through GitHub. They stay in `phon/prod.env` in the private secrets repo and go out with `pnpm secrets:push phon` (see Sign-in). A release whose `wrangler.jsonc` adds a name to `secrets.required` fails at the deploy until that secret is pushed, so push it first. The workflow pins Wrangler to the version `phon/cloudflare.json` in the secrets repo pins, and refuses a lockfile that installs another: bump it there and in both workflows together.
+GitHub holds one secret for this, `CLOUDFLARE_API_TOKEN` in the `production` environment, which the release and rollback workflows both use. It is an Account API token from Cloudflare's "Edit Cloudflare Workers" template, scoped in two parts ([API token templates](https://developers.cloudflare.com/fundamentals/api/reference/template/), [Workers roles and permissions](https://developers.cloudflare.com/workers/authorization/workers/)):
+
+- The template's Workers permissions (Workers Scripts Write and the rest) on phon's account, never on a zone. Workers Scripts Write is Cloudflare's legacy name for the Workers Editor role, which `wrangler deploy` and `wrangler rollback` need.
+- Only Workers Routes Write on the phon.chat zone, which a deploy needs for the `api.phon.chat` Custom Domain.
+
+A token whose Workers permissions sit on the zone instead fails the deploy with "No access to the specified service" on `GET /accounts/<id>/workers/services/phon-server`, as the first release's first two attempts did. Move those permissions to the account. The Worker's own secrets never pass through GitHub. They stay in `phon/prod.env` in the private secrets repo and go out with `pnpm secrets:push phon` (see Sign-in). A release whose `wrangler.jsonc` adds a name to `secrets.required` fails at the deploy until that secret is pushed, so push it first. The workflow pins Wrangler to the version `phon/cloudflare.json` in the secrets repo pins, and refuses a lockfile that installs another: bump it there and in both workflows together.
 
 When the smoke check fails, the new version is already live. Read the failed check in the run's log:
 
