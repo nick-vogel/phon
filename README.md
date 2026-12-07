@@ -235,14 +235,15 @@ Then run the workflow on the newest release's tag, which `gh release list --repo
 gh workflow run rollback.yml --repo nick-vogel/phon --ref server-2026-12-06.2 -f version-id=<version-id>
 ```
 
-Production then runs the older commit until the next release, which returns it to `main`. When the newest server tag never deployed (a pre-release, or a release whose deploy failed), it can name a migration production never received, and the workflow refuses a rollback Cloudflare would allow: delete that release and its tag, then run it on the release before.
+Production then runs the older commit until the next release, which returns it to `main`. When the newest server tag never deployed (a pre-release, or a release whose run failed before `wrangler deploy` ran), it can name a migration production never received, and the workflow refuses a rollback Cloudflare would allow: delete that release and its tag, then run it on the release before.
 
-When a bad release broke the workflow or its scripts on its own tag, the workflow cannot run. Then check that no Release or Rollback run is in progress (`gh run list --repo nick-vogel/phon`), run the refusal yourself, from `main` in your own checkout, and only when it allows the version, roll back:
+When a bad release broke the workflow or its scripts on its own tag, the workflow cannot run. Then check that no Release or Rollback run is in progress (`gh run list --repo nick-vogel/phon`), and work from an up-to-date `main` in your own checkout. Its `wrangler.jsonc` may hold a migration not yet released, in which case the refusal turns down a rollback Cloudflare would allow. Run the refusal, and only when it allows the version and prints its commit, roll back and smoke-check that commit:
 
 ```sh
-pnpm --filter @phon/server exec wrangler versions view <version-id> --json > version.json
-node scripts/check-rollback-target.mjs --version-id <version-id> --version-file version.json --config apps/server/wrangler.jsonc
+pnpm --filter @phon/server exec wrangler versions view <version-id> --json > "$TMPDIR/version.json"
+node scripts/check-rollback-target.mjs --version-id <version-id> --version-file "$TMPDIR/version.json" --config apps/server/wrangler.jsonc
 pnpm --filter @phon/server exec wrangler rollback <version-id>
+node scripts/smoke-check.mjs --origin https://api.phon.chat --commit <commit>
 ```
 
 A rollback does not change a resource the Worker binds: Durable Object storage, R2 objects and rate-limit counts stay as the newer version left them, so the older code must read what the newer one wrote. The older version also comes back with the secret values it was deployed with: Wrangler asks before a rollback across a changed secret, and the workflow's Wrangler answers yes, so a rollback across a rotated secret brings the old value back. See Cloudflare's [Rollbacks](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/) and its 2024-06-20 [Workers changelog](https://developers.cloudflare.com/workers/platform/changelog/) entry.

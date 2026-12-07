@@ -55,7 +55,7 @@ if (newest) {
     .sort(compareServerTags)
     .at(-1)
   if (newer !== undefined) {
-    stop(1, `${newer} is newer than ${tag}. Run the rollback on the newest release's tag.`)
+    stop(1, `${newer} is newer than ${tag}. Run on the newest server tag.`)
   }
 }
 

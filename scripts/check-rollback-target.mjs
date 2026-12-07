@@ -55,7 +55,13 @@ const known = git('cat-file', '-e', `${commit}^{commit}`)
 if (known.status !== 0)
   stop(1, `version ${versionId} names commit ${commit}, which git does not know.`)
 
-const current = readConfig(readFileSync(configPath, 'utf8'), configPath)
+let currentText
+try {
+  currentText = readFileSync(configPath, 'utf8')
+} catch (error) {
+  stop(2, `${configPath} cannot be read: ${messageOf(error)}`)
+}
+const current = readConfig(currentText, configPath)
 const atCommit = git('show', `${commit}:./${fromCurrentDirectory(configPath)}`)
 if (atCommit.status !== 0) {
   stop(1, `commit ${commit}, which version ${versionId} runs, has no ${configPath}.`)

@@ -258,6 +258,15 @@ describe('the rollback target check', () => {
     expect(result.stderr).toContain(file)
   })
 
+  it('exits 2 naming the config when it cannot read it', async () => {
+    const { v2 } = await history()
+
+    const result = check(await released(v2), { config: 'apps/server/missing.jsonc' })
+
+    expect(result.status).toBe(2)
+    expect(result.stderr).toContain('check-rollback-target: apps/server/missing.jsonc')
+  })
+
   it('refuses to run without a version ID, a version file and a config', async () => {
     const { v2 } = await history()
 
