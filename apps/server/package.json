@@ -7,7 +7,8 @@
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p test && tsc --noEmit -p test/config",
     "test": "vitest run && node --test 'test/config/*.test.ts'",
     "build": "wrangler deploy --dry-run --outdir dist",
-    "types": "wrangler types"
+    "types": "wrangler types",
+    "preview": "wrangler preview --ignore-base-config"
   },
   "dependencies": {
     "@phon/api-types": "workspace:*"
