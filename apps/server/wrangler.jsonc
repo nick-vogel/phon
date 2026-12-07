@@ -13,6 +13,9 @@
   "observability": {
     "enabled": true
   },
+  // The deployed version's ID, tag and upload time (phon#45). The release workflow deploys with the
+  // commit SHA as the tag, and `GET /health` answers it (src/health.ts).
+  "version_metadata": { "binding": "CF_VERSION_METADATA" },
   // One directory per church, one channel object per church channel, and one registry (`all`) of
   // the churches with a connected sync account.
   "durable_objects": {
@@ -94,6 +97,8 @@
   // The Preview URL is `<preview-name>-phon-server.<subdomain>.workers.dev`, which `preview_urls`
   // below turns on. A Preview gets no Cron Trigger, so the roster sync never runs there.
   "previews": {
+    // `GET /health` reads it, and a binding left out would fail the Preview with error 1101.
+    "version_metadata": { "binding": "CF_VERSION_METADATA" },
     // A Preview gets its own Durable Object namespaces, from the classes and migrations above.
     "durable_objects": {
       "bindings": [
