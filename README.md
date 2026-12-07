@@ -190,6 +190,31 @@ The age rule lives once, in `apps/server/src/age.ts`, counted on today's UTC dat
 
 A minor opens fewer channels than an adult (phon#17): announcements while they count as serving, and the team and team leads channels they are a synced member of. They open no open channel, no small group and no private channel, whatever their role, and an admin's oversight never widens that, so a minor admin or chat admin reads only what any minor reads and creates no channel. A private channel refuses a minor: a create or a member change that names one answers 400 and changes nothing. Only adults count toward the three a small group or a private channel needs, so a Group of two adults and a minor stays closed to everyone. A pending 18+ birthdate changes nothing until an admin approves it. When a sync takes an adult's birthdate away, or corrects it to 13 to 17, the channels a minor cannot open close to them on that sync, live sockets included. The sync never reads the birthdate of an admin or chat admin on no team and in no Group, so one with none on file is a minor until an 18+ birthdate they enter is approved by another admin.
 
+## Deploying
+
+A production deploy of the Worker is a published GitHub release (phon#45), never a `wrangler deploy` from a laptop. `.github/workflows/release.yml` runs on a published release that is not a pre-release:
+
+1. A first job, which holds no secret, runs `scripts/check-release-tag.mjs`. The tag must be `server-YYYY-MM-DD.N`: the UTC date, then the day's release number from 1, such as `server-2026-12-06.1`, so releases sort by time and need no version bump. The tagged commit must be on `main`. A refused tag or commit fails the job, and nothing deploys.
+2. A second job, in the `production` GitHub environment, runs `wrangler deploy` with the commit SHA as the version tag and the release tag as its message, so `wrangler deployments list` names the commit and the release that are live.
+3. The same job runs the smoke check, `scripts/smoke-check.mjs`: `GET /health` must name the commit, and `GET /churches` must answer 200 with its list. A new version takes a few seconds to reach every Cloudflare location, so it tries 12 times, 5 seconds apart, then fails naming the check that failed last.
+
+The release workflow and the rollback workflow share the concurrency group `production`: one runs at a time, a running one is never cancelled, and a waiting one keeps its place.
+
+`GET /health` is public, needs no session and counts toward no caller limit. It answers `{ "commit": "<sha>" }` from the version's tag (the `CF_VERSION_METADATA` binding), or `{ "commit": null }` for a version with no tag, such as `wrangler dev`.
+
+To release, publish a release on `main`'s newest commit, with the next free tag for today's UTC date:
+
+```sh
+gh release create server-2026-12-06.1 --repo nick-vogel/phon --target main --title server-2026-12-06.1 --generate-notes
+```
+
+GitHub holds one secret for this, `CLOUDFLARE_API_TOKEN` in the `production` environment: an Account API token from Cloudflare's "Edit Cloudflare Workers" template, limited to phon's account and the phon.chat zone. The Worker's own secrets never pass through GitHub. They stay in `phon/prod.env` in the private secrets repo and go out with `pnpm secrets:push phon` (see Sign-in). A release whose `wrangler.jsonc` adds a name to `secrets.required` fails at the deploy until that secret is pushed, so push it first. The workflow pins Wrangler to the version `phon/cloudflare.json` in the secrets repo pins, and refuses a lockfile that installs another: bump the two together.
+
+When the smoke check fails, the new version is already live. Read the failed check in the run's log:
+
+- `GET /health` names another commit, or fails: the new version may not have reached every location. Check `curl https://api.phon.chat/health` and `pnpm --filter @phon/server exec wrangler deployments list`. When the list shows the release's commit and `/health` answers it, re-run the failed job, which deploys the same commit again and checks it.
+- `GET /churches` fails while `/health` names the commit: the new version is broken. Roll back to the version before it with `pnpm --filter @phon/server exec wrangler rollback`, in your own terminal, then fix forward with a new release. Cloudflare refuses a rollback across a Durable Object migration (a change to `migrations` in `wrangler.jsonc`), so a release that adds one can only be fixed forward ([Rollbacks](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/), "Bindings").
+
 ## Worker Previews
 
 A risky Worker change runs first on a Worker Preview: the branch's Worker on real Cloudflare, at a URL of its own, with test resources only. Installed apps always call production, so one bad deploy breaks every one of them at once. Give a change a Preview before it merges when it adds or changes a Durable Object migration, or changes the shape of a route the app calls (a route, a request or response body, a socket frame).
