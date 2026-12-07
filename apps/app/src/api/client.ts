@@ -31,6 +31,7 @@ import type {
 } from '@phon/api-types'
 import { fetch as expoFetch } from 'expo/fetch'
 import { File } from 'expo-file-system'
+import { noteUpdateRequired, serverFetch, serverHeaders } from './app-version'
 import { apiOrigin } from './config'
 import { imagePart } from './image-part'
 import { authorizationHeader, bearerToken, clearSession, subscribeSession } from './session'
@@ -80,7 +81,7 @@ async function call(path: string, init: { method: string; body?: unknown }): Pro
   const token = bearerToken()
   let response: Response
   try {
-    response = await fetch(`${apiOrigin()}${path}`, {
+    response = await serverFetch(`${apiOrigin()}${path}`, {
       method: init.method,
       headers:
         init.body === undefined
@@ -304,11 +305,13 @@ export async function postImage(
   if (urgent) form.append('urgent', 'true')
   let response: Awaited<ReturnType<typeof expoFetch>>
   try {
-    response = await expoFetch(`${apiOrigin()}${path}`, {
-      method: 'POST',
-      headers: authorizationHeader(),
-      body: form,
-    })
+    response = noteUpdateRequired(
+      await expoFetch(`${apiOrigin()}${path}`, {
+        method: 'POST',
+        headers: serverHeaders(),
+        body: form,
+      }),
+    )
   } catch (error) {
     throw new ServerError('unavailable', `${path} could not be reached: ${String(error)}`)
   }
@@ -323,7 +326,7 @@ export function searchGifs(q: string, page: number): Promise<GifSearchResults> {
   return get(`/gifs?q=${encodeURIComponent(q)}&page=${page}`)
 }
 
-/** The URL of a posted image. It needs the same `Authorization` header as every call. */
+/** The URL of a posted image. It needs the same headers as every call. */
 export function imageUrl(channelId: string, imageId: string): string {
   return `${apiOrigin()}/channels/${encodeURIComponent(channelId)}/images/${encodeURIComponent(imageId)}`
 }
@@ -441,7 +444,7 @@ export async function signOut(deviceToken: string | null): Promise<void> {
   const token = bearerToken()
   if (token === null) return
   try {
-    await fetch(`${apiOrigin()}/me/sign-out`, {
+    await serverFetch(`${apiOrigin()}/me/sign-out`, {
       method: 'POST',
       headers:
         deviceToken === null
@@ -467,7 +470,7 @@ export async function createSession(
   path: '/auth/session' | '/auth/connect' = '/auth/session',
 ): Promise<{ status: number; body: unknown }> {
   try {
-    const response = await fetch(`${apiOrigin()}${path}`, {
+    const response = await serverFetch(`${apiOrigin()}${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(request),

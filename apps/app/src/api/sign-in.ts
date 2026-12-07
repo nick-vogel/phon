@@ -10,6 +10,7 @@ import type {
 import * as Crypto from 'expo-crypto'
 import * as Linking from 'expo-linking'
 import * as WebBrowser from 'expo-web-browser'
+import { serverFetch } from './app-version'
 import { createSession } from './client'
 import { apiOrigin } from './config'
 import {
@@ -95,13 +96,15 @@ export async function connectSyncAccount(): Promise<SyncConnectOutcome | 'cancel
   const authorized = await authorize('/connect/start', CONNECT_RETURN_URL)
   if (typeof authorized === 'string') return authorized
   const origin = originOrNull()
-  return origin === null ? 'failed' : connectSync(fetch, origin, authorized)
+  return origin === null ? 'failed' : connectSync(serverFetch, origin, authorized)
 }
 
 /** The connected churches an email code sign-in picks from. */
 export function churchesForEmailSignIn(): Promise<ChurchListOutcome> {
   const origin = originOrNull()
-  return origin === null ? Promise.resolve({ outcome: 'try-again' }) : listChurches(fetch, origin)
+  return origin === null
+    ? Promise.resolve({ outcome: 'try-again' })
+    : listChurches(serverFetch, origin)
 }
 
 /** Asks the server to email a sign-in code to an address at a church. */
@@ -109,7 +112,7 @@ export function sendEmailCode(request: EmailCodeRequest): Promise<CodeRequestOut
   const origin = originOrNull()
   return origin === null
     ? Promise.resolve({ outcome: 'try-again' })
-    : requestCode(fetch, origin, request)
+    : requestCode(serverFetch, origin, request)
 }
 
 /**
@@ -130,7 +133,7 @@ export type EmailSignInOutcome =
 export async function signInWithEmailCode(check: EmailCodeCheck): Promise<EmailSignInOutcome> {
   const origin = originOrNull()
   if (origin === null) return 'try-again'
-  const checked = await checkCode(fetch, origin, check)
+  const checked = await checkCode(serverFetch, origin, check)
   if (checked.outcome === 'choose') return checked
   if (checked.outcome !== 'signed-in') return checked.outcome
   await saveSession(checked.token)
@@ -146,7 +149,7 @@ export async function signInAsChosenPerson(
 ): Promise<'signed-in' | 'start-over' | 'wait' | 'try-again'> {
   const origin = originOrNull()
   if (origin === null) return 'try-again'
-  const chosen = await choosePerson(fetch, origin, choice)
+  const chosen = await choosePerson(serverFetch, origin, choice)
   if (chosen.outcome !== 'signed-in') return chosen.outcome
   await saveSession(chosen.token)
   return 'signed-in'

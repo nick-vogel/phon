@@ -1,7 +1,7 @@
 import type { ClientFrame, ServerFrame } from '@phon/api-types'
+import { serverHeaders } from './app-version'
 import { channelSocketEvents } from './channel-socket-events'
 import { socketOrigin } from './config'
-import { authorizationHeader } from './session'
 
 export interface ChannelSocketHandlers {
   /** The server accepted the socket, so every message stored from now on comes as a frame. */
@@ -39,7 +39,7 @@ export interface ChannelSocket {
 }
 
 /**
- * Opens a channel's live socket. The identity travels in the `Authorization` header of the
+ * Opens a channel's live socket. The identity and the app's version travel in the headers of the
  * upgrade, through React Native's three-argument WebSocket constructor.
  */
 export function openChannelSocket(
@@ -49,12 +49,12 @@ export function openChannelSocket(
   const socket = new WebSocket(
     `${socketOrigin()}/channels/${encodeURIComponent(channelId)}/socket`,
     null,
-    { headers: authorizationHeader() },
+    { headers: serverHeaders() },
   )
   const events = channelSocketEvents(handlers, () => socket.close(1000, 'left the channel'))
   socket.onopen = () => events.opened()
   socket.onmessage = (event) => events.message(event.data)
-  socket.onclose = (event) => events.closed(event.code)
+  socket.onclose = (event) => events.closed(event.code, event.reason)
 
   const sendFrame = (frame: ClientFrame): boolean => {
     if (socket.readyState !== WebSocket.OPEN) return false

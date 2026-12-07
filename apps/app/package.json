@@ -14,6 +14,7 @@
     "@kesha-antonov/react-native-chat": "^7.2.0",
     "@phon/api-types": "workspace:*",
     "expo": "~58.0.25",
+    "expo-application": "~58.1.2",
     "expo-constants": "~58.0.16",
     "expo-crypto": "~58.0.8",
     "expo-dev-client": "~58.0.20",

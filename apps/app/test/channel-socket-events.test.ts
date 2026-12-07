@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { ServerFrame } from '@phon/api-types'
 import { channelSocketEvents } from '../src/api/channel-socket-events.ts'
+import { isUpdateRequired } from '../src/update-required.ts'
 
 /** A socket's events wired to handlers that record what reaches the screen. */
 function harness() {
@@ -49,5 +50,22 @@ describe("a channel socket's events", () => {
     events.close()
     events.message(JSON.stringify(frame))
     assert.deepEqual(seen, ['open'])
+  })
+
+  // The update-required state lasts for the rest of the run, so the socket that leaves it unset is
+  // checked first.
+  it('leaves the app as it is when an open socket drops with any reason', () => {
+    const { events, seen } = harness()
+    events.opened()
+    events.closed(1006, 'Received bad response code from server: 426.')
+    assert.equal(isUpdateRequired(), false)
+    assert.deepEqual(seen, ['open', 'close true 1006'])
+  })
+
+  it('puts the app in the update-required state when the server refuses the upgrade with 426', () => {
+    const { events, seen } = harness()
+    events.closed(1006, 'Received bad response code from server: 426.')
+    assert.equal(isUpdateRequired(), true)
+    assert.deepEqual(seen, ['close false 1006'])
   })
 })
