@@ -19,6 +19,8 @@ interface Settings {
 
 type Config = Settings & { previews?: Settings }
 
+const serverRoot = join(import.meta.dirname, '..', '..')
+
 /**
  * The Worker's configuration as wrangler reads it to deploy. A Preview takes no setting from the top
  * level: `wrangler preview` deploys the `previews` block alone, so each test below reads the two
@@ -26,7 +28,7 @@ type Config = Settings & { previews?: Settings }
  * from a package it bundles and does not install, so TypeScript reads that one as `any`.
  */
 function config(): Config {
-  return unstable_readConfig({ config: join(import.meta.dirname, '..', '..', 'wrangler.jsonc') })
+  return unstable_readConfig({ config: join(serverRoot, 'wrangler.jsonc') })
 }
 
 function previews(of: Config): Settings {
@@ -122,16 +124,22 @@ describe('the Worker Previews configuration', () => {
 
 describe('the Preview deploy script', () => {
   /**
-   * A new Preview starts from the account's Preview base config, set in the dashboard, unless the
-   * deploy passes --ignore-base-config. A binding set there would never pass through the tests
-   * above, so the script that deploys a Preview takes its settings from wrangler.jsonc alone.
+   * In wrangler 4.161 a new Preview starts from the account's Preview base config, set in the
+   * dashboard, unless the deploy that creates it passes --ignore-base-config. A binding set there
+   * would never pass through the tests above. This test reads the script only: it cannot see the
+   * base config itself, a Preview deployed with `exec wrangler preview` in place of the script, or a
+   * Preview created before the flag. `wrangler preview base-config secret list` and the dashboard's
+   * Previews Base settings show what the base config holds.
    */
-  it('deploys from wrangler.jsonc alone, never from the dashboard base config', async () => {
-    const manifest = JSON.parse(
-      await readFile(join(import.meta.dirname, '..', '..', 'package.json'), 'utf8'),
-    ) as { scripts?: Record<string, string> }
+  it('creates a new Preview from wrangler.jsonc alone, never from the dashboard base config', async () => {
+    const manifest = JSON.parse(await readFile(join(serverRoot, 'package.json'), 'utf8')) as {
+      scripts?: Record<string, string>
+    }
     const script = manifest.scripts?.preview ?? ''
     assert.match(script, /^wrangler preview\b/, 'package.json has no preview script')
-    assert.ok(script.split(/\s+/).includes('--ignore-base-config'), script)
+    assert.ok(
+      script.split(/\s+/).includes('--ignore-base-config'),
+      `the preview script drops --ignore-base-config: ${script}`,
+    )
   })
 })
