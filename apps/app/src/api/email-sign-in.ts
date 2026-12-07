@@ -14,7 +14,7 @@ import type {
  * Each maps every server answer, and a call that never reached the server, to an outcome.
  */
 
-/** The fetch these calls use: the global one in the app, a stub in a test. */
+/** The fetch these calls use: `serverFetch` in the app, a stub in a test. */
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>
 
 export type ChurchListOutcome =

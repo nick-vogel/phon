@@ -137,6 +137,18 @@ GIF search sits behind the `ops_gif_search` flag, a kill switch for the KLIPY qu
 | ---------------- | ----- | ------- | ------------------------- | ---------------------------------------- |
 | `ops_gif_search` | `ops` | off     | `FLAG_OPS_GIF_SEARCH`, on | GIF search, which spends the KLIPY quota |
 
+### Minimum app version
+
+The app sends its marketing version, the native application version (`version` in `apps/app/app.json` at build time), as the `Phon-App-Version` header on every request to the Worker, signed in or not, and on the channel socket's upgrade. The Worker reads it before any route, the caller limits included. When the header parses as semver and is below `MIN_APP_VERSION`, it answers `426 Upgrade Required` with `{ "problem": "update-required" }`. A request with no header (curl, Planning Center's OAuth redirects), or with one that does not parse as semver, goes on.
+
+`MIN_APP_VERSION` is a wrangler var in `vars` in `apps/server/wrangler.jsonc`, read by `readMinimumAppVersion` in `apps/server/src/flags.ts`. Unset, as it is now, it means no minimum. Raising it is a commit and a deploy, like a flag flip. `apps/server/test/app-version.test.ts` fails when the committed value is set and not semver, since the Worker would read it as no minimum.
+
+The first 426 from any call or from the socket puts the app in one update-required state for the rest of its run, and the root layout shows the update screen in place of every other screen. Its store button opens the listing in `STORE_URLS` (`apps/app/src/update-screen.tsx`); while a platform's URL is empty, as both are until the listings exist, the screen has no button and says to update from the store. To see it locally, run the Worker with a minimum above the app's version:
+
+```sh
+pnpm dev:server --var MIN_APP_VERSION:99.0.0
+```
+
 ## Roster sync
 
 Planning Center Services, and the Groups of the Group types an admin turns on, are the source of truth for who is in which channel. The sync reads with one dedicated Planning Center account per church, the sync account, and never with a volunteer's token: sign-in drops every volunteer token, as above.
@@ -190,9 +202,114 @@ The age rule lives once, in `apps/server/src/age.ts`, counted on today's UTC dat
 
 A minor opens fewer channels than an adult (phon#17): announcements while they count as serving, and the team and team leads channels they are a synced member of. They open no open channel, no small group and no private channel, whatever their role, and an admin's oversight never widens that, so a minor admin or chat admin reads only what any minor reads and creates no channel. A private channel refuses a minor: a create or a member change that names one answers 400 and changes nothing. Only adults count toward the three a small group or a private channel needs, so a Group of two adults and a minor stays closed to everyone. A pending 18+ birthdate changes nothing until an admin approves it. When a sync takes an adult's birthdate away, or corrects it to 13 to 17, the channels a minor cannot open close to them on that sync, live sockets included. The sync never reads the birthdate of an admin or chat admin on no team and in no Group, so one with none on file is a minor until an 18+ birthdate they enter is approved by another admin.
 
+## Deploying
+
+A production deploy of the Worker is a published GitHub release (phon#45), never a `wrangler deploy` from a laptop. `.github/workflows/release.yml` runs on a published release that is not a pre-release:
+
+1. A first job, which holds no secret, runs `scripts/check-release-tag.mjs`. The tag must be `server-YYYY-MM-DD.N`: the UTC date, then the day's release number from 1, such as `server-2026-12-06.1`, so releases sort by time and need no version bump. The tagged commit must be on `main`. A refused tag or commit fails the job, and nothing deploys.
+2. A second job, in the `production` GitHub environment, runs `wrangler deploy` with the commit SHA as the version tag and the release tag as its message, so `wrangler deployments list` names the commit and the release that are live.
+3. The same job runs the smoke check, `scripts/smoke-check.mjs`: `GET /health` must name the commit, and `GET /churches` must answer 200 with its list. A new version takes a few seconds to reach every Cloudflare location, so it tries 12 times, 5 seconds apart, then fails naming the check that failed last.
+
+The release workflow and the rollback workflow (Rolling back, below) share the concurrency group `production`: one runs at a time, a running one is never cancelled, and a waiting one keeps its place.
+
+`GET /health` is public, needs no session and counts toward no caller limit. It answers `{ "commit": "<sha>" }` from the version's tag (the `CF_VERSION_METADATA` binding), or `{ "commit": null }` for a version with no tag, such as `wrangler dev`.
+
+To release, publish a release on `main`'s newest commit, with the next free tag for today's UTC date:
+
+```sh
+gh release create server-2026-12-06.1 --repo nick-vogel/phon --target main --title server-2026-12-06.1 --generate-notes
+```
+
+GitHub holds one secret for this, `CLOUDFLARE_API_TOKEN` in the `production` environment, which the release and rollback workflows both use. It is an Account API token from Cloudflare's "Edit Cloudflare Workers" template, scoped in two parts ([API token templates](https://developers.cloudflare.com/fundamentals/api/reference/template/), [Workers roles and permissions](https://developers.cloudflare.com/workers/authorization/workers/)):
+
+- The template's Workers permissions (Workers Scripts Write and the rest) on phon's account, never on a zone. Workers Scripts Write is Cloudflare's legacy name for the Workers Editor role, which `wrangler deploy` and `wrangler rollback` need.
+- Only Workers Routes Write on the phon.chat zone, which a deploy needs for the `api.phon.chat` Custom Domain.
+
+A token whose Workers permissions sit on the zone instead fails the deploy with "No access to the specified service" on `GET /accounts/<id>/workers/services/phon-server`, as the first release's first two attempts did. Move those permissions to the account. The Worker's own secrets never pass through GitHub. They stay in `phon/prod.env` in the private secrets repo and go out with `pnpm secrets:push phon` (see Sign-in). A release whose `wrangler.jsonc` adds a name to `secrets.required` fails at the deploy until that secret is pushed, so push it first. The workflow pins Wrangler to the version `phon/cloudflare.json` in the secrets repo pins, and refuses a lockfile that installs another: bump it there and in both workflows together.
+
+When the smoke check fails, the new version is already live. Read the failed check in the run's log:
+
+- `GET /health` names another commit, or fails: the new version may not have reached every location. Check `curl https://api.phon.chat/health` and `pnpm --filter @phon/server exec wrangler deployments list`. When the list shows the release's commit and `/health` answers it, re-run the failed job, which deploys the same commit again and checks it.
+- `GET /churches` fails while `/health` names the commit: the new version is broken. Roll back to the version before it (Rolling back, below), then fix forward with a new release.
+
+### Rolling back
+
+A rollback is a run of `.github/workflows/rollback.yml` (phon#54), not a `wrangler rollback` from a laptop, which would run outside the `production` concurrency group, beside a release. The workflow takes the ID of the Worker version to roll back to. Cloudflare can roll back to any of the Worker's 100 most recent versions.
+
+1. A first job, which holds no secret, refuses a run on a branch, and runs `scripts/check-release-tag.mjs --newest` on the run's own tag: it must be the newest server tag, on `main`. The `production` environment admits only `server-*` tags, so a run on `main` could not deploy anyway, and the newest release's `wrangler.jsonc` names every Durable Object migration production carries.
+2. A second job, in the `production` environment, reads the version with `wrangler versions view`, then runs `scripts/check-rollback-target.mjs`. It refuses a version that carries no commit SHA as its tag, which every version a release deploys carries, and a version deployed before the newest Durable Object migration in the run's `wrangler.jsonc` (below). It names the version's commit when it allows it.
+3. The same job runs `wrangler rollback` to that version, then the smoke check against the version's commit.
+
+To roll back, find the version a release deployed. `wrangler versions list` shows each recent version's ID, its tag (the commit) and its message (the release tag):
+
+```sh
+pnpm --filter @phon/server exec wrangler versions list
+```
+
+Then run the workflow on the newest release's tag, which `gh release list --repo nick-vogel/phon --limit 1` shows:
+
+```sh
+gh workflow run rollback.yml --repo nick-vogel/phon --ref server-2026-12-06.2 -f version-id=<version-id>
+```
+
+Production then runs the older commit until the next release, which returns it to `main`. When the newest server tag never deployed (a pre-release, or a release whose run failed before `wrangler deploy` ran), it can name a migration production never received, and the workflow refuses a rollback Cloudflare would allow: delete that release and its tag, then run it on the release before.
+
+When a bad release broke the workflow or its scripts on its own tag, the workflow cannot run. Then check that no Release or Rollback run is in progress (`gh run list --repo nick-vogel/phon`), and work from an up-to-date `main` in your own checkout. Its `wrangler.jsonc` may hold a migration not yet released, in which case the refusal turns down a rollback Cloudflare would allow. Run the refusal, and only when it allows the version and prints its commit, roll back and smoke-check that commit:
+
+```sh
+pnpm --filter @phon/server exec wrangler versions view <version-id> --json > "${TMPDIR:-/tmp}/version.json"
+node scripts/check-rollback-target.mjs --version-id <version-id> --version-file "${TMPDIR:-/tmp}/version.json" --config apps/server/wrangler.jsonc
+pnpm --filter @phon/server exec wrangler rollback <version-id>
+node scripts/smoke-check.mjs --origin https://api.phon.chat --commit <commit>
+```
+
+A rollback does not change a resource the Worker binds: Durable Object storage, R2 objects and rate-limit counts stay as the newer version left them, so the older code must read what the newer one wrote. The older version also comes back with the secret values it was deployed with: Wrangler asks before a rollback across a changed secret, and the workflow's Wrangler answers yes, so a rollback across a rotated secret brings the old value back. See Cloudflare's [Rollbacks](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/) and its 2024-06-20 [Workers changelog](https://developers.cloudflare.com/workers/platform/changelog/) entry.
+
+#### The Durable Object migration limit
+
+Cloudflare cannot roll back across a Durable Object migration: once a release has deployed a new entry in `migrations` in `apps/server/wrangler.jsonc`, no version from before it can serve production again ([Rollbacks](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/), "Bindings"). A release carries the migrations its commit's `wrangler.jsonc` lists, so the refusal reads that file at the version's commit and requires the newest tag of the run's `wrangler.jsonc` in it. Cloudflare would refuse such a rollback itself, and the check refuses it first, naming the migration, before anything changes.
+
+When a bad release carried a migration, the release itself is the oldest version production can return to, so fix forward: a new release that keeps the migration and fixes the code. Never remove or reorder an entry in `migrations` to undo one, since Cloudflare has applied it already. To keep a migration from blocking a later rollback, give it a Worker Preview first (below), and release it on its own: the commit that adds the migration and its class, with no other change, as Cloudflare advises for Durable Object lifecycle changes ([Gradual deployments with Durable Objects](https://developers.cloudflare.com/workers/versions-and-deployments/gradual-deployments/with-durable-objects/)). A later bad release can then roll back to that one.
+
+The refusal reads only the `migrations` array. Should `wrangler.jsonc` move to the `exports` field for Durable Objects, which carries no tags, it refuses every rollback until it learns that field.
+
+## Worker Previews
+
+A risky Worker change runs first on a Worker Preview: the branch's Worker on real Cloudflare, at a URL of its own, with test resources only. Installed apps always call production, so one bad deploy breaks every one of them at once. Give a change a Preview before it merges when it adds or changes a Durable Object migration, or changes the shape of a route the app calls (a route, a request or response body, a socket frame).
+
+`wrangler preview` deploys the Worker's code from the current branch, with the `previews` block of `apps/server/wrangler.jsonc` and none of its top-level bindings. That block binds:
+
+- the three Durable Object classes, in namespaces Cloudflare makes for each Preview, so a Preview starts with no church and its migrations never touch production's storage;
+- the bucket `phon-images-preview`, shared by every Preview, never `phon-images`;
+- the three caller limits at production's limits, in namespaces of their own;
+- the send-email binding, allowed to send only to `previews@phon.chat`, an Email Routing address that forwards to the maintainer;
+- `FLAG_OPS_GIF_SEARCH` off, so testing never spends the KLIPY quota.
+
+`apps/server/test/config/previews.test.ts` fails when the block leaves out a binding production declares (the Preview would fail with error 1101 when the Worker reads it), names a production bucket, holds a rate limit to another limit than production's or counts it in a namespace another limit uses, lets email go anywhere but one phon.chat address, or turns GIF search on. A Preview runs no Cron Trigger, so the roster sync never runs there, and it holds no secrets, so neither sign-in works on it.
+
+To deploy one, from the branch:
+
+```sh
+pnpm --filter @phon/server exec wrangler preview --name <preview-name>
+```
+
+It answers with the Preview URL, `https://<preview-name>-phon-server.<subdomain>.workers.dev`, which always serves the Preview's latest deploy. Running it again with the same name updates that Preview. `preview_urls` in `wrangler.jsonc` serves Previews on `workers.dev`, which sends `X-Robots-Tag: noindex`. Keep the Preview URL out of the repository, since the subdomain is the account's.
+
+To point a Simulator dev build at it, start Expo with the Preview URL as `EXPO_PUBLIC_PHON_API_URL`, and open the app in the iOS Simulator from T3 Code's Device panel. Call Expo directly, not through `pnpm dev:app`: the wrapper's secrets repo file wins over the shell, so it would bundle the local address instead.
+
+```sh
+EXPO_PUBLIC_PHON_API_URL=https://<preview-name>-phon-server.<subdomain>.workers.dev pnpm --filter @phon/app exec expo start
+```
+
+Delete the Preview once its change has merged or been dropped. Deleting it deletes its Durable Object storage. The objects it wrote stay in `phon-images-preview`.
+
+```sh
+pnpm --filter @phon/server exec wrangler preview delete --name <preview-name> --skip-confirmation
+```
+
 ## Tests
 
-The server's tests run inside Cloudflare's Vitest integration (`@cloudflare/vitest-plugin`), against the Worker's public surface: its HTTP routes and its WebSockets. Every outgoing fetch goes through one recorder, `apps/server/test/support/network.ts`, which answers only the calls a test stubs and fails the test on any other. The R2 bucket is Miniflare's local simulation: the `IMAGES` binding in `wrangler.jsonc` has no `remote` key, and `apps/server/vitest.config.ts` replaces it with a local bucket in any case, so no test reaches a real one.
+The server's tests run inside Cloudflare's Vitest integration (`@cloudflare/vitest-plugin`), against the Worker's public surface: its HTTP routes and its WebSockets. Every outgoing fetch goes through one recorder, `apps/server/test/support/network.ts`, which answers only the calls a test stubs and fails the test on any other. The R2 bucket is Miniflare's local simulation: the `IMAGES` binding in `wrangler.jsonc` has no `remote` key, and `apps/server/vitest.config.ts` replaces it with a local bucket in any case, so no test reaches a real one. The configuration tests, `apps/server/test/config/*.test.ts`, run with `node --test` instead, because they read `wrangler.jsonc` with wrangler itself, which runs in Node.
 
 The tests run against a test entry, `apps/server/test/support/test-worker.ts`, which accepts seeded test identities and has a seed route. The deployed entry, `apps/server/src/index.ts`, has neither. The sign-in, connect and roster sync tests drive the deployed entry against a fake Planning Center, `apps/server/test/support/planning-center.ts`, fake Services and Groups APIs, `apps/server/test/support/services.ts` and `apps/server/test/support/groups.ts`, which page and throttle the same way through `apps/server/test/support/json-api.ts`, and a fake People API for birthdate reads and writes, `apps/server/test/support/people.ts`. The GIF search tests run against a fake KLIPY, `apps/server/test/support/klipy.ts`, which records every search's query. The roster sync tests run the deployed entry's `scheduled` handler, and assert only on what people can list and open afterwards and on the recorded Planning Center calls. In the fakes and the seed, a person whose fixture names no birthdate has an adult's (`ADULT_BIRTHDATE` in `apps/server/test/support/people.ts`), and `null` is none on file.
 

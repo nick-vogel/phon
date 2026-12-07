@@ -1,7 +1,8 @@
 import type { Gif, MessageImage } from '@phon/api-types'
 import { Directory, File, Paths } from 'expo-file-system'
+import { watchForUpdateRequired } from '../update-required'
+import { serverHeaders } from './app-version'
 import { imageUrl } from './client'
-import { authorizationHeader } from './session'
 
 /** The file extension for each image type the server serves. */
 const EXTENSIONS: Record<string, string> = {
@@ -15,8 +16,8 @@ const EXTENSIONS: Record<string, string> = {
 const downloading = new Map<string, Promise<string>>()
 
 /**
- * A posted image as a file on the device, downloaded once with the `Authorization` header and kept
- * in the cache: an image ID never changes its bytes. Answers the file's URI, for the chat library,
+ * A posted image as a file on the device, downloaded once with the headers of every server call and
+ * kept in the cache: an image ID never changes its bytes. Answers the file's URI, for the chat library,
  * whose photo viewer loads a URI with no headers and so could not open the server's URL itself.
  * The download lands under a temporary name first, so a failed one never passes for the image.
  */
@@ -37,10 +38,13 @@ async function fetchOnce(channelId: string, image: MessageImage): Promise<string
   if (file.exists) return file.uri
   directory.create({ intermediates: true, idempotent: true })
   const partial = new File(directory, `${name}.part`)
-  const downloaded = await File.downloadFileAsync(imageUrl(channelId, image.id), partial, {
-    headers: authorizationHeader(),
-    idempotent: true,
-  })
+  // The download hands the app no status on a failure, only a message that carries it.
+  const downloaded = await watchForUpdateRequired(
+    File.downloadFileAsync(imageUrl(channelId, image.id), partial, {
+      headers: serverHeaders(),
+      idempotent: true,
+    }),
+  )
   await downloaded.move(file)
   return file.uri
 }

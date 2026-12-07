@@ -21,6 +21,13 @@ export interface ChannelSocketRecorder {
    * after it closes without connecting.
    */
   drop(): Promise<void>
+  /** The headers of each socket's upgrade, in the order the screen opened them. */
+  readonly upgradeHeaders: Record<string, string>[]
+  /**
+   * The server refuses every upgrade from now on, as an app below the minimum version is refused:
+   * each socket closes without connecting, with the reason the native client reports.
+   */
+  refuseUpgrades(reason: string): void
 }
 
 /** A close the server did not ask for, as a dropped connection reports it. */
@@ -32,7 +39,9 @@ const ABNORMAL_CLOSURE = 1006
  */
 export function installChannelSocket(): ChannelSocketRecorder {
   let behaviour: 'opens' | 'never-opens' = 'opens'
+  let refusal: string | undefined
   const sent: ClientFrame[] = []
+  const upgradeHeaders: Record<string, string>[] = []
   const sockets: FakeChannelSocket[] = []
 
   class FakeChannelSocket {
@@ -43,10 +52,11 @@ export function installChannelSocket(): ChannelSocketRecorder {
     readyState = FakeChannelSocket.CONNECTING
     onopen: (() => void) | null = null
     onmessage: ((event: { data: unknown }) => void) | null = null
-    onclose: ((event: { code?: number }) => void) | null = null
+    onclose: ((event: { code?: number; reason?: string }) => void) | null = null
 
-    constructor() {
+    constructor(_url: string, _protocols: unknown, options?: { headers?: Record<string, string> }) {
       sockets.push(this)
+      upgradeHeaders.push(options?.headers ?? {})
       // The screen sets its handlers after the constructor returns, as with a real socket. A
       // promise, since `renderRouter` turns on Jest's fake timers and a timer would wait on them.
       void Promise.resolve().then(() => {
@@ -56,7 +66,7 @@ export function installChannelSocket(): ChannelSocketRecorder {
           this.onopen?.()
         } else {
           this.readyState = FakeChannelSocket.CLOSED
-          this.onclose?.({ code: ABNORMAL_CLOSURE })
+          this.onclose?.({ code: ABNORMAL_CLOSURE, reason: refusal })
         }
       })
     }
@@ -83,6 +93,11 @@ export function installChannelSocket(): ChannelSocketRecorder {
 
   return {
     sent,
+    upgradeHeaders,
+    refuseUpgrades(reason) {
+      behaviour = 'never-opens'
+      refusal = reason
+    },
     async deliver(frame) {
       const socket = open()
       await act(async () => {

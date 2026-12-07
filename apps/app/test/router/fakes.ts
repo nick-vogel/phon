@@ -14,9 +14,11 @@ import { SESSION_STORAGE_KEY } from '../../src/api/session'
  * - the device's secure store, which holds the stored session, the appearance choice and the
  *   urgent setup answer: an in-memory store that starts empty, so the app starts signed out;
  * - the app's push module, whose import already reaches the native notifications module;
- * - the server: the global `fetch`, answering only the routes a test gave it. Two paths to the
- *   server do not go through it: photo uploads, which use `expo/fetch`, and the channel's
- *   WebSocket. A test that reaches either fakes it first;
+ * - the native application version, which expo-application reads from the build: `1.4.2`;
+ * - the server: the global `fetch`, answering only the routes a test gave it, and recording the
+ *   headers of every request. Three paths to the server do not go through it: photo uploads,
+ *   which use `expo/fetch`, image downloads, which use expo-file-system, and the channel's
+ *   WebSocket. A test that reaches one fakes it first;
  * - Planning Center's auth session: `WebBrowser.openAuthSessionAsync`, answering as a test said;
  * - links that reach the running app: expo-linking's `url` event, which `openLink` sends;
  * - the native alert: `Alert.alert`, which taps the button a test named.
@@ -52,6 +54,11 @@ jest.mock('../../src/push', () => ({
   setAppBadgeCount: async () => false,
 }))
 
+/** The app's marketing version, as a build would report it. */
+export const APP_VERSION = '1.4.2'
+
+jest.mock('expo-application', () => ({ nativeApplicationVersion: '1.4.2' }))
+
 /** The origin the fake server answers on: a reserved name (RFC 2606), as in the node tests. */
 const SERVER_ORIGIN = 'https://phon.example'
 process.env.EXPO_PUBLIC_PHON_API_URL = SERVER_ORIGIN
@@ -62,6 +69,15 @@ interface ServerAnswer {
 }
 
 const serverAnswers = new Map<string, ServerAnswer>()
+
+/** A request the app sent the fake server: what it asked for, and its headers. */
+export interface ServerRequest {
+  route: string
+  headers: Headers
+}
+
+/** Every request the app sent the fake server in this test file, in order. */
+export const serverRequests: ServerRequest[] = []
 
 /**
  * Has the fake server answer `METHOD /path` with a status and a JSON body. A route no test
@@ -80,6 +96,9 @@ export function answerServer(method: string, path: string, answer: ServerAnswer)
 globalThis.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url)
   const method = init?.method ?? (input instanceof Request ? input.method : 'GET')
+  if (url.origin === SERVER_ORIGIN) {
+    serverRequests.push({ route: `${method} ${url.pathname}`, headers: new Headers(init?.headers) })
+  }
   const answer =
     url.origin === SERVER_ORIGIN ? serverAnswers.get(`${method} ${url.pathname}`) : undefined
   if (answer === undefined) throw new TypeError(`Network request failed: ${url.href}`)

@@ -1,5 +1,5 @@
 import { cloudflareTest } from '@cloudflare/vitest-plugin'
-import { defineConfig } from 'vitest/config'
+import { configDefaults, defineConfig } from 'vitest/config'
 import { FLAGS } from './src/flags.ts'
 
 export default defineConfig({
@@ -27,6 +27,8 @@ export default defineConfig({
   ],
   test: {
     include: ['test/**/*.test.ts'],
+    // The configuration tests read wrangler.jsonc with wrangler, in Node, through `node --test`.
+    exclude: [...configDefaults.exclude, 'test/config/**'],
     setupFiles: ['./test/support/setup.ts'],
     // WebSockets to Durable Objects are not supported with per-file storage isolation (the
     // integration's known issues), so the files share one runtime. Each test seeds its own church.

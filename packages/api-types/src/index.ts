@@ -636,6 +636,16 @@ export interface CallerLimitRefusal {
 }
 
 /**
+ * The 426 answer to any request, the channel socket's upgrade included, from an app older than the
+ * minimum supported version. The app sends its version as the `Phon-App-Version` header, and the
+ * Worker refuses it before any route runs. A request with no such header, or one that does not
+ * parse as semver, always goes on.
+ */
+export interface UpdateRequiredRefusal {
+  problem: 'update-required'
+}
+
+/**
  * One open report of a message. `message` is the reported message as the reader may see it now:
  * an admin sees one deleted or removed since, marked, and a chat admin gets null for it.
  */

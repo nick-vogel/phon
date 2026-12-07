@@ -22,9 +22,11 @@ The merge owner (`/km:merge-owner`) reads this file before its first gate. Read 
     a private term that lands stays in its history (see `.claude/rules/public-repository.md`).
   - Durable Object migrations in `apps/server/wrangler.jsonc` (`migrations`, tags `v1`, `v2`, and
     so on) stay in order across PRs: two PRs that each add the next tag conflict, and the second
-    one takes the tag after the first.
+    one takes the tag after the first. Once released, a migration blocks every rollback to a
+    version from before it: the README's "Rolling back" says how to release one so a later bad
+    release can still roll back, and what to do when a bad release carried one.
 - **Post-merge run.** None. CI skips a push to `main`, and that is safe because strict mode makes
   every merged tree a tested one: the PR's head already contains `main`, so the merge commit holds
   the same tree the PR's required check passed. Keep strict mode on while the push run stays off:
-  without it, a merge can put a tree on `main` that no check ran on. A deploy is a manual
-  `wrangler deploy`.
+  without it, a merge can put a tree on `main` that no check ran on. A merge deploys nothing: a
+  deploy is a published release (the README's "Deploying").

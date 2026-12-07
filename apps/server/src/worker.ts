@@ -16,6 +16,7 @@ import type {
   PeopleWithoutBirthdate,
   QuietHoursSetting,
 } from '@phon/api-types'
+import { refuseOutdatedApp } from './app-version.ts'
 import { approveBirthdate, enterBirthdate, type WriteRefusal } from './birthdates.ts'
 import { refuseLimitedCaller } from './caller-limits.ts'
 import { channelObjectName, HOLDER_HEADERS, type PostRefusal } from './channel.ts'
@@ -24,8 +25,9 @@ import { type ChurchListCache, churchListRoute } from './church-list.ts'
 import { REGISTRY_NAME } from './church-registry.ts'
 import { connectRoute } from './connect.ts'
 import { emailSignInRoute } from './email-sign-in.ts'
-import { readFlags } from './flags.ts'
+import { readFlags, readMinimumAppVersion } from './flags.ts'
 import { searchGifs } from './gifs.ts'
+import { healthRoute } from './health.ts'
 import type { Authenticate, Identity } from './identity.ts'
 import { acceptImage, type ImageRefusal, imageKey, MAX_IMAGE_BYTES } from './images.ts'
 import type { Mailer } from './mailer.ts'
@@ -68,6 +70,14 @@ export function createWorker(deps: WorkerDeps): ExportedHandler<Env> {
     },
 
     async fetch(request, env, ctx) {
+      // An app below the minimum version is refused before anything else, the caller limits
+      // included, so every route and the channel socket's upgrade answer it the same 426.
+      const outdated = refuseOutdatedApp(request, readMinimumAppVersion(env))
+      if (outdated !== null) return outdated
+      // Before the caller limits, so a smoke check is never refused by a limit it shares with
+      // anonymous callers behind the same address.
+      const health = healthRoute(request, env)
+      if (health !== null) return health
       // Sign-in, connecting the sync account, the church list, email code sign-in and signing out
       // come before anyone is authenticated: signing out ends the session it is sent with. The
       // caller limits come before all of them, so a limited caller costs no route any work.
