@@ -1,0 +1,102 @@
+name: Rollback
+
+# Rolls production's Worker back to an earlier version (phon#54), then smoke-checks it. Run it on
+# the newest release's tag, never on main: the `production` environment admits only `server-*`
+# tags, and the tag's wrangler.jsonc names the newest Durable Object migration production carries.
+# The README's "Rolling back" section gives the steps.
+on:
+  workflow_dispatch:
+    inputs:
+      version-id:
+        description: The Worker version ID to roll back to, from `wrangler versions list`
+        required: true
+        type: string
+
+# The release workflow's group: one production change at a time, a running one never cancelled,
+# and every waiting one kept in order.
+concurrency:
+  group: production
+  cancel-in-progress: false
+  queue: max
+
+permissions:
+  contents: read
+
+jobs:
+  # No environment: the checks need no secret, so the Cloudflare token reaches only the rollback,
+  # and only after they pass.
+  check:
+    name: Check the run's tag and its commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Refuse a run on a branch
+        if: ${{ github.ref_type != 'tag' }}
+        run: |
+          echo "::error::The rollback runs on a release tag, and this run is on the branch $GITHUB_REF_NAME. Run it again on the newest server-YYYY-MM-DD.N tag."
+          exit 1
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          # Every branch's history, so the check can tell whether the commit is on main.
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+      # The scripts this run executes with the Cloudflare token come from this commit.
+      - name: Check the tag, and that its commit is on main
+        run: node scripts/check-release-tag.mjs --tag "$GITHUB_REF_NAME" --commit "$GITHUB_SHA" --main origin/main
+
+  rollback:
+    name: Roll back the Worker and smoke-check it
+    needs: [check]
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # The version phon/cloudflare.json in the private secrets repo pins: bump it here, in
+      # release.yml and there together.
+      WRANGLER_VERSION: 4.161.0
+      VERSION_ID: ${{ inputs.version-id }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          # Every commit, so the refusal can read wrangler.jsonc at the version's commit.
+          fetch-depth: 0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Check the Wrangler version
+        working-directory: apps/server
+        run: |
+          installed="$(node -p "require('wrangler/package.json').version")"
+          if [ "$installed" != "$WRANGLER_VERSION" ]; then
+            echo "::error::The lockfile installs Wrangler $installed, and this workflow pins $WRANGLER_VERSION. Bump the pin here, in release.yml and in phon/cloudflare.json, or the lockfile, so they match."
+            exit 1
+          fi
+      - name: Read the version
+        working-directory: apps/server
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: pnpm exec wrangler versions view "$VERSION_ID" --json > "$RUNNER_TEMP/version.json"
+      - name: Refuse a version before the newest Durable Object migration
+        id: target
+        run: |
+          commit="$(node scripts/check-rollback-target.mjs --version-id "$VERSION_ID" --version-file "$RUNNER_TEMP/version.json" --config apps/server/wrangler.jsonc)"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      # In CI, wrangler answers its own prompts yes, the one about secrets changed since the version
+      # included: the version comes back with the secret values it was deployed with.
+      - name: Roll back
+        working-directory: apps/server
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: pnpm exec wrangler rollback "$VERSION_ID" --message "Rollback run $GITHUB_RUN_ID on $GITHUB_REF_NAME" --yes
+      # The production origin, from `routes` in apps/server/wrangler.jsonc.
+      - name: Smoke-check production
+        env:
+          COMMIT: ${{ steps.target.outputs.commit }}
+        run: node scripts/smoke-check.mjs --origin https://api.phon.chat --commit "$COMMIT"

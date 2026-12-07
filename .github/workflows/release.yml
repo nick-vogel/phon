@@ -7,7 +7,7 @@ on:
   release:
     types: [published]
 
-# One production change at a time: the rollback workflow, phon#54, joins this group. A running
+# One production change at a time: the rollback workflow (rollback.yml) joins this group. A running
 # release is never cancelled, and `queue: max` keeps every waiting run in order, where the default
 # queue of one would cancel an older waiting run in favour of a newer one.
 concurrency:
@@ -47,7 +47,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      # The version phon/cloudflare.json in the private secrets repo pins: bump the two together.
+      # The version phon/cloudflare.json in the private secrets repo pins: bump it here, in
+      # rollback.yml and there together.
       WRANGLER_VERSION: 4.161.0
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -65,7 +66,7 @@ jobs:
         run: |
           installed="$(node -p "require('wrangler/package.json').version")"
           if [ "$installed" != "$WRANGLER_VERSION" ]; then
-            echo "::error::The lockfile installs Wrangler $installed, and this workflow pins $WRANGLER_VERSION. Bump the pin here and in phon/cloudflare.json, or the lockfile, so they match."
+            echo "::error::The lockfile installs Wrangler $installed, and this workflow pins $WRANGLER_VERSION. Bump the pin here, in rollback.yml and in phon/cloudflare.json, or the lockfile, so they match."
             exit 1
           fi
       # The Worker's own secrets go to Cloudflare from Nick's Mac (`pnpm secrets:push phon`), never
