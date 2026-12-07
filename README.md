@@ -55,7 +55,7 @@ A volunteer signs in with their Planning Center account: OAuth 2.0 with PKCE and
 
 Planning Center tokens never leave the server: the Worker drops them after it reads the ID token, and stores none. The app sends its Phon session as `Authorization: Bearer <token>`, and keeps it in the phone's secure storage.
 
-The Worker needs four secrets: `PCO_CLIENT_ID` and `PCO_CLIENT_SECRET`, `EMAIL_HASH_KEY`, and `KLIPY_API_KEY`. Their deployed values live in `phon/prod.env` in the private secrets repo, and Nick pushes them from there with `pnpm secrets:push phon`, in his own terminal (eng-pipeline#54). Creating the real OAuth application and registering its redirect URL, `<worker origin>/auth/callback`, is [phon#14](https://github.com/nick-vogel/phon/issues/14).
+The Worker needs four secrets: `PCO_CLIENT_ID` and `PCO_CLIENT_SECRET`, `EMAIL_HASH_KEY`, and `KLIPY_API_KEY`. Their deployed values live in `phon/prod.env` in the private secrets repo, and Nick pushes them from there with `pnpm secrets:push phon`, in his own terminal (eng-pipeline#54). Creating the real OAuth application and registering its redirect URL, `<worker origin>/auth/callback`, is [phon#14](https://github.com/nick-vogel/phon/issues/14). A Worker Preview signs in through a test application of its own, never this one (see "Signing in to a Preview").
 
 `EMAIL_HASH_KEY` is the HMAC key of the hashes email code sign-in stores in place of an address and a code, so a leaked church directory confirms no guessed address and no code. Make one with `openssl rand -hex 32`; the Worker uses the string's bytes as the key, as it is. Email code sign-in does not work on the deployed Worker until it has its own `EMAIL_HASH_KEY`, never the local one. Agents never run `wrangler secret`. `wrangler deploy` refuses while it is unset. Changing it voids every live email code and starts every address's send counts over.
 
@@ -273,13 +273,15 @@ A risky Worker change runs first on a Worker Preview: the branch's Worker on rea
 - the send-email binding, allowed to send only to `previews@phon.chat`, an Email Routing address that forwards to the maintainer;
 - `FLAG_OPS_GIF_SEARCH` off, so testing never spends the KLIPY quota.
 
-`apps/server/test/config/previews.test.ts` fails when the block leaves out a binding production declares (the Preview would fail with error 1101 when the Worker reads it), names a production bucket, holds a rate limit to another limit than production's or counts it in a namespace another limit uses, lets email go anywhere but one phon.chat address, or turns GIF search on. A Preview runs no Cron Trigger, so the roster sync never runs there, and it holds no secrets, so neither sign-in works on it.
+`apps/server/test/config/previews.test.ts` fails when the block leaves out a binding production declares (the Preview would fail with error 1101 when the Worker reads it), names a production bucket, holds a rate limit to another limit than production's or counts it in a namespace another limit uses, lets email go anywhere but one phon.chat address, or turns GIF search on. A Preview runs no Cron Trigger, so the roster sync never runs there. It holds only the secrets set on it by name (see "Signing in to a Preview" below), so email code sign-in never works there, and Planning Center sign-in works only on the `sign-in` Preview.
 
 To deploy one, from the branch:
 
 ```sh
-pnpm --filter @phon/server exec wrangler preview --name <preview-name>
+pnpm --filter @phon/server preview --name <preview-name>
 ```
+
+The `preview` script runs `wrangler preview --ignore-base-config`, so a new Preview takes its settings from `wrangler.jsonc` alone, never from the account's Preview base config in the dashboard. A binding set there would escape the test above, and a secret set there would reach every new Preview. `previews.test.ts` fails when the script drops the flag.
 
 It answers with the Preview URL, `https://<preview-name>-phon-server.<subdomain>.workers.dev`, which always serves the Preview's latest deploy. Running it again with the same name updates that Preview. `preview_urls` in `wrangler.jsonc` serves Previews on `workers.dev`, which sends `X-Robots-Tag: noindex`. Keep the Preview URL out of the repository, since the subdomain is the account's.
 
@@ -289,11 +291,29 @@ To point a Simulator dev build at it, start Expo with the Preview URL as `EXPO_P
 EXPO_PUBLIC_PHON_API_URL=https://<preview-name>-phon-server.<subdomain>.workers.dev pnpm --filter @phon/app exec expo start
 ```
 
-Delete the Preview once its change has merged or been dropped. Deleting it deletes its Durable Object storage. The objects it wrote stay in `phon-images-preview`.
+Delete the Preview once its change has merged or been dropped. Deleting it deletes its Durable Object storage and its secrets. The objects it wrote stay in `phon-images-preview`.
 
 ```sh
 pnpm --filter @phon/server exec wrangler preview delete --name <preview-name> --skip-confirmation
 ```
+
+### Signing in to a Preview
+
+A Preview starts with no church, and production's Planning Center OAuth application redirects only to `api.phon.chat`. So a second OAuth application, the test app, holds the Preview's redirect URLs, and one Preview name, `sign-in`, is the only one it knows. A Preview's URL comes from its name alone, so `sign-in` keeps the same URL through every redeploy and after it is deleted and made again.
+
+The test app belongs to the maintainer's own Planning Center account, whose organization holds invented people only. It lives at [api.planningcenteronline.com/oauth/applications](https://api.planningcenteronline.com/oauth/applications) with two callback URLs, `https://sign-in-phon-server.<subdomain>.workers.dev/auth/callback` and `https://sign-in-phon-server.<subdomain>.workers.dev/connect/callback`. An OAuth application holds several callback URLs, and Planning Center redirects only to one of them.
+
+To sign in to a change on a Preview, deploy the branch as `sign-in`, then set the test app's client ID and secret on that Preview alone:
+
+```sh
+pnpm --filter @phon/server preview --name sign-in
+pnpm --filter @phon/server exec wrangler preview secret put PCO_CLIENT_ID --name sign-in
+pnpm --filter @phon/server exec wrangler preview secret put PCO_CLIENT_SECRET --name sign-in
+```
+
+Each prompts for its value. A secret set on a Preview carries into every later deploy of it, so a redeploy of `sign-in` needs neither again, until the Preview is deleted. The test app's values never go in the Preview base config, which would hand them to every new Preview, and never on production. Only one branch holds `sign-in` at a time: deploying another branch under that name replaces its code and keeps its storage.
+
+Then point a Simulator dev build at the `sign-in` Preview URL, as above. "Connect your church" makes the maintainer the admin of the Preview's church, and a sign-in after that signs in to it.
 
 ## Tests
 
