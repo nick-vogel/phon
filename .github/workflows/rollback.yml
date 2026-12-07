@@ -90,8 +90,8 @@ jobs:
         run: |
           commit="$(node scripts/check-rollback-target.mjs --version-id "$VERSION_ID" --version-file "$RUNNER_TEMP/version.json" --config apps/server/wrangler.jsonc)"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
-      # --yes answers Wrangler's prompts, the one about secrets changed since the version included:
-      # the version comes back with the secret values it was deployed with.
+      # --yes answers Wrangler's prompts, including the one about secrets changed since that
+      # version: the version comes back with the secret values it was deployed with.
       - name: Roll back
         working-directory: apps/server
         env:

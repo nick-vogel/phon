@@ -256,6 +256,7 @@ describe('the rollback target check', () => {
 
     expect(result.status).toBe(2)
     expect(result.stderr).toContain(file)
+    expect(result.stderr).toContain('is not valid JSON')
   })
 
   it('exits 2 naming the config when it cannot read it', async () => {
@@ -265,6 +266,7 @@ describe('the rollback target check', () => {
 
     expect(result.status).toBe(2)
     expect(result.stderr).toContain('check-rollback-target: apps/server/missing.jsonc')
+    expect(result.stderr).toContain('ENOENT')
   })
 
   it('refuses to run without a version ID, a version file and a config', async () => {

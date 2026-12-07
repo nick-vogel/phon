@@ -240,8 +240,8 @@ Production then runs the older commit until the next release, which returns it t
 When a bad release broke the workflow or its scripts on its own tag, the workflow cannot run. Then check that no Release or Rollback run is in progress (`gh run list --repo nick-vogel/phon`), and work from an up-to-date `main` in your own checkout. Its `wrangler.jsonc` may hold a migration not yet released, in which case the refusal turns down a rollback Cloudflare would allow. Run the refusal, and only when it allows the version and prints its commit, roll back and smoke-check that commit:
 
 ```sh
-pnpm --filter @phon/server exec wrangler versions view <version-id> --json > "$TMPDIR/version.json"
-node scripts/check-rollback-target.mjs --version-id <version-id> --version-file "$TMPDIR/version.json" --config apps/server/wrangler.jsonc
+pnpm --filter @phon/server exec wrangler versions view <version-id> --json > "${TMPDIR:-/tmp}/version.json"
+node scripts/check-rollback-target.mjs --version-id <version-id> --version-file "${TMPDIR:-/tmp}/version.json" --config apps/server/wrangler.jsonc
 pnpm --filter @phon/server exec wrangler rollback <version-id>
 node scripts/smoke-check.mjs --origin https://api.phon.chat --commit <commit>
 ```
