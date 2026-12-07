@@ -56,7 +56,7 @@ if (known.status !== 0)
   stop(1, `version ${versionId} names commit ${commit}, which git does not know.`)
 
 const current = readConfig(readFileSync(configPath, 'utf8'), configPath)
-const atCommit = git('show', `${commit}:./${repoRelative(configPath)}`)
+const atCommit = git('show', `${commit}:./${fromCurrentDirectory(configPath)}`)
 if (atCommit.status !== 0) {
   stop(1, `commit ${commit}, which version ${versionId} runs, has no ${configPath}.`)
 }
@@ -102,7 +102,7 @@ function readConfig(text, name) {
 }
 
 /** The path from the current directory, which is how `git show <commit>:./<path>` reads it. */
-function repoRelative(path) {
+function fromCurrentDirectory(path) {
   return relative(process.cwd(), resolve(path))
 }
 

@@ -150,9 +150,8 @@ describe('the release tag check', () => {
     ])('refuses an older tag when there is %s, naming the newest', async (_case, later, newest) => {
       const sha = await tagged('server-2026-12-06.1', ...later)
 
-      const result = check([
-        ...['--tag', 'server-2026-12-06.1', '--commit', sha, '--main', 'main', '--newest'],
-      ])
+      const tag = 'server-2026-12-06.1'
+      const result = check(['--tag', tag, '--commit', sha, '--main', 'main', '--newest'])
 
       expect(result.status).toBe(1)
       expect(result.stderr).toContain(`${newest} is newer`)

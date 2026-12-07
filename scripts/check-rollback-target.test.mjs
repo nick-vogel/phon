@@ -116,6 +116,17 @@ describe('the rollback target check', () => {
     expect(result.stderr).toContain('its newest migration is none')
   })
 
+  it('refuses a version from before Durable Objects, whose config has no migrations', async () => {
+    await history()
+    const before = await commitConfig('{ "name": "phon-server" }', 'No Durable Objects yet')
+    await commitConfig(config(V2), 'Back to v2')
+
+    const result = check(await released(before))
+
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain(`${before}, which predates Durable Object migration v2`)
+  })
+
   it('allows the version the newest migration arrived with, and prints its commit', async () => {
     const { v2 } = await history()
 
@@ -173,7 +184,7 @@ describe('the rollback target check', () => {
     const result = check(await released(unknown))
 
     expect(result.status).toBe(1)
-    expect(result.stderr).toContain(unknown)
+    expect(result.stderr).toContain(`names commit ${unknown}, which git does not know`)
   })
 
   it('refuses a version whose commit has no Worker configuration', async () => {

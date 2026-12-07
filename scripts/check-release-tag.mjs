@@ -5,9 +5,9 @@
 //
 //   node scripts/check-release-tag.mjs --tag server-2026-12-06.1 --commit <sha> --main origin/main
 //
-// The rollback workflow (phon#54) adds `--newest`, which also refuses a tag when git knows a newer
-// server tag: the newest release's wrangler.jsonc names every Durable Object migration production
-// carries, and an older one may not.
+// `--newest` also refuses a tag when git knows a newer server tag, for a run that must read the
+// newest release's files: its wrangler.jsonc names every Durable Object migration production
+// carries, and an older release's may not (phon#54).
 //
 // The checkout needs main's history and the tags: actions/checkout with `fetch-depth: 0`.
 import { spawnSync } from 'node:child_process'
