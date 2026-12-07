@@ -24,16 +24,30 @@ const SCRIPTS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
 /**
  * Scripts that read the checkout they are CALLED from, on purpose, so they must not move to
- * their own. `check-private-terms.mjs` checks the repository its caller is in, and its tests run
- * it inside scratch repositories. Moving it to its own checkout would check the wrong repository
- * and pass. Its test spawns it the same way.
+ * their own. `check-private-terms.mjs` checks the repository its caller is in, and
+ * `check-release-tag.mjs` asks the caller's git about the release's commit. The tests of both run
+ * them inside scratch repositories, so moving them to their own checkout would check the wrong
+ * repository and pass. Their tests spawn them the same way.
  */
-const READS_THE_CALLERS_CHECKOUT = ['check-private-terms.mjs', 'check-private-terms.test.mjs']
+const READS_THE_CALLERS_CHECKOUT = [
+  'check-private-terms.mjs',
+  'check-private-terms.test.mjs',
+  'check-release-tag.mjs',
+  'check-release-tag.test.mjs',
+]
+
+/**
+ * Tests that spawn a script by its absolute path, when that script reads no path and spawns
+ * nothing, so no working directory can aim it at another checkout: `smoke-check.mjs` only sends
+ * HTTP requests to the origin it is given.
+ */
+const SPAWNS_ONLY_PATHLESS_SCRIPTS = ['smoke-check.test.mjs']
 
 /** Every `.mjs` in `scripts/`, excluding the `lib/` helpers themselves and the scripts above. */
 const scriptFiles = readdirSync(SCRIPTS_DIR)
   .filter((f) => f.endsWith('.mjs'))
   .filter((f) => !READS_THE_CALLERS_CHECKOUT.includes(f))
+  .filter((f) => !SPAWNS_ONLY_PATHLESS_SCRIPTS.includes(f))
   .map((f) => ({ name: f, source: readFileSync(join(SCRIPTS_DIR, f), 'utf8') }))
 
 /** Comment lines stripped, so a mention in prose is never mistaken for a call. */
