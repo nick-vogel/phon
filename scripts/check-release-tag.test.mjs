@@ -101,6 +101,15 @@ describe('the release tag check', () => {
     expect(result.stderr).toContain(unknown)
   })
 
+  it('refuses when git does not know the main branch, so a checkout with no main never deploys', async () => {
+    const sha = await scratch()
+
+    const result = check(['--tag', 'server-2026-12-06.1', '--commit', sha, '--main', 'origin/main'])
+
+    expect(result.status).toBe(2)
+    expect(result.stderr).toContain('origin/main')
+  })
+
   it('refuses to run without a tag, a commit and a main branch', async () => {
     const sha = await scratch()
 

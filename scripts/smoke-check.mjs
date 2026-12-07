@@ -7,7 +7,7 @@
 //   node scripts/smoke-check.mjs --origin https://api.phon.chat --commit <sha>
 //
 // A new version can take a few seconds to reach every Cloudflare location, so a failed attempt is
-// tried again for about a minute. Each failed attempt prints what failed, and when every attempt
+// tried again. Each failed attempt prints what failed, and when every attempt
 // fails the check exits 1 naming the last failure. It exits 2 when it was called wrong.
 import { parseArgs } from 'node:util'
 
