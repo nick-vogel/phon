@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The smoke check after a release (phon#45), and after a rollback once phon#54 adds that workflow.
+// The smoke check after a release (phon#45), and after a rollback (phon#54).
 // It proves the Worker that answers is the expected commit and that it works. `GET /health` must
 // name the commit, and `GET /churches`, a public route that reads the church registry's Durable
 // Object, must answer 200 with its list.
@@ -9,31 +9,20 @@
 // A new version can take a few seconds to reach every Cloudflare location, so a failed attempt is
 // tried again. Each failed attempt prints what failed, and when every attempt
 // fails the check exits 1 naming the last failure. It exits 2 when it was called wrong.
-import { parseArgs } from 'node:util'
+import { command } from './lib/cli.mjs'
 
-function stop(code, problem) {
-  console.error(`smoke-check: ${problem}`)
-  process.exit(code)
-}
-
-let values
-try {
-  ;({ values } = parseArgs({
-    options: {
-      origin: { type: 'string' },
-      commit: { type: 'string' },
-      attempts: { type: 'string', default: '12' },
-      'wait-ms': { type: 'string', default: '5000' },
-      // How long one request may take before its attempt counts as failed.
-      'timeout-ms': { type: 'string', default: '10000' },
-    },
-  }))
-} catch (error) {
-  stop(2, error instanceof Error ? error.message : String(error))
-}
-for (const name of ['origin', 'commit']) {
-  if (!values[name]) stop(2, `pass --${name}`)
-}
+const { options, stop } = command('smoke-check')
+const values = options(
+  {
+    origin: { type: 'string' },
+    commit: { type: 'string' },
+    attempts: { type: 'string', default: '12' },
+    'wait-ms': { type: 'string', default: '5000' },
+    // How long one request may take before its attempt counts as failed.
+    'timeout-ms': { type: 'string', default: '10000' },
+  },
+  ['origin', 'commit'],
+)
 const attempts = Number(values.attempts)
 const waitMs = Number(values['wait-ms'])
 const timeoutMs = Number(values['timeout-ms'])

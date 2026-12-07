@@ -7,31 +7,20 @@
 //
 // The checkout needs main's history: actions/checkout with `fetch-depth: 0`.
 import { spawnSync } from 'node:child_process'
-import { parseArgs } from 'node:util'
+import { command } from './lib/cli.mjs'
 
 const FORMAT = 'server-YYYY-MM-DD.N'
 const SERVER_TAG = /^server-(\d{4})-(\d{2})-(\d{2})\.[1-9]\d*$/
 
-function stop(code, problem) {
-  console.error(`check-release-tag: ${problem}`)
-  process.exit(code)
-}
-
-let values
-try {
-  ;({ values } = parseArgs({
-    options: {
-      tag: { type: 'string' },
-      commit: { type: 'string' },
-      main: { type: 'string' },
-    },
-  }))
-} catch (error) {
-  stop(2, error instanceof Error ? error.message : String(error))
-}
-for (const name of ['tag', 'commit', 'main']) {
-  if (!values[name]) stop(2, `pass --${name}`)
-}
+const { options, stop } = command('check-release-tag')
+const values = options(
+  {
+    tag: { type: 'string' },
+    commit: { type: 'string' },
+    main: { type: 'string' },
+  },
+  ['tag', 'commit', 'main'],
+)
 const { tag, commit, main } = values
 
 if (!isServerTag(tag)) {
