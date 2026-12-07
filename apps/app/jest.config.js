@@ -9,9 +9,10 @@ const [nodeModules, ...presetIgnores] = require('jest-expo/jest-preset').transfo
 module.exports = {
   preset: 'jest-expo',
   // The chat library publishes ES modules only (7.2.0's `lib/`), and the preset leaves every
-  // package it does not name untransformed, so the channel screen could not load.
+  // package it does not name untransformed, so the channel screen could not load. The preset names
+  // `@sentry/react-native`, whose packages under it (`@sentry/core` 10.75) are ES modules too.
   transformIgnorePatterns: [
-    nodeModules.replace('(?!(', '(?!(@kesha-antonov/react-native-chat|'),
+    nodeModules.replace('(?!(', '(?!(@kesha-antonov/react-native-chat|@sentry/|'),
     ...presetIgnores,
   ],
   resolver: '<rootDir>/test/router/resolver.js',

@@ -13,6 +13,7 @@
     "@expo/ui": "~58.0.29",
     "@kesha-antonov/react-native-chat": "^7.2.0",
     "@phon/api-types": "workspace:*",
+    "@sentry/react-native": "~8.28.1",
     "expo": "~58.0.25",
     "expo-application": "~58.1.2",
     "expo-constants": "~58.0.16",

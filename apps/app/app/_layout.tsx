@@ -6,6 +6,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { KeyboardProvider } from 'react-native-keyboard-controller'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { loadSession, useSession } from '../src/api/session'
+import { startCrashReporting } from '../src/crash-reporting'
 import { loadOversightNotice, useOversightNotice } from '../src/oversight-notice'
 import { keepRegisteredForPush } from '../src/push'
 import { loadAppearance, useAppearance } from '../src/theme/appearance'
@@ -14,6 +15,8 @@ import { useTheme } from '../src/theme/use-theme'
 import { useUpdateRequired } from '../src/update-required'
 import { UpdateScreen } from '../src/update-screen'
 import { loadUrgentSetup, useUrgentSetup } from '../src/urgent-setup'
+
+startCrashReporting()
 
 // The launch screen stays up until the layout below has something to show, so the app opens on it
 // and never on a blank frame (phon#251).

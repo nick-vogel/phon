@@ -54,7 +54,8 @@
             "backgroundColor": "#090b0c"
           }
         }
-      ]
+      ],
+      "@sentry/react-native"
     ],
     "extra": {
       "eas": {
