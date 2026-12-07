@@ -1,5 +1,5 @@
-// The command line the release scripts share: the tag check, the smoke check and the rollback
-// target check. Each exits 1 when it refuses, and 2 when it was called wrong.
+// The command line the release and rollback scripts share. Each exits 1 when it refuses, and 2
+// when it was called wrong.
 import { parseArgs } from 'node:util'
 
 /** The command line of the script named `name`, whose problems print as `<name>: <problem>`. */
@@ -15,7 +15,7 @@ export function command(name) {
     try {
       ;({ values } = parseArgs({ options: spec }))
     } catch (error) {
-      stop(2, error instanceof Error ? error.message : String(error))
+      stop(2, messageOf(error))
     }
     for (const option of required) {
       if (!values[option]) stop(2, `pass --${option}`)
@@ -24,4 +24,9 @@ export function command(name) {
   }
 
   return { options, stop }
+}
+
+/** What a caught value says, whether or not it is an Error. */
+export function messageOf(error) {
+  return error instanceof Error ? error.message : String(error)
 }

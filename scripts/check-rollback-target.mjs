@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // The rollback workflow's refusal (phon#54): Cloudflare cannot roll a Worker back across a Durable
 // Object migration, so a rollback goes only to a version deployed with the newest migration tag
-// in the checked-out wrangler.jsonc, or a later one. A release deploys each version with its
-// commit SHA as the version's tag, and that commit's wrangler.jsonc holds the migrations the
-// version was deployed with.
+// in the checked-out wrangler.jsonc, or a later one. The workflow checks out the newest release's
+// tag. A release deploys each version with its commit SHA as the version's tag, and that commit's
+// wrangler.jsonc holds the migrations the version was deployed with.
 //
 //   wrangler versions view <version-id> --json > version.json
 //   node scripts/check-rollback-target.mjs --version-id <version-id> --version-file version.json \
@@ -14,8 +14,8 @@
 // needs the history that holds the version's commit: actions/checkout with `fetch-depth: 0`.
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { isAbsolute, relative } from 'node:path'
-import { command } from './lib/cli.mjs'
+import { relative, resolve } from 'node:path'
+import { command, messageOf } from './lib/cli.mjs'
 import { parseJsonc } from './lib/jsonc.mjs'
 
 const COMMIT_SHA = /^[0-9a-f]{40}$/
@@ -36,7 +36,7 @@ let version
 try {
   version = JSON.parse(readFileSync(values['version-file'], 'utf8'))
 } catch (error) {
-  stop(2, `${values['version-file']} holds no version: ${message(error)}`)
+  stop(2, `${values['version-file']} holds no version: ${messageOf(error)}`)
 }
 if (version?.id !== versionId) {
   stop(2, `${values['version-file']} describes version ${version?.id}, not ${versionId}.`)
@@ -87,7 +87,7 @@ function readConfig(text, name) {
   try {
     config = parseJsonc(text)
   } catch (error) {
-    stop(2, `${name} is not JSONC: ${message(error)}`)
+    stop(2, `${name} is not JSONC: ${messageOf(error)}`)
   }
   const exported = Object.values(config.exports ?? {}).some(
     (entry) => entry?.type === 'durable-object',
@@ -101,15 +101,11 @@ function readConfig(text, name) {
   return config
 }
 
-/** The path as git names it from the current directory, which `<commit>:./<path>` reads. */
+/** The path from the current directory, which is how `git show <commit>:./<path>` reads it. */
 function repoRelative(path) {
-  return isAbsolute(path) ? relative(process.cwd(), path) : path
+  return relative(process.cwd(), resolve(path))
 }
 
 function git(...args) {
   return spawnSync('git', args, { encoding: 'utf8' })
-}
-
-function message(error) {
-  return error instanceof Error ? error.message : String(error)
 }

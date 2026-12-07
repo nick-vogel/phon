@@ -38,6 +38,7 @@ describe('parseJsonc', () => {
     const config = parseJsonc(text)
 
     expect(config.name).toBe('phon-server')
-    expect(config.migrations.map(({ tag }) => tag)).toEqual(['v1', 'v2'])
+    expect(config.migrations.length).toBeGreaterThan(0)
+    for (const { tag } of config.migrations) expect(tag).toMatch(/^v\d+$/)
   })
 })

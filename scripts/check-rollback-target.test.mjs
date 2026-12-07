@@ -11,6 +11,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 const SCRIPT = fileURLToPath(new URL('./check-rollback-target.mjs', import.meta.url))
 const CONFIG = 'apps/server/wrangler.jsonc'
 const VERSION_ID = '3f2a1b0c-9d8e-4f7a-8b6c-5d4e3f2a1b0c'
+const V1 = [{ tag: 'v1', new_sqlite_classes: ['ChurchDirectory', 'Channel'] }]
+const V2 = [...V1, { tag: 'v2', new_sqlite_classes: ['ChurchRegistry'] }]
 
 let dir
 afterEach(async () => {
@@ -47,22 +49,25 @@ async function commitConfig(text, message) {
   return git('rev-parse', 'HEAD')
 }
 
-/**
- * A scratch repository whose history adds migration v1, then a commit with no migration, then
- * v2. Answers the SHAs of the last two. The working tree holds v2.
- */
-async function history() {
+/** An empty scratch repository with a folder for the Worker's configuration. */
+async function scratch() {
   dir = await mkdtemp(join(tmpdir(), 'rollback-target-'))
   await mkdir(join(dir, 'apps/server'), { recursive: true })
   git('init', '-q', '-b', 'main')
   git('config', 'user.name', 'Maintainer')
   git('config', 'user.email', 'maintainer@users.noreply.github.com')
-  const v1 = [{ tag: 'v1', new_sqlite_classes: ['ChurchDirectory', 'Channel'] }]
-  const v2 = [...v1, { tag: 'v2', new_sqlite_classes: ['ChurchRegistry'] }]
-  await commitConfig(config(v1), 'Migration v1')
+}
+
+/**
+ * A scratch repository whose history adds migration v1, then a commit with no migration, then
+ * v2. Answers the SHAs of the last two. The working tree holds v2.
+ */
+async function history() {
+  await scratch()
+  await commitConfig(config(V1), 'Migration v1')
   return {
-    beforeV2: await commitConfig(config(v1, { compatibility_date: '2026-11-12' }), 'No migration'),
-    v2: await commitConfig(config(v2), 'Migration v2'),
+    beforeV2: await commitConfig(config(V1, { compatibility_date: '2026-11-12' }), 'No migration'),
+    v2: await commitConfig(config(V2), 'Migration v2'),
   }
 }
 
@@ -102,15 +107,13 @@ describe('the rollback target check', () => {
   it('refuses a version that has no migration at all when the Worker has one', async () => {
     await history()
     const empty = await commitConfig(config([]), 'No migrations')
-    await commitConfig(
-      config([
-        { tag: 'v1', new_sqlite_classes: ['ChurchDirectory', 'Channel'] },
-        { tag: 'v2', new_sqlite_classes: ['ChurchRegistry'] },
-      ]),
-      'Back to v2',
-    )
+    await commitConfig(config(V2), 'Back to v2')
 
-    expect(check(await released(empty)).status).toBe(1)
+    const result = check(await released(empty))
+
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain(`${empty}, which predates Durable Object migration v2`)
+    expect(result.stderr).toContain('its newest migration is none')
   })
 
   it('allows the version the newest migration arrived with, and prints its commit', async () => {
@@ -125,13 +128,7 @@ describe('the rollback target check', () => {
   it('allows a version after the newest migration', async () => {
     const { v2 } = await history()
     const after = await commitConfig(
-      config(
-        [
-          { tag: 'v1', new_sqlite_classes: ['ChurchDirectory', 'Channel'] },
-          { tag: 'v2', new_sqlite_classes: ['ChurchRegistry'] },
-        ],
-        { compatibility_date: '2026-12-01' },
-      ),
+      config(V2, { compatibility_date: '2026-12-01' }),
       'No migration after v2',
     )
     git('checkout', '-q', v2)
@@ -143,15 +140,8 @@ describe('the rollback target check', () => {
   })
 
   it('allows any version when the Worker has no migration', async () => {
-    dir = await mkdtemp(join(tmpdir(), 'rollback-target-'))
-    await mkdir(join(dir, 'apps/server'), { recursive: true })
-    git('init', '-q', '-b', 'main')
-    git('config', 'user.name', 'Maintainer')
-    git('config', 'user.email', 'maintainer@users.noreply.github.com')
-    await writeFile(join(dir, CONFIG), '{ "name": "phon-server" }\n')
-    git('add', CONFIG)
-    git('commit', '-q', '-m', 'No Durable Objects')
-    const sha = git('rev-parse', 'HEAD')
+    await scratch()
+    const sha = await commitConfig('{ "name": "phon-server" }', 'No Durable Objects')
 
     const result = check(await released(sha))
 
@@ -172,8 +162,7 @@ describe('the rollback target check', () => {
       const result = check(await versionFile(annotations))
 
       expect(result.status).toBe(1)
-      expect(result.stderr).toContain(VERSION_ID)
-      expect(result.stderr).toContain('commit')
+      expect(result.stderr).toContain(`version ${VERSION_ID} carries no commit SHA as its tag`)
     },
   )
 
@@ -202,17 +191,39 @@ describe('the rollback target check', () => {
     expect(result.stderr).toContain(bare)
   })
 
-  it('refuses when the Worker declares Durable Objects through exports, which it cannot read', async () => {
-    await history()
-    const exported = await commitConfig(
-      config([], { exports: { ChurchRegistry: { type: 'durable-object', storage: 'sqlite' } } }),
-      'Move to exports',
-    )
+  describe.each([
+    ['the checked-out configuration', 'checked out'],
+    ["the version's configuration", 'at the version'],
+  ])('in %s', (_where, side) => {
+    /**
+     * A version whose commit holds `text` as its configuration, or the reverse: v2's commit as the
+     * version, with `text` checked out. Answers the version file.
+     */
+    async function withConfig(text) {
+      const { v2 } = await history()
+      const other = await commitConfig(text, 'Another configuration')
+      if (side === 'checked out') return released(v2)
+      git('checkout', '-q', v2)
+      return released(other)
+    }
 
-    const result = check(await released(exported))
+    it('refuses Durable Objects declared through exports, which it cannot read', async () => {
+      const exported = config([], {
+        exports: { ChurchRegistry: { type: 'durable-object', storage: 'sqlite' } },
+      })
 
-    expect(result.status).toBe(1)
-    expect(result.stderr).toContain('exports')
+      const result = check(await withConfig(exported))
+
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain('declares Durable Object classes through exports')
+    })
+
+    it('refuses a configuration that is not JSONC', async () => {
+      const result = check(await withConfig('{ "name": phon-server }'))
+
+      expect(result.status).toBe(2)
+      expect(result.stderr).toContain('is not JSONC')
+    })
   })
 
   it('refuses a version file for another version', async () => {

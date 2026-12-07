@@ -38,14 +38,16 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
-          # Every branch's history, so the check can tell whether the commit is on main.
+          # Every branch's history and every tag, so the check can tell whether the commit is on
+          # main and whether a newer server tag exists.
           fetch-depth: 0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .node-version
-      # The scripts this run executes with the Cloudflare token come from this commit.
-      - name: Check the tag, and that its commit is on main
-        run: node scripts/check-release-tag.mjs --tag "$GITHUB_REF_NAME" --commit "$GITHUB_SHA" --main origin/main
+      # The scripts this run executes with the Cloudflare token come from this commit, and the
+      # refusal reads this tag's wrangler.jsonc, so it must be the newest release's.
+      - name: Check the tag is the newest server tag, and that its commit is on main
+        run: node scripts/check-release-tag.mjs --tag "$GITHUB_REF_NAME" --commit "$GITHUB_SHA" --main origin/main --newest
 
   rollback:
     name: Roll back the Worker and smoke-check it
