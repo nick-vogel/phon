@@ -76,37 +76,43 @@ async function plainMessagePushes(
 }
 
 describe('the default alert level of each channel kind', () => {
-  it.each([
-    ['announcements', 'announcements', [tokenOf('ben'), tokenOf('cy'), tokenOf('dee')]],
-    ['a private channel', 'staff', [tokenOf('ben'), tokenOf('cy'), tokenOf('dee')]],
-    ['an open channel', 'general', []],
-    ['a team channel', 'worship', []],
-    ['a team leads channel', 'worship-leads', []],
-    ['a small group channel', 'group-7', []],
-  ])(
-    "pushes a plain message in %s to everyone else's device as the default says",
-    async (_label, channelId, tokens) => {
-      const { expo, churchId } = await churchWithDevices()
+  it("pushes a plain message in each channel kind to everyone else's device as its default says", async () => {
+    const { expo, churchId } = await churchWithDevices()
+    const expected: Array<[string, string[]]> = [
+      ['announcements', [tokenOf('ben'), tokenOf('cy'), tokenOf('dee')]],
+      ['staff', [tokenOf('ben'), tokenOf('cy'), tokenOf('dee')]],
+      ['general', []],
+      ['worship', []],
+      ['worship-leads', []],
+      ['group-7', []],
+    ]
 
-      expect(await plainMessagePushes(churchId, expo, channelId)).toEqual(tokens)
-    },
-  )
+    for (const [channelId, tokens] of expected) {
+      expect(await plainMessagePushes(churchId, expo, channelId), channelId).toEqual(tokens)
+    }
+  })
 
-  it.each([
-    ['announcements', 'every-message', []],
-    ['general', 'mentions', ['every-message', 'mentions', 'off']],
-    [
-      'worship',
-      'mentions-and-team-announcements',
-      ['every-message', 'mentions-and-team-announcements', 'mentions', 'off'],
-    ],
-    ['worship-leads', 'mentions', ['every-message', 'mentions', 'off']],
-    ['staff', 'every-message', ['every-message', 'mentions', 'off']],
-    ['group-7', 'mentions', ['every-message', 'mentions', 'off']],
-  ])('answers %s with its default level %s and its choices', async (channelId, level, choices) => {
+  it('answers each channel kind with its default level and its choices', async () => {
     const { churchId } = await seedChurch({ people: PEOPLE, channels: CHANNELS })
+    const expected = [
+      ['announcements', 'every-message', []],
+      ['general', 'mentions', ['every-message', 'mentions', 'off']],
+      [
+        'worship',
+        'mentions-and-team-announcements',
+        ['every-message', 'mentions-and-team-announcements', 'mentions', 'off'],
+      ],
+      ['worship-leads', 'mentions', ['every-message', 'mentions', 'off']],
+      ['staff', 'every-message', ['every-message', 'mentions', 'off']],
+      ['group-7', 'mentions', ['every-message', 'mentions', 'off']],
+    ] as const
 
-    expect(await readAlerts(churchId, 'cy', channelId)).toEqual({ level, choices })
+    for (const [channelId, level, choices] of expected) {
+      expect(await readAlerts(churchId, 'cy', channelId), channelId).toEqual({
+        level,
+        choices: [...choices],
+      })
+    }
   })
 })
 
@@ -163,23 +169,31 @@ describe('a member changing a channel alert level', () => {
     ])
   })
 
-  it.each([
-    ['a level an open channel does not offer', 'general', 'mentions-and-team-announcements'],
-    ['a level no channel offers', 'general', 'loud'],
-    ['no level at all', 'staff', undefined],
-  ])('refuses %s with 400', async (_label, channelId, level) => {
+  it('refuses invalid alert levels with 400 and unsupported methods with 405', async () => {
     const { churchId } = await seedChurch({ people: PEOPLE, channels: CHANNELS })
 
-    const response = await asMember(churchId, 'cy', `/channels/${channelId}/alerts`, {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(level === undefined ? {} : { level }),
-    })
+    for (const [label, channelId, level] of [
+      ['a level an open channel does not offer', 'general', 'mentions-and-team-announcements'],
+      ['a level no channel offers', 'general', 'loud'],
+      ['no level at all', 'staff', undefined],
+    ] as const) {
+      const response = await asMember(churchId, 'cy', `/channels/${channelId}/alerts`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(level === undefined ? {} : { level }),
+      })
+      expect(response.status, label).toBe(400)
+      expect(await readAlerts(churchId, 'cy', channelId), label).toMatchObject({
+        level: channelId === 'staff' ? 'every-message' : 'mentions',
+      })
+    }
 
-    expect(response.status).toBe(400)
-    expect(await readAlerts(churchId, 'cy', channelId)).toMatchObject({
-      level: channelId === 'staff' ? 'every-message' : 'mentions',
-    })
+    for (const method of ['POST', 'DELETE']) {
+      expect(
+        (await asMember(churchId, 'cy', '/channels/general/alerts', { method })).status,
+        method,
+      ).toBe(405)
+    }
   })
 
   it('answers 404 for a channel they cannot open, the same as an unknown one', async () => {
@@ -203,32 +217,22 @@ describe('a member changing a channel alert level', () => {
     expect((await asMember(churchId, 'ana', '/channels/staff/alerts')).status).toBe(403)
     expect((await setAlertLevel(churchId, 'ana', 'staff', 'every-message')).status).toBe(403)
   })
-
-  it.each([['POST'], ['DELETE']])('answers 405 for %s', async (method) => {
-    const { churchId } = await seedChurch({ people: PEOPLE, channels: CHANNELS })
-
-    expect((await asMember(churchId, 'cy', '/channels/general/alerts', { method })).status).toBe(
-      405,
-    )
-  })
 })
 
 describe('announcements', () => {
-  it.each([
-    ['a member', 'cy'],
-    ['a chat admin', 'ben'],
-    ['an admin', 'ana'],
-  ])('cannot be turned off or down by %s', async (_label, personId) => {
+  it('cannot be turned off or down by any role', async () => {
     const { churchId } = await seedChurch({ people: PEOPLE, channels: CHANNELS })
 
-    for (const level of ['off', 'mentions', 'every-message']) {
-      const response = await setAlertLevel(churchId, personId, 'announcements', level)
-      expect(response.status, level).toBe(403)
+    for (const personId of ['cy', 'ben', 'ana']) {
+      for (const level of ['off', 'mentions', 'every-message']) {
+        const response = await setAlertLevel(churchId, personId, 'announcements', level)
+        expect(response.status, `${personId}:${level}`).toBe(403)
+      }
+      expect(await readAlerts(churchId, personId, 'announcements'), personId).toEqual({
+        level: 'every-message',
+        choices: [],
+      })
     }
-    expect(await readAlerts(churchId, personId, 'announcements')).toEqual({
-      level: 'every-message',
-      choices: [],
-    })
   })
 
   it('push even over a level stored for them, which no request can set', async () => {

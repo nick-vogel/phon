@@ -3,5 +3,5 @@
   "compilerOptions": {
     "types": ["node"]
   },
-  "include": ["./**/*.ts", "../../worker-configuration.d.ts"]
+  "include": ["./**/*.ts", "../unit/**/*.ts", "../../worker-configuration.d.ts"]
 }

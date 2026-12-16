@@ -34,9 +34,11 @@ function describeCall(call: RecordedCall): string {
   return `Unstubbed fetch: ${key(call.method, call.url)}`
 }
 
+const decoder = new TextDecoder()
+
 async function recordedFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const request = new Request(input, init)
-  const body = request.body === null ? null : await request.clone().text()
+  const body = request.body === null ? null : decoder.decode(await request.clone().arrayBuffer())
   const call: RecordedCall = {
     method: request.method,
     url: request.url,

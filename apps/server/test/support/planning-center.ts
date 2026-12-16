@@ -108,7 +108,7 @@ export function fakePlanningCenter(options: FakePlanningCenterOptions = {}) {
     if (!request.headers.get('user-agent')) {
       return Response.json({ error: 'forbidden' }, { status: 403 })
     }
-    const form = new URLSearchParams(await request.text())
+    const form = new URLSearchParams(new TextDecoder().decode(await request.arrayBuffer()))
     const client =
       form.get('client_id') === TEST_CLIENT.id && form.get('client_secret') === TEST_CLIENT.secret
 

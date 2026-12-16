@@ -506,6 +506,7 @@ export function imageBytes(
   const signature = SIGNATURES[type]
   const bytes = new Uint8Array(length)
   bytes.set(signature)
-  for (let index = signature.length; index < length; index += 1) bytes[index] = index % 251
+  const fillEnd = Math.min(length, 256)
+  for (let index = signature.length; index < fillEnd; index += 1) bytes[index] = index % 251
   return bytes
 }

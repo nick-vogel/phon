@@ -154,44 +154,21 @@ describe("quiet hours in the member's own time zone", () => {
     ])
   })
 
-  it('hold a push inside a window that runs past midnight', async () => {
+  // Pure window/midnight/DST boundary math is in `test/unit/pure.test.ts`; these verify end-to-end
+  // push suppression and pass-through in the Worker.
+  it('hold a push inside an overnight window and let it through once ended', async () => {
     const { expo, churchId } = await churchWithDevices()
-    const zone = zoneAtHour(23)
-    expect(localHour(zone)).toBe(23)
-    await quietHours(churchId, 'cy', { start: '22:00', end: '02:00' }, zone)
+    const insideZone = zoneAtHour(23)
+    expect(localHour(insideZone)).toBe(23)
+    await quietHours(churchId, 'cy', { start: '22:00', end: '02:00' }, insideZone)
 
     expect(await pushedTo(churchId, expo, 'staff', 'Late')).toEqual([
       tokenOf('ben'),
       tokenOf('dee'),
     ])
-  })
 
-  it('hold a push after midnight inside a window that runs past it', async () => {
-    const { expo, churchId } = await churchWithDevices()
-    // Hour 0, not 1, so a run that crosses the hour is still inside the window.
-    const zone = zoneAtHour(0)
-    expect(localHour(zone)).toBe(0)
-    await quietHours(churchId, 'cy', { start: '22:00', end: '02:00' }, zone)
-
-    expect(await pushedTo(churchId, expo, 'staff', 'Very late')).toEqual([
-      tokenOf('ben'),
-      tokenOf('dee'),
-    ])
-  })
-
-  it('let a push through once the window has ended, its end not included', async () => {
-    const { expo, churchId } = await churchWithDevices()
-    const zone = zoneAhead(0)
-    const hour = localHour(zone)
-    await quietHours(churchId, 'cy', { start: onTheHour(hour - 2), end: onTheHour(hour) }, zone)
-
-    expect(await pushedTo(churchId, expo, 'staff', 'Morning')).toContain(tokenOf('cy'))
-  })
-
-  it('let a push through just past the end of a window that runs past midnight', async () => {
-    const { expo, churchId } = await churchWithDevices()
-    const zone = zoneAtHour(3)
-    await quietHours(churchId, 'cy', { start: '22:00', end: onTheHour(3) }, zone)
+    const outsideZone = zoneAtHour(3)
+    await quietHours(churchId, 'cy', { start: '22:00', end: onTheHour(3) }, outsideZone)
 
     expect(await pushedTo(churchId, expo, 'staff', 'Morning')).toContain(tokenOf('cy'))
   })
@@ -213,32 +190,39 @@ describe('the quiet hours route', () => {
     expect(await readQuietHours(churchId, 'cy')).toEqual({ quietHours: quiet })
   })
 
-  it.each([
-    ['an hour past 23', { start: '25:00', end: '07:00', timeZone: 'Etc/GMT' }],
-    ['an hour with one digit', { start: '7:00', end: '09:00', timeZone: 'Etc/GMT' }],
-    ['a minute past 59', { start: '07:60', end: '09:00', timeZone: 'Etc/GMT' }],
-    ['a start equal to its end', { start: '07:00', end: '07:00', timeZone: 'Etc/GMT' }],
-    ['an unknown time zone', { start: '22:00', end: '07:00', timeZone: 'Mars/Olympus' }],
-    ['a missing time zone', { start: '22:00', end: '07:00' }],
-    ['a missing end', { start: '22:00', timeZone: 'Etc/GMT' }],
-    ['a string', '22:00-07:00'],
-  ])('refuses %s with 400 and keeps what was set', async (_label, quietHoursValue) => {
+  it('refuses invalid quiet-hours payloads with 400 and unsupported methods with 405, keeping what was set', async () => {
     const { churchId } = await seedChurch({ people: PEOPLE, channels: [] })
     const kept = { start: '22:00', end: '07:00', timeZone: 'Etc/GMT' }
     expect((await setQuietHours(churchId, 'cy', { quietHours: kept })).status).toBe(204)
 
-    expect((await setQuietHours(churchId, 'cy', { quietHours: quietHoursValue })).status).toBe(400)
+    for (const [label, quietHoursValue] of [
+      ['an hour past 23', { start: '25:00', end: '07:00', timeZone: 'Etc/GMT' }],
+      ['an hour with one digit', { start: '7:00', end: '09:00', timeZone: 'Etc/GMT' }],
+      ['a minute past 59', { start: '07:60', end: '09:00', timeZone: 'Etc/GMT' }],
+      ['a start equal to its end', { start: '07:00', end: '07:00', timeZone: 'Etc/GMT' }],
+      ['an unknown time zone', { start: '22:00', end: '07:00', timeZone: 'Mars/Olympus' }],
+      ['a missing time zone', { start: '22:00', end: '07:00' }],
+      ['a missing end', { start: '22:00', timeZone: 'Etc/GMT' }],
+      ['a string', '22:00-07:00'],
+    ] as const) {
+      expect(
+        (await setQuietHours(churchId, 'cy', { quietHours: quietHoursValue })).status,
+        label,
+      ).toBe(400)
+    }
+    for (const [label, body] of [
+      ['a body without quietHours', {}],
+      ['a body that is not an object', ['22:00', '07:00']],
+    ] as const) {
+      expect((await setQuietHours(churchId, 'cy', body)).status, label).toBe(400)
+    }
+    for (const method of ['POST', 'DELETE']) {
+      expect((await asMember(churchId, 'cy', '/me/quiet-hours', { method })).status, method).toBe(
+        405,
+      )
+    }
 
     expect(await readQuietHours(churchId, 'cy')).toEqual({ quietHours: kept })
-  })
-
-  it.each([
-    ['a body without quietHours', {}],
-    ['a body that is not an object', ['22:00', '07:00']],
-  ])('refuses %s with 400', async (_label, body) => {
-    const { churchId } = await seedChurch({ people: PEOPLE, channels: [] })
-
-    expect((await setQuietHours(churchId, 'cy', body)).status).toBe(400)
   })
 
   it('answers 401 without a session', async () => {
@@ -259,12 +243,6 @@ describe('the quiet hours route', () => {
       quietHours: { start: '22:00', end: '07:00', timeZone: 'Etc/GMT' },
     })
     expect(set.status).toBe(404)
-  })
-
-  it.each([['POST'], ['DELETE']])('answers 405 for %s', async (method) => {
-    const { churchId } = await seedChurch({ people: PEOPLE, channels: [] })
-
-    expect((await asMember(churchId, 'cy', '/me/quiet-hours', { method })).status).toBe(405)
   })
 
   it('changes nothing for anyone else, nor for a person with the same ID in another church', async () => {

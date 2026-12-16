@@ -1,7 +1,8 @@
 import { env } from 'cloudflare:workers'
 import type { ChannelList, ChannelSummary, Member, Role, SignInSession } from '@phon/api-types'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { channelObjectName, HOLDER_HEADERS } from '../src/channel.ts'
+import { setPlanningCenterWaitForTests } from '../src/planning-center.ts'
 import { syncAllChurches } from '../src/roster-sync.ts'
 import { envWithFailingEvict } from './support/bindings.ts'
 import {
@@ -671,6 +672,10 @@ describe('the roster sync and a private channel', () => {
 
 describe("the roster sync and Planning Center's rate limit", () => {
   it('waits out a 429 for its Retry-After, repeats the call, and completes', async () => {
+    const waited: number[] = []
+    setPlanningCenterWaitForTests(async (seconds) => {
+      waited.push(seconds)
+    })
     const { churchId, services } = await connectedChurch()
     services.throttle('/services/v2/teams', ['1'])
 
@@ -680,27 +685,38 @@ describe("the roster sync and Planning Center's rate limit", () => {
     const [throttled, repeated] = calls
     expect(throttled?.url).toBe(`${PLANNING_CENTER}/services/v2/teams?per_page=100`)
     expect(repeated?.url).toBe(throttled?.url)
-    expect((repeated?.at ?? 0) - (throttled?.at ?? 0)).toBeGreaterThanOrEqual(1000)
+    expect(waited).toEqual([1])
     expect(await listedOfKind(churchId, 'ana', 'team')).toEqual(['team-11', 'team-14'])
     expect(await listedOfKind(churchId, 'fay', 'team-leads')).toEqual(['team-leads'])
   })
 
   it('waits the rate period once an answer says the limit is reached, before its next call', async () => {
-    const { churchId } = await connectedChurch([TEAMS[0] as FakeTeam], {
-      rateLimit: { limit: 2, periodSeconds: 1 },
+    const waited: number[] = []
+    let now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    setPlanningCenterWaitForTests(async (seconds) => {
+      waited.push(seconds)
+      now += seconds * 1000
     })
+    try {
+      const { churchId } = await connectedChurch([TEAMS[0] as FakeTeam], {
+        rateLimit: { limit: 2, periodSeconds: 1 },
+      })
 
-    await runScheduled()
+      await runScheduled()
 
-    // Teams, Worship's people, Worship's leaders: the second answer reports 2 of 2.
-    const calls = servicesCalls()
-    expect(calls.map((call) => new URL(call.url).pathname)).toEqual([
-      '/services/v2/teams',
-      '/services/v2/teams/11/people',
-      '/services/v2/teams/11/team_leaders',
-    ])
-    expect((calls[2]?.at ?? 0) - (calls[1]?.at ?? 0)).toBeGreaterThanOrEqual(1000)
-    expect(await listedOfKind(churchId, 'bo', 'team')).toEqual(['team-11'])
+      // Teams, Worship's people, Worship's leaders: the second answer reports 2 of 2.
+      const calls = servicesCalls()
+      expect(calls.map((call) => new URL(call.url).pathname)).toEqual([
+        '/services/v2/teams',
+        '/services/v2/teams/11/people',
+        '/services/v2/teams/11/team_leaders',
+      ])
+      expect(waited).toEqual([1])
+      expect(await listedOfKind(churchId, 'bo', 'team')).toEqual(['team-11'])
+    } finally {
+      clock.mockRestore()
+    }
   })
 
   it('changes nothing when Planning Center still answers 429 after five retries', async () => {

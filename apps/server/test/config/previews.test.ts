@@ -27,8 +27,13 @@ const serverRoot = join(import.meta.dirname, '..', '..')
  * halves side by side. The return type is this file's own: wrangler declares its own with a type
  * from a package it bundles and does not install, so TypeScript reads that one as `any`.
  */
+let cachedConfig: Config | undefined
+
 function config(): Config {
-  return unstable_readConfig({ config: join(serverRoot, 'wrangler.jsonc') })
+  if (cachedConfig === undefined) {
+    cachedConfig = unstable_readConfig({ config: join(serverRoot, 'wrangler.jsonc') }) as Config
+  }
+  return cachedConfig
 }
 
 function previews(of: Config): Settings {

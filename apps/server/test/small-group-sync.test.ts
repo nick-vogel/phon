@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers'
 import type { ChannelList, GroupTypeList, Member, Role, SignInSession } from '@phon/api-types'
 import { describe, expect, it } from 'vitest'
+import { setPlanningCenterWaitForTests } from '../src/planning-center.ts'
 import { syncChurch } from '../src/roster-sync.ts'
 import {
   acceptSocket,
@@ -487,6 +488,10 @@ describe('small group sync', () => {
   })
 
   it("reads Groups with the sync account's token only, and waits out a 429 on a Groups call", async () => {
+    const waited: number[] = []
+    setPlanningCenterWaitForTests(async (seconds) => {
+      waited.push(seconds)
+    })
     const { churchId, groups, planningCenter } = await groupChurch()
     await runScheduled()
     await enable(churchId, '21')
@@ -506,7 +511,7 @@ describe('small group sync', () => {
     )
     const [throttled, repeated] = memberships
     expect(repeated?.url).toBe(throttled?.url)
-    expect((repeated?.at ?? 0) - (throttled?.at ?? 0)).toBeGreaterThanOrEqual(1000)
+    expect(waited).toEqual([1])
     expect(await listedOfKind(churchId, 'cy', 'small-group')).toEqual(['group-301'])
   })
 

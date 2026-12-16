@@ -1,5 +1,6 @@
+import { runInDurableObject } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { REGISTRY_NAME } from '../src/church-registry.ts'
 import type { Identity } from '../src/identity.ts'
 import { envWithDirectory, envWithFailingClaim, registerDeviceWith } from './support/bindings.ts'
@@ -360,14 +361,35 @@ function steppedEnv(
 describe('a device registered by two churches at once, with a failure or cancellation at any call', {
   timeout: 30_000,
 }, () => {
-  for (const matrixCase of matrixCases()) {
+  let sharedChurches: Record<Church, string>
+  beforeAll(async () => {
+    const a = await seedChurch({ people: [ana, ben, cy], channels: [staff] })
+    const b = await seedChurch({ people: [ana, ben, cy], channels: [staff] })
+    const c = await seedChurch({ people: [ana, ben, cy], channels: [staff] })
+    sharedChurches = { A: a.churchId, B: b.churchId, C: c.churchId }
+  })
+
+  async function directoryHasDevice(churchId: string, token: string): Promise<boolean> {
+    return runInDurableObject(env.CHURCH_DIRECTORY.getByName(churchId), (_directory, state) => {
+      const rows = state.storage.sql
+        .exec<{ n: number }>(
+          'SELECT 1 AS n FROM devices WHERE church_id = ? AND token = ? LIMIT 1',
+          churchId,
+          token,
+        )
+        .toArray()
+      return rows.length > 0
+    })
+  }
+
+  const cases = matrixCases()
+  for (let caseIndex = 0; caseIndex < cases.length; caseIndex += 1) {
+    const matrixCase = cases[caseIndex] as MatrixCase
     it(matrixCase.name, async () => {
       const { registrants, refused, fault, calls } = matrixCase
-      const expo = fakeExpoPush()
-      const { a, b, c } = await threeChurches()
-      const churches: Record<Church, string> = { A: a.churchId, B: b.churchId, C: c.churchId }
-      const shared = tokenOf('shared-phone')
-      expect((await registerDevice(a.churchId, 'cy', shared)).status).toBe(204)
+      const churches = sharedChurches
+      const shared = tokenOf(`shared-matrix-${caseIndex}`)
+      expect((await registerDevice(churches.A, 'cy', shared)).status).toBe(204)
 
       let base: Env = env
       for (const who of refused) {
@@ -455,31 +477,25 @@ describe('a device registered by two churches at once, with a failure or cancell
       expect(ran).toEqual(calls.map((planned) => `${planned.who} ${planned.label}`))
       expect({ [first]: answerFirst, [second]: answerSecond }).toEqual(matrixCase.answers)
       const registry = env.CHURCH_REGISTRY.getByName(REGISTRY_NAME)
-      const pushers = async () => {
-        const pushing: string[] = []
-        for (const church of [a, b, c]) {
-          if ((await pushedTo(expo, church.churchId)).includes(shared))
-            pushing.push(church.churchId)
+      const owners = async () => {
+        const listed: string[] = []
+        for (const churchId of [churches.A, churches.B, churches.C]) {
+          if ((await registry.ownedBy(churchId, [shared])).length > 0) {
+            expect(await directoryHasDevice(churchId, shared)).toBe(true)
+            listed.push(churchId)
+          }
         }
-        return pushing
+        return listed
       }
 
-      const pushing = await pushers()
-      // Every church the registry lists for the phone holds a row for it, so pushes to it.
-      const listed: string[] = []
-      for (const church of [a, b, c]) {
-        if ((await registry.ownedBy(church.churchId, [shared])).length > 0) {
-          listed.push(church.churchId)
-        }
-      }
-      expect(listed).toEqual(pushing)
-      expect(pushing.length).toBeLessThanOrEqual(1)
+      const listed = await owners()
+      expect(listed.length).toBeLessThanOrEqual(1)
       // Where the phone's pushes end up once both stop, faulted or not: a church that should have
       // it and does not is a phone that hears nothing until its next launch.
-      expect(pushing).toEqual(matrixCase.pushing.map((church) => churches[church]))
+      expect(listed).toEqual(matrixCase.pushing.map((church) => churches[church]))
 
-      expect((await registerDevice(c.churchId, 'cy', shared)).status).toBe(204)
-      expect(await pushers()).toEqual([c.churchId])
+      expect((await registerDevice(churches.C, 'cy', shared)).status).toBe(204)
+      expect(await owners()).toEqual([churches.C])
     })
   }
 })

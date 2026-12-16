@@ -295,48 +295,48 @@ describe('a channel read through oversight', () => {
 })
 
 describe('a refused marker', () => {
-  it.each([
-    ['a message of another channel of the church', 'other-channel'],
-    ['an unknown message', 'unknown'],
-  ])('answers 404 for %s, and moves nothing', async (_label, which) => {
+  it('answers 404 for a message of another channel or an unknown message, and moves nothing', async () => {
     const { churchId } = await church()
     await postMessage(churchId, 'cy', 'general', 'Coffee after service?')
     const inStaff = await postMessage(churchId, 'cy', 'staff', 'Budget draft is in the drive')
-    const messageId = which === 'other-channel' ? inStaff.id : crypto.randomUUID()
 
-    expect((await markRead(churchId, 'ben', 'general', messageId)).status).toBe(404)
+    for (const [label, messageId] of [
+      ['other-channel', inStaff.id],
+      ['unknown', crypto.randomUUID()],
+    ] as const) {
+      expect((await markRead(churchId, 'ben', 'general', messageId)).status, label).toBe(404)
+    }
 
-    expect(await unreadOf(churchId, 'ben', 'general')).toEqual({
-      unread: true,
-      mentions: 0,
-    })
-    expect(await unreadOf(churchId, 'ben', 'staff')).toEqual({
-      unread: true,
-      mentions: 0,
-    })
+    expect(await unreadOf(churchId, 'ben', 'general')).toEqual({ unread: true, mentions: 0 })
+    expect(await unreadOf(churchId, 'ben', 'staff')).toEqual({ unread: true, mentions: 0 })
   })
 
-  it.each([
-    ['no body', undefined],
-    ['a body that is not JSON', 'not json'],
-    ['an array', '[]'],
-    ['no messageId', '{}'],
-    ['a messageId that is not a string', '{"messageId":7}'],
-  ])('answers 400 for %s', async (_label, body) => {
+  it('answers 400 for malformed bodies and 405 for unsupported methods without moving markers', async () => {
     const { churchId } = await church()
     await postMessage(churchId, 'cy', 'general', 'Coffee after service?')
 
-    const response = await asMember(churchId, 'ben', '/channels/general/read', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      ...(body === undefined ? {} : { body }),
-    })
+    for (const [label, body] of [
+      ['no body', undefined],
+      ['a body that is not JSON', 'not json'],
+      ['an array', '[]'],
+      ['no messageId', '{}'],
+      ['a messageId that is not a string', '{"messageId":7}'],
+    ] as const) {
+      const response = await asMember(churchId, 'ben', '/channels/general/read', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        ...(body === undefined ? {} : { body }),
+      })
+      expect(response.status, label).toBe(400)
+    }
+    for (const method of ['GET', 'POST', 'DELETE']) {
+      expect(
+        (await asMember(churchId, 'ben', '/channels/general/read', { method })).status,
+        method,
+      ).toBe(405)
+    }
 
-    expect(response.status).toBe(400)
-    expect(await unreadOf(churchId, 'ben', 'general')).toEqual({
-      unread: true,
-      mentions: 0,
-    })
+    expect(await unreadOf(churchId, 'ben', 'general')).toEqual({ unread: true, mentions: 0 })
   })
 
   it('answers 404 for a channel the person may not open', async () => {
@@ -352,14 +352,6 @@ describe('a refused marker', () => {
     const message = await postMessage(churchId, 'cy', 'general', 'Coffee after service?')
 
     expect((await markRead(churchId, 'stranger', 'general', message.id)).status).toBe(404)
-  })
-
-  it.each([['GET'], ['POST'], ['DELETE']])('answers 405 for %s', async (method) => {
-    const { churchId } = await church()
-
-    const response = await asMember(churchId, 'ben', '/channels/general/read', { method })
-
-    expect(response.status).toBe(405)
   })
 
   it('answers 401 with no identity', async () => {

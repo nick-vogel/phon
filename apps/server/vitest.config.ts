@@ -27,8 +27,8 @@ export default defineConfig({
   ],
   test: {
     include: ['test/**/*.test.ts'],
-    // The configuration tests read wrangler.jsonc with wrangler, in Node, through `node --test`.
-    exclude: [...configDefaults.exclude, 'test/config/**'],
+    // The configuration and pure unit tests run directly in Node through `node --test`.
+    exclude: [...configDefaults.exclude, 'test/config/**', 'test/unit/**'],
     setupFiles: ['./test/support/setup.ts'],
     // WebSockets to Durable Objects are not supported with per-file storage isolation (the
     // integration's known issues), so the files share one runtime. Each test seeds its own church.

@@ -197,17 +197,19 @@ describe('a birthdate a person enters that makes them 13 to 17', () => {
     expect((await readBirthdate(churchId, 'ned')).birthdate).toBe(birthdateFor(15))
   })
 
-  it.each([
-    ['a day that does not exist', '2010-02-30'],
-    ['a date in the future', birthdateFor(0, 1)],
-    ['a date before 1900', '1899-12-31'],
-    ['a date not written YYYY-MM-DD', '2010-2-3'],
-    ['a number', 20100203],
-    ['nothing', undefined],
-  ])('answers 400 to %s, and writes nothing', async (_label, value) => {
+  it('answers 400 to every invalid birthdate value and writes nothing', async () => {
     const { churchId } = await syncedChurch()
 
-    expect((await enterBirthdate(churchId, 'ned', value)).status).toBe(400)
+    for (const [label, value] of [
+      ['a day that does not exist', '2010-02-30'],
+      ['a date in the future', birthdateFor(0, 1)],
+      ['a date before 1900', '1899-12-31'],
+      ['a date not written YYYY-MM-DD', '2010-2-3'],
+      ['a number', 20100203],
+      ['nothing', undefined],
+    ] as const) {
+      expect((await enterBirthdate(churchId, 'ned', value)).status, label).toBe(400)
+    }
 
     expect(peopleCalls()).toEqual([])
     expect((await readBirthdate(churchId, 'ned')).birthdate).toBeNull()

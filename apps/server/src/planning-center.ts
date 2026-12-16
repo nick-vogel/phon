@@ -415,8 +415,20 @@ function wholeNumber(header: string | null): number | null {
   return Number(header.trim())
 }
 
+const defaultWait = (seconds: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, seconds * 1000))
+
+let waitImpl: (seconds: number) => Promise<void> = defaultWait
+
+/** Replaces the Planning Center throttle/pacing waiter for tests; pass `null` to restore. */
+export function setPlanningCenterWaitForTests(
+  fn: ((seconds: number) => Promise<void>) | null,
+): void {
+  waitImpl = fn ?? defaultWait
+}
+
 function wait(seconds: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, seconds * 1000))
+  return waitImpl(seconds)
 }
 
 /** A JWT's payload, or null when the token is not a JWT with a JSON object payload. */

@@ -3,7 +3,7 @@ import { env } from 'cloudflare:workers'
 import type { ChurchList } from '@phon/api-types'
 import { describe, expect, it } from 'vitest'
 import { CHURCH_LIST_PERIOD_MS, CHURCH_LIST_RETRY_MS, ChurchListCache } from '../src/church-list.ts'
-import { REGISTRY_NAME } from '../src/church-registry.ts'
+import { type ChurchRegistry, REGISTRY_NAME } from '../src/church-registry.ts'
 import { type ExpoPushMessage, sendPushes } from '../src/expo-push.ts'
 import { syncAllChurches } from '../src/roster-sync.ts'
 import { createWorker } from '../src/worker.ts'
@@ -81,16 +81,46 @@ function holding() {
   }
 }
 
-/** Starts `count` church lists at once, then releases the held registry and waits for them all. */
+/** A stubbed registry binding for pure `ChurchListCache` concurrency & TTL tests (no DO/OAuth). */
+function stubbedRegistry(churches: Array<{ churchId: string; name: string | null }>) {
+  const calls: string[] = []
+  const failing = { churches: false }
+  const held = holding()
+  let enteredFirstRead = () => {}
+  const firstReadStarted = new Promise<void>((resolve) => {
+    enteredFirstRead = resolve
+  })
+  const stub = {
+    churches: async () => {
+      calls.push('churches')
+      enteredFirstRead()
+      await held.until()
+      if (failing.churches) throw new Error('Durable Object is overloaded')
+      return churches
+    },
+  }
+  return {
+    bindings: envWithRegistry(stub as unknown as DurableObjectStub<ChurchRegistry>),
+    calls,
+    failing,
+    held,
+    firstReadStarted,
+  }
+}
+
+/** Starts `count` church lists at once, waits until the first read enters the registry, then releases it. */
 async function listAtOnce(
   count: number,
   bindings: Env,
   churchList: ChurchListCache,
   held: ReturnType<typeof holding>,
+  firstReadStarted: Promise<void>,
 ): Promise<PromiseSettledResult<Response>[]> {
   held.hold()
   const lists = Array.from({ length: count }, () => listChurchesWith(bindings, churchList))
-  await new Promise((resolve) => setTimeout(resolve, 50))
+  await firstReadStarted
+  // Let sibling requests reach the cache's wait/stale branch before releasing.
+  await Promise.resolve()
   held.release()
   return Promise.allSettled(lists)
 }
@@ -262,11 +292,15 @@ describe('the registry load of the church list and its backfill', () => {
     expect(calls).toEqual(['churches'])
   })
 
+  const SAMPLE_CHURCHES = [
+    { churchId: 'pco-1', name: 'Riverside Chapel' },
+    { churchId: 'pco-2', name: null },
+  ]
+
   it('is one churches call for every church list inside the cache period', async () => {
-    await connectNamedAndNameless()
     let now = 1_000_000
     const churchList = new ChurchListCache(CHURCH_LIST_PERIOD_MS, () => now)
-    const { bindings, calls } = countingRegistry()
+    const { bindings, calls } = stubbedRegistry(SAMPLE_CHURCHES)
 
     for (let list = 0; list < 5; list++) {
       const response = await listChurchesWith(bindings, churchList)
@@ -279,10 +313,9 @@ describe('the registry load of the church list and its backfill', () => {
   })
 
   it('is one more churches call once the cache period has passed', async () => {
-    await connectNamedAndNameless()
     let now = 1_000_000
     const churchList = new ChurchListCache(60_000, () => now)
-    const { bindings, calls } = countingRegistry()
+    const { bindings, calls } = stubbedRegistry(SAMPLE_CHURCHES)
 
     expect((await listChurchesWith(bindings, churchList)).status).toBe(200)
     now += 59_999
@@ -295,10 +328,9 @@ describe('the registry load of the church list and its backfill', () => {
   })
 
   it('is no more churches calls inside the cache period once a read fails, and lists the last answer', async () => {
-    await connectNamedAndNameless()
     let now = 1_000_000
     const churchList = new ChurchListCache(CHURCH_LIST_PERIOD_MS, () => now)
-    const { bindings, calls, failing } = countingRegistry()
+    const { bindings, calls, failing } = stubbedRegistry(SAMPLE_CHURCHES)
 
     expect((await listChurchesWith(bindings, churchList)).status).toBe(200)
     now += CHURCH_LIST_PERIOD_MS
@@ -314,10 +346,9 @@ describe('the registry load of the church list and its backfill', () => {
   })
 
   it('is no more churches calls inside the retry period once a first read fails', async () => {
-    await connectNamedAndNameless()
     let now = 1_000_000
     const churchList = new ChurchListCache(CHURCH_LIST_PERIOD_MS, () => now)
-    const { bindings, calls, failing } = countingRegistry()
+    const { bindings, calls, failing } = stubbedRegistry(SAMPLE_CHURCHES)
 
     failing.churches = true
     for (let list = 0; list < 5; list++) {
@@ -333,11 +364,10 @@ describe('the registry load of the church list and its backfill', () => {
   })
 
   it('is one churches call for church lists that arrive together on a cold cache', async () => {
-    await connectNamedAndNameless()
     const churchList = new ChurchListCache(CHURCH_LIST_PERIOD_MS, () => 1_000_000)
-    const { bindings, calls, held } = countingRegistry()
+    const { bindings, calls, held, firstReadStarted } = stubbedRegistry(SAMPLE_CHURCHES)
 
-    const lists = await listAtOnce(5, bindings, churchList, held)
+    const lists = await listAtOnce(5, bindings, churchList, held, firstReadStarted)
 
     for (const list of lists) {
       if (list.status === 'rejected') throw list.reason
@@ -348,12 +378,11 @@ describe('the registry load of the church list and its backfill', () => {
   })
 
   it('is one churches call for church lists that arrive together on a cold cache whose read fails', async () => {
-    await connectNamedAndNameless()
     const churchList = new ChurchListCache(CHURCH_LIST_PERIOD_MS, () => 1_000_000)
-    const { bindings, calls, failing, held } = countingRegistry()
+    const { bindings, calls, failing, held, firstReadStarted } = stubbedRegistry(SAMPLE_CHURCHES)
     failing.churches = true
 
-    const lists = await listAtOnce(5, bindings, churchList, held)
+    const lists = await listAtOnce(5, bindings, churchList, held, firstReadStarted)
 
     for (const list of lists) {
       expect(list.status).toBe('rejected')
@@ -363,14 +392,13 @@ describe('the registry load of the church list and its backfill', () => {
   })
 
   it('is one more churches call for church lists that arrive together once the cache period has passed, and lists the last answer while it reads', async () => {
-    await connectNamedAndNameless()
     let now = 1_000_000
     const churchList = new ChurchListCache(CHURCH_LIST_PERIOD_MS, () => now)
-    const { bindings, calls, held } = countingRegistry()
+    const { bindings, calls, held } = stubbedRegistry(SAMPLE_CHURCHES)
     expect((await listChurchesWith(bindings, churchList)).status).toBe(200)
     now += CHURCH_LIST_PERIOD_MS
 
-    const lists = await listAtOnce(5, bindings, churchList, held)
+    const lists = await listAtOnce(5, bindings, churchList, held, Promise.resolve())
 
     for (const list of lists) {
       if (list.status === 'rejected') throw list.reason
