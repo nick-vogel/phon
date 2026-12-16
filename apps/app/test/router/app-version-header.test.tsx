@@ -2,7 +2,6 @@ import type { ChannelHistory, ChannelList, ChannelPeople, Member } from '@phon/a
 import { router } from 'expo-router'
 import { fireEvent, screen } from 'expo-router/testing-library'
 import { act } from 'react'
-import { saveSession } from '../../src/api/session'
 import { installChannelSocket } from './channel-socket'
 import {
   APP_VERSION,
@@ -17,7 +16,8 @@ import { connectSyncAccountFromSignIn, SYNC_CONNECTED_LINE } from './sync-connec
 
 // What these tests cannot observe, and the Simulator walk that covers them: see `startApp`.
 // Photo upload and image download bypass global `fetch` and are covered in
-// `native-image-clients.test.tsx`; socket 426 is in `update-required-socket.test.tsx`.
+// `native-image-clients.test.tsx`; 426 update screens are in `update-required-call.test.tsx`
+// and `update-required-socket.test.tsx`.
 
 const MEMBER: Member = {
   personId: 'person-1',
@@ -124,19 +124,4 @@ test('every request to the server and every socket upgrade carries the app versi
   for (const headers of socket.upgradeHeaders) {
     expect(headers['Phon-App-Version']).toBe(APP_VERSION)
   }
-})
-
-test('a 426 from a server call shows the update screen in place of every other screen', async () => {
-  await saveSession('test-session')
-  answerServer('GET', '/me/oversight-notice', {
-    status: 426,
-    body: { problem: 'update-required' },
-  })
-
-  await startApp({ initialUrl: '/' })
-
-  expect(await screen.findByRole('header', { name: 'Update Phon' })).toBeOnTheScreen()
-  expect(screen.getByText('Update Phon from the App Store to keep using it.')).toBeOnTheScreen()
-  expect(screen.queryByRole('button')).not.toBeOnTheScreen()
-  expect(screen.queryByText('Before you start')).not.toBeOnTheScreen()
 })

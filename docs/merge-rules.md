@@ -12,10 +12,10 @@ The merge owner (`/km:merge-owner`) reads this file before its first gate. Read 
   change to `main`, this file included, lands through a PR.
 - **Merge method.** A merge commit (`gh pr merge <n> --merge`) for every pull request, an epic's
   and a ticket's alike. The ruleset allows no other method.
-- **Together check.** CI runs three parallel jobs on every pull request — `tooling` (`pnpm lint`,
+- **Together check.** CI runs three parallel jobs on every pull request: `tooling` (`pnpm lint`,
   `pnpm typecheck`, `pnpm test:scripts`), `test-app` (`pnpm --filter @phon/app test`), and
   `test-server` (`pnpm --filter @phon/server test`), each starting with
-  `pnpm install --frozen-lockfile` — gated by the required `"Lint, type check and test"` check.
+  `pnpm install --frozen-lockfile`, gated by the required `"Lint, type check and test"` check.
   When `main` moved under a PR, GitHub blocks the merge until the branch is updated, and CI then
   tests the combined tree.
 - **Repo gates.**

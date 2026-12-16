@@ -8,7 +8,8 @@ import { resetFakes } from './fakes'
  * after each test so related router flows can share one Jest file without booting a new Jest VM
  * per test. `client.ts` (`me` cache) and `oversight-notice.ts` both subscribe to `session.ts`, so
  * `clearSession()` clears them without eagerly importing `expo-file-system` or `expo/fetch`.
- * One-way process latches (`update-required.ts`) keep their own files or `jest.isolateModulesAsync`.
+ * One-way process latches (`update-required.ts`) and unread cold-start tests (`signed-out-start.test.tsx`)
+ * keep their own files or use `jest.isolateModules`.
  */
 afterEach(async () => {
   cleanup()

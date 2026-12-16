@@ -24,9 +24,10 @@ import { SESSION_STORAGE_KEY } from '../../src/api/session'
  * - the native alert: `Alert.alert`, which taps the button a test named.
  *
  * Jest gives each test file a fresh module registry, so each file starts with an empty store and
- * the app's module state unread. `reset.ts` clears the fakes, session and sync-connected notice
- * after every test so related flows share a file; tests that trigger a one-way module latch such as
- * `update-required.ts` keep their own file or use `jest.isolateModulesAsync`.
+ * the app's module state unread. `reset.ts` clears the fakes, session (`clearSession`, which
+ * leaves `session.loaded` true) and sync-connected notice after every test so related flows share
+ * a file. A test that needs a fresh unread launch (`loadSession()` from SecureStore) or sets a
+ * one-way module latch (`update-required.ts`) goes in its own file or uses `jest.isolateModules`.
  */
 
 const mockSecureStore = new Map<string, string>()

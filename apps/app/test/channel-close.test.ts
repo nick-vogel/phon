@@ -4,14 +4,12 @@ import {
   channelClosed,
   clearedOnOpen,
   DISCONNECTED_NOTICE,
-  NO_LONGER_A_MEMBER,
   NOT_CONNECTED_NOTICE,
   NOT_LOADED_NOTICE,
 } from '../src/channel-close.ts'
 
 describe('what the channel screen does when its live socket closes on its own', () => {
   it('treats close code 4403 as eviction whether or not the socket had opened', () => {
-    assert.equal(NO_LONGER_A_MEMBER, 4403)
     assert.deepEqual(channelClosed(true, 4403), { outcome: 'evicted' })
     assert.deepEqual(channelClosed(false, 4403), { outcome: 'evicted' })
   })

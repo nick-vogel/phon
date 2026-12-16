@@ -122,6 +122,20 @@ function onlyRow(summary: ChannelSummary) {
 }
 
 describe('a channel row', () => {
+  const spoken: [ChannelSummary['kind'], string][] = [
+    ['announcements', 'Sunday, announcements channel'],
+    ['open', 'Sunday, open channel'],
+    ['private', 'Sunday, private channel'],
+    ['small-group', 'Sunday, small group'],
+    ['team', 'Sunday, team channel'],
+    ['team-leads', 'Sunday, team leads channel'],
+  ]
+  for (const [kind, label] of spoken) {
+    it(`reads a ${kind} channel's name and then its kind`, () => {
+      assert.equal(onlyRow(channel('c1', 'Sunday', { kind })).accessibilityLabel, label)
+    })
+  }
+
   it('marks a team channel only when the member leads it', () => {
     const leading = onlyRow(channel('c1', 'Band', { kind: 'team', leads: true }))
     const plain = onlyRow(channel('c1', 'Band', { kind: 'team' }))
@@ -192,7 +206,15 @@ describe("a channel row's preview", () => {
     assert.equal(onlyRow(channel('c1', 'Band', { lastMessage: null })).preview, null)
   })
 
-  it('includes unread/mention state in accessibility label with singular/plural count', () => {
+  it('speaks unread state even with zero mentions', () => {
+    const unreadOnly = onlyRow(channel('c1', 'Band', { unread: true, mentions: 0 }))
+    const read = onlyRow(channel('c1', 'Band', { unread: false, mentions: 0 }))
+    assert.match(unreadOnly.accessibilityLabel, /\bunread\b/)
+    assert.doesNotMatch(unreadOnly.accessibilityLabel, /mention/)
+    assert.doesNotMatch(read.accessibilityLabel, /\bunread\b/)
+  })
+
+  it('includes mention count (singular/plural), alerts off, lead state, and preview in accessibility label', () => {
     const plural = onlyRow(
       channel('c1', 'Band', {
         kind: 'team',
@@ -203,8 +225,9 @@ describe("a channel row's preview", () => {
         lastMessage,
       }),
     )
-    assert.match(plural.accessibilityLabel, /unread/)
     assert.match(plural.accessibilityLabel, /2 unread mentions/)
+    assert.match(plural.accessibilityLabel, /alerts off/)
+    assert.match(plural.accessibilityLabel, /lead/i)
     assert.match(plural.accessibilityLabel, /Ana: See you Sunday/)
 
     const singular = onlyRow(channel('c1', 'Band', { unread: true, mentions: 1 }))

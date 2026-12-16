@@ -340,9 +340,10 @@ function base64url(bytes: Uint8Array): string {
 }
 
 /**
- * Resolves `setTimeout` waits of at least 1 s on the next macrotask while advancing `Date.now()`
- * by the waited milliseconds, so Planning Center `Retry-After` and pacing tests assert the exact
- * waited durations without sleeping on the wall clock.
+ * Resolves `setTimeout` waits of at least 1 s on the next macrotask and advances `Date.now()`
+ * inside the callback when the wait actually completes, so Planning Center `Retry-After` and
+ * pacing tests assert real call-timestamp gaps without sleeping on the wall clock (and still fail
+ * if production code fires a wait without awaiting it).
  */
 export function fastForwardSecondWaits(): { waitedSeconds: number[]; restore: () => void } {
   const waitedSeconds: number[] = []
@@ -356,8 +357,10 @@ export function fastForwardSecondWaits(): { waitedSeconds: number[]; restore: ()
   ) => {
     if (typeof ms === 'number' && ms >= 1_000) {
       waitedSeconds.push(ms / 1_000)
-      now += ms
-      return realSetTimeout(callback, 0, ...args)
+      return realSetTimeout(() => {
+        now += ms
+        callback(...args)
+      }, 0)
     }
     return realSetTimeout(callback, ms, ...args)
   }) as typeof setTimeout)

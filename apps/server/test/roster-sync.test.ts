@@ -683,6 +683,7 @@ describe("the roster sync and Planning Center's rate limit", () => {
       const [throttled, repeated] = calls
       expect(throttled?.url).toBe(`${PLANNING_CENTER}/services/v2/teams?per_page=100`)
       expect(repeated?.url).toBe(throttled?.url)
+      expect((repeated?.at ?? 0) - (throttled?.at ?? 0)).toBeGreaterThanOrEqual(1_000)
       expect(waits.waitedSeconds).toEqual([1])
       expect(await listedOfKind(churchId, 'ana', 'team')).toEqual(['team-11', 'team-14'])
       expect(await listedOfKind(churchId, 'fay', 'team-leads')).toEqual(['team-leads'])
@@ -707,6 +708,7 @@ describe("the roster sync and Planning Center's rate limit", () => {
         '/services/v2/teams/11/people',
         '/services/v2/teams/11/team_leaders',
       ])
+      expect((calls[2]?.at ?? 0) - (calls[1]?.at ?? 0)).toBeGreaterThanOrEqual(1_000)
       expect(waits.waitedSeconds).toEqual([1])
       expect(await listedOfKind(churchId, 'bo', 'team')).toEqual(['team-11'])
     } finally {

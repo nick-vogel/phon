@@ -6,8 +6,10 @@ import { describe, expect, it } from 'vitest'
 import {
   auditLocalEnv,
   exampleNames,
+  expectedNames,
   formatAudit,
   interpretChild,
+  PER_LANE_NAMES,
   scrubbedEnv,
 } from './local-env.mjs'
 
@@ -46,6 +48,20 @@ describe('exampleNames', () => {
       'KLIPY_API_KEY',
       'EXPO_PUBLIC_PHON_API_URL',
     ])
+  })
+})
+
+describe('expectedNames', () => {
+  // This repo has no per-lane names: each worktree's `wrangler dev` keeps its
+  // Durable Object state in that worktree's own `.wrangler/`.
+  it('has no per-lane names', () => {
+    expect(PER_LANE_NAMES).toEqual([])
+  })
+
+  // The Worker's secrets and the app's setting come from one file, so a
+  // local.env without the app's setting fails the check like a missing secret.
+  it("expects the server's secrets and the app's setting alike", () => {
+    expect(expectedNames(EXAMPLE)).toEqual(exampleNames(EXAMPLE))
   })
 })
 
@@ -133,8 +149,8 @@ describe('the scripts that need values run through the env wrapper', () => {
   const pkg = JSON.parse(readFileSync(resolve(REPO_ROOT, 'package.json'), 'utf8'))
   const wrapped = (name) => pkg.scripts[name]?.startsWith('node scripts/with-env.mjs ') ?? false
 
-  // CI holds no age key and runs `pnpm lint`, `pnpm typecheck` and `pnpm test`
-  // bare: the server tests set their own fixed secrets in vitest.config.ts.
+  // CI holds no age key and runs `pnpm lint`, `pnpm typecheck`, `pnpm test:scripts`
+  // and `pnpm test` bare: the server tests set their own fixed secrets in vitest.config.ts.
   // `pnpm build` is a `wrangler deploy --dry-run` and an Expo export, and stays
   // bare too. The contrast with the dev scripts is what makes this a rule
   // rather than a snapshot.

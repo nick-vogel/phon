@@ -74,6 +74,7 @@ test('the Send button stays on the screen, disabled until the field holds text t
 // phon#49: the server sends each flag on `GET /me`, and a missing flag is off.
 test.each([
   ['the server sends no flags', undefined],
+  ['the server sends flags without ops_gif_search', {}],
   ['the server sends ops_gif_search off', { ops_gif_search: false }],
 ])('the composer has no GIF control when %s', async (_label, flags) => {
   await openChannel(flags)

@@ -130,8 +130,8 @@ async function listAtOnce(
   const lists = Array.from({ length: count }, () => listChurchesWith(bindings, churchList))
   await readEntered
   // Longer than CHURCH_LIST_WAIT_MS (10 ms) so sibling cold-cache callers enter the wait loop
-  // before the held read finishes.
-  await new Promise((resolve) => setTimeout(resolve, 25))
+  // before the held read finishes, even under saturated CI runners.
+  await new Promise((resolve) => setTimeout(resolve, 50))
   held.release()
   return Promise.allSettled(lists)
 }

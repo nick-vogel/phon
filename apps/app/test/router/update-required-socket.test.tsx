@@ -6,8 +6,10 @@ import { installChannelSocket } from './channel-socket'
 import { answerServer } from './fakes'
 import { startApp } from './start-app'
 
-// What this test cannot observe, and the Simulator walk that covers it: see `startApp`.
-// Kept in its own file so `update-required.ts` keeps its production one-way latch with no reset hook.
+// What this test cannot observe, and the Simulator walk that covers it: see `startApp`. The refused
+// upgrade's reason is SocketRocket's on iOS (`src/update-required.ts` names both platforms'); the
+// Simulator demo of phon#46 shows the real one against a local Worker that refuses the app. Kept in
+// its own file so `update-required.ts` keeps its production one-way latch with no reset hook.
 
 const MEMBER: Member = {
   personId: 'person-1',

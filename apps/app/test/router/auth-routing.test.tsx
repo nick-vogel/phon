@@ -7,39 +7,35 @@ import { findSignInButton, openSyncAccountScreen } from './steps'
 
 // What these tests cannot observe, and the Simulator walk that covers them: see `startApp`.
 // Full `phon://` cold-start URLs are covered by `test/native-intent.test.ts`.
+// `reset.ts` calls `clearSession()` between tests, which leaves `session.loaded` true; a true
+// unread cold-start SecureStore read is covered in `signed-out-start.test.tsx`.
 
 const AUTH_RETURNS = [
   'phon://connect?code=test-code&state=test-state',
   'phon://sign-in?code=test-code&state=test-state',
 ]
 
-test('a signed-out start opens the sign-in screen', async () => {
-  await startApp()
-
-  expect(await findSignInButton()).toBeOnTheScreen()
-})
-
-test('a signed-out cold start on a link to a signed-in screen opens the sign-in screen', async () => {
+test('a signed-out launch on a link to a signed-in screen opens the sign-in screen', async () => {
   await startApp({ initialUrl: '/settings' })
 
   expect(await findSignInButton()).toBeOnTheScreen()
 })
 
-test('a signed-out cold start on the sync account return link opens the sign-in screen', async () => {
+test('a signed-out launch on the sync account return link opens the sign-in screen', async () => {
   await startApp({ initialUrl: '/connect' })
 
   expect(await findSignInButton()).toBeOnTheScreen()
 })
 
-test('a signed-out cold start on a link the app has no screen for opens the sign-in screen', async () => {
+test('a signed-out launch on a link the app has no screen for opens the sign-in screen', async () => {
   await startApp({ initialUrl: '/no-such-screen' })
 
   expect(await findSignInButton()).toBeOnTheScreen()
 })
 
 // The email code sign-in screen only ever opens on top of the sign-in screen, so its Back leads
-// there; a cold start on it would make it the stack's root, with no way back.
-test('a signed-out cold start on the email code sign-in link opens the sign-in screen', async () => {
+// there; opening directly on it would make it the stack's root, with no way back.
+test('a signed-out launch on the email code sign-in link opens the sign-in screen', async () => {
   await startApp({ initialUrl: '/email-sign-in' })
 
   expect(await findSignInButton()).toBeOnTheScreen()

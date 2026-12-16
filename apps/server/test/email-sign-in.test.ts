@@ -828,7 +828,14 @@ describe('the church-wide limit on wrong codes', () => {
     expect((await session.json()) as SignInSession).toEqual({ token: expect.any(String) })
   })
 
-  it('lets the right code through after 99 wrong ones, ignoring stranger, malformed, and expired checks', async () => {
+  it('lets the right code through after 99 wrong ones', async () => {
+    const { churchId, codes } = await codesSent()
+    await miss(churchId, codes, [...Array(19).fill(5), 4])
+
+    expect((await checkCode(churchId, adaAt(19), codes[19] as string)).status).toBe(200)
+  })
+
+  it('counts only a wrong code for a live one, not a check for no code, an expired code or a malformed body', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     const start = Date.now()
     const { churchId, outbox, codes } = await codesSent()
@@ -839,10 +846,8 @@ describe('the church-wide limit on wrong codes', () => {
     const { path, ...init } = post('/auth/email/session', { churchId, address: adaAt(20) })
     expect((await fetchWith(refusingMailer, path, init)).status).toBe(400)
 
-    // The 100th check for a live code succeeds before expiry.
-    expect((await checkCode(churchId, adaAt(19), codes[19] as string)).status).toBe(200)
-
-    // Expired code checks also do not tip the count.
+    // `adaAt(19)` still holds an unspent live code with 1 try left; expiring it tests the expired
+    // branch rather than the no-code branch.
     vi.setSystemTime(start + 10 * 60 * 1000 + 1000)
     expect((await checkCode(churchId, adaAt(19), otherThan(codes[19] as string))).status).toBe(400)
     await requestCode(outbox, churchId, adaAt(20))
@@ -898,12 +903,14 @@ describe('the limits for each caller', { timeout: LIMIT_TEST_TIMEOUT_MS }, () =>
     )
 
     const right = await seen(await checkCodeFrom(caller, churchId, 'ada@example.org', code))
-    const wrong = await seen(
-      await checkCodeFrom(caller, churchId, 'ada@example.org', otherThan(code)),
-    )
-    const unknown = await seen(await checkCodeFrom(caller, churchId, 'stranger@example.org', code))
     expect(right).toEqual(limited)
-    expect(wrong).toEqual(right)
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const wrong = await seen(
+        await checkCodeFrom(caller, churchId, 'ada@example.org', otherThan(code)),
+      )
+      expect(wrong).toEqual(right)
+    }
+    const unknown = await seen(await checkCodeFrom(caller, churchId, 'stranger@example.org', code))
     expect(unknown).toEqual(right)
     expect(await missesAt(churchId)).toBe(1)
     expect((await checkCode(churchId, 'ada@example.org', code)).status).toBe(200)

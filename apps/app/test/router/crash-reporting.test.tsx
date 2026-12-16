@@ -1,7 +1,15 @@
 import * as Sentry from '@sentry/react-native'
 import { startCrashReporting } from '../../src/crash-reporting'
 
-// Crash reporting through the real Sentry SDK (PII/query scrubbing and DSN gating).
+/**
+ * Crash reporting through the real Sentry SDK, which sends each report with the global `fetch`
+ * here because Jest has no native SDK. `fakes.ts` replaces that `fetch` and records every call, so
+ * the report is read from the request it made. A phone sends through the native SDK instead, which
+ * the crash drill in a preview build covers (phon#47). A crash in native code never passes
+ * `beforeSend`, and nothing here or in the drill observes one. Nor does anything here observe the
+ * options only the native SDKs read: `sendDefaultPii`, `enableAutoSessionTracking`, and iOS's
+ * `enableNetworkBreadcrumbs`, `enableAutoBreadcrumbTracking` and `reportAccessibilityIdentifier`.
+ */
 
 const TEST_DSN = 'https://public@glitchtip.example/1'
 
@@ -23,6 +31,8 @@ describe('crash reporting', () => {
   afterEach(async () => {
     delete process.env.EXPO_PUBLIC_GLITCHTIP_DSN
     await Sentry.getClient()?.close()
+    Sentry.getCurrentScope().setClient(undefined)
+    Sentry.getIsolationScope().setClient(undefined)
   })
 
   it('starts crash reporting only in a build that carries a DSN', () => {

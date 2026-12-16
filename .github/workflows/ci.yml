@@ -105,7 +105,7 @@ jobs:
   check:
     name: Lint, type check and test
     needs: [open-pr, tooling, test-app, test-server]
-    if: ${{ always() && !cancelled() && needs.open-pr.outputs.exists != 'true' }}
+    if: ${{ always() && needs.open-pr.outputs.exists != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

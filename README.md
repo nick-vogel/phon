@@ -20,13 +20,14 @@ Run these from the root after `pnpm install`:
 
 - `pnpm lint`: Biome over the whole workspace.
 - `pnpm typecheck`: TypeScript in every package.
-- `pnpm test`: the tests in every package.
+- `pnpm test`: the app and server test suites (`apps/app` and `apps/server`).
+- `pnpm test:scripts`: the repository, release, and privacy script tests (`scripts/**/*.test.mjs`).
 - `pnpm build`: the Worker's `wrangler deploy --dry-run`, which bundles it without deploying, and an Expo export of the app for iOS and Android into `apps/app/dist`.
 - `pnpm dev:server`: `wrangler dev` for the Worker, with the local env (see "Local development").
 - `pnpm dev:app`: `expo start` for the phone app, with the local env.
 - `pnpm env:check`: checks that the local env delivers every name in `.env.example`, and that no package holds an env file of its own. It prints names only.
 
-CI runs `lint`, `typecheck` and `test` on every pull request.
+CI runs `lint`, `typecheck`, `test:scripts` and `test` on every pull request.
 
 ## Local development
 

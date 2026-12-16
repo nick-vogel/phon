@@ -509,6 +509,7 @@ describe('small group sync', () => {
       )
       const [throttled, repeated] = memberships
       expect(repeated?.url).toBe(throttled?.url)
+      expect((repeated?.at ?? 0) - (throttled?.at ?? 0)).toBeGreaterThanOrEqual(1_000)
       expect(waits.waitedSeconds).toEqual([1])
       expect(await listedOfKind(churchId, 'cy', 'small-group')).toEqual(['group-301'])
     } finally {

@@ -18,7 +18,44 @@ const ME: Member = {
   canModerate: false,
 }
 
-describe('reaction pill and reactor-name edge cases', () => {
+describe('reaction pill and reactor-name rules', () => {
+  it('preserves server emoji order and reactor order', () => {
+    const pills = reactionPills(
+      [
+        { emoji: '👍', userIds: ['person-2', 'person-3'] },
+        { emoji: '❤️', userIds: ['person-4'] },
+      ],
+      'person-1',
+    )
+    assert.deepEqual(
+      pills.map(({ emoji, count }) => ({ emoji, count })),
+      [
+        { emoji: '👍', count: 2 },
+        { emoji: '❤️', count: 1 },
+      ],
+    )
+
+    const names = new Map([
+      ['person-2', 'Bea Example'],
+      ['person-3', 'Dee Example'],
+    ])
+    const sections = reactorNames(
+      [
+        { emoji: '👍', personIds: ['person-3', 'person-1', 'person-2'] },
+        { emoji: '❤️', personIds: ['person-2'] },
+      ],
+      ME,
+      names,
+    )
+    assert.deepEqual(
+      sections.map(({ emoji, names: list }) => ({ emoji, names: list })),
+      [
+        { emoji: '👍', names: ['Dee Example', 'Ada Example', 'Bea Example'] },
+        { emoji: '❤️', names: ['Bea Example'] },
+      ],
+    )
+  })
+
   it('returns empty arrays for a message with no reactions', () => {
     assert.deepEqual(reactionPills([], 'person-1'), [])
     assert.deepEqual(reactorNames([], ME, new Map()), [])

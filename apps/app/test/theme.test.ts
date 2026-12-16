@@ -55,7 +55,10 @@ const COLOUR_TOKENS = [
   'primarySoft',
 ] as const
 
+// What these tests cannot observe: how colours look on a phone screen or whether a control looks
+// right to a finger; a Simulator/device walk covers visual rendering.
 const HEX = /^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i
+// WCAG 2.1 SC 1.4.11 Non-text Contrast (3:1 minimum for UI components and graphical objects).
 const NON_TEXT_CONTRAST = 3
 const BUTTON_VARIANTS: ButtonVariant[] = ['primary', 'secondary', 'plain']
 
@@ -139,7 +142,7 @@ describe('resolving a church theme', () => {
     assert.equal(colorSchemeOverride('dark'), 'dark')
   })
 
-  it('scales icon sizes with fontScale to whole points while keeping type and spacing unchanged', () => {
+  it('scales icon sizes with fontScale to whole points while keeping headerIconSize, type and spacing unchanged', () => {
     const base = resolveTheme({ church: DEFAULT_THEME, choice: 'light', scheme: null })
     const large = resolveTheme({
       church: DEFAULT_THEME,
@@ -150,6 +153,7 @@ describe('resolving a church theme', () => {
     assert.equal(large.tokens.iconSize.sm, base.tokens.iconSize.sm * 2)
     assert.equal(large.tokens.iconSize.md, base.tokens.iconSize.md * 2)
     assert.equal(large.tokens.iconSize.lg, base.tokens.iconSize.lg * 2)
+    assert.equal(large.tokens.headerIconSize, base.tokens.headerIconSize)
     assert.deepEqual(large.tokens.type, base.tokens.type)
     assert.deepEqual(large.tokens.spacing, base.tokens.spacing)
 
@@ -282,6 +286,8 @@ describe('WCAG AA and non-text contrast across all UI surfaces', () => {
 })
 
 describe('native header, navigation, and chat theme wiring', () => {
+  // The native stack header renders in UIKit/Android outside React; only a device or Simulator
+  // shows the chrome itself. This checks the options handed to React Navigation.
   it('wires native stack header style and stack background to each resolved mode', () => {
     for (const mode of ['light', 'dark'] as const) {
       const { tokens } = resolveTheme({ church: DEFAULT_THEME, choice: mode, scheme: 'light' })

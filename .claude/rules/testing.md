@@ -1,7 +1,7 @@
 # Testing
 
-Keep `pnpm test` fast, low-friction, and focused on real runtime regressions so it can run locally on every change and
-before every merge (`docs/merge-rules.md`) without making a laptop chug.
+Keep `pnpm test` fast, low-friction, and focused on real runtime regressions so it can run locally on every change
+without making a laptop chug.
 
 ## Rules
 
@@ -18,8 +18,9 @@ before every merge (`docs/merge-rules.md`) without making a laptop chug.
    wiring, worklet compilation in `chat-patch-worklets.test.ts`, and cross-package Android notification channel sync)
    stay.
 3. **Do not exhaustively test fakes or test helpers.** Keep compact conformance checks where a fake mirrors an external
-   contract (Planning Center, Expo Push, KLIPY). Avoid maintaining standalone unit suites for test-harness internals or
-   dev-only script wrappers already exercised by real CLI tests.
+   contract (Planning Center, Expo Push, KLIPY), and keep `apps/server/test/network.test.ts` as the fail-closed
+   outgoing-fetch guard for the server test isolate. Avoid maintaining standalone unit suites for trivial formatting
+   helpers already exercised by real CLI tests.
 4. **Avoid per-test filesystem, Durable Object, Jest-VM, and wall-clock churn.** Share read-only git fixtures via
    `beforeAll`/`afterAll` or `globalSetup` (never `process.once('exit')` inside worker helpers, and always clean up
    temp directories). Reset router fakes and public session state between tests so related router flows share a suite
@@ -31,5 +32,5 @@ before every merge (`docs/merge-rules.md`) without making a laptop chug.
 5. **Keep slow non-app script checks out of the default `pnpm test` loop, and keep `maxWorkers: 2` locally.**
    Repo/release/privacy script suites (`pnpm test:scripts`, `scripts/**/*.test.mjs`) run through their own script and
    stay gated in CI's parallel `tooling` job feeding `Lint, type check and test`. Keep `maxWorkers: 2` locally in
-   `vitest.config.mjs` and `apps/app/jest.config.js` so concurrent local worktrees do not starve a laptop; CI runners
-   may override via environment variables. Run `pnpm test:scripts` locally whenever changing `scripts/`.
+   `vitest.config.mjs` (which overrides to 4 in CI via `process.env.CI`) and in `apps/app/jest.config.js` so concurrent
+   local worktrees do not starve a laptop. Run `pnpm test:scripts` locally whenever changing `scripts/`.
