@@ -818,7 +818,6 @@ describe('the church-wide limit on wrong codes', () => {
       expect(await seen(await checkCode(churchId, adaAt(20), otherThan(code)))).toEqual(live)
     }
 
-    // Another church is unaffected while the first church is limited.
     const second = await sentCode()
     expect((await checkCode(second.churchId, 'ada@example.org', second.code)).status).toBe(200)
 

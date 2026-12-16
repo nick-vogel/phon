@@ -326,11 +326,26 @@ describe('native header, navigation, and chat theme wiring', () => {
     }
   })
 
-  it('grows to six lines and caps there at the default text size', () => {
-    const { chat } = resolveTheme({ church: DEFAULT_THEME, choice: 'light', scheme: null })
-    const maxHeight = chat.theme.composer?.maxHeight ?? 0
-    const lines = Math.floor((maxHeight - 22) / 22)
-    assert.equal(lines, 6, `expected 6 lines, got maxHeight ${maxHeight}`)
+  it('caps the composer at six lines at default scale and shrinks to fewer whole lines as text grows', () => {
+    // One iOS body line (22 pt) and the padding to reach the 44 pt minimum tap target (44 - 22).
+    const bodyLine = 22
+    const verticalPadding = 22
+    for (const [fontScale, expectedLines] of [
+      [1, 6],
+      [2, 3],
+      [3.1, 2],
+    ] as const) {
+      const { chat } = resolveTheme({
+        church: DEFAULT_THEME,
+        choice: 'light',
+        scheme: null,
+        fontScale,
+      })
+      const maxHeight = chat.theme.composer?.maxHeight ?? 0
+      const lineHeight = Math.ceil(bodyLine * fontScale)
+      const lines = Math.floor((maxHeight - verticalPadding) / lineHeight)
+      assert.equal(lines, expectedLines, `at fontScale ${fontScale}, maxHeight ${maxHeight}`)
+    }
   })
 
   it('never cuts the second line of the composer at any accessibility text scale', () => {
