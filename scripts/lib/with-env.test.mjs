@@ -1,19 +1,16 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import {
   childEnv,
   localEnvFile,
   localEnvSource,
-  missingNames,
   outerSpawn,
   PACKAGE_DIRS,
   PROFILES,
   profileArgv,
-  secretsDir,
-  shadowedNames,
   strayEnvFiles,
 } from './with-env.mjs'
 
@@ -25,22 +22,17 @@ import {
 
 const HOME = '/Users/someone'
 const NODE = '/opt/node/bin/node'
+const dirs = []
 
-describe('secretsDir', () => {
-  it('is ~/.config/sops/envs by default', () => {
-    expect(secretsDir({ env: {}, home: HOME })).toBe(join(HOME, '.config', 'sops', 'envs'))
-  })
-
-  it('is SOPS_ENV_DIR when it is set', () => {
-    expect(secretsDir({ env: { SOPS_ENV_DIR: '/srv/envs' }, home: HOME })).toBe('/srv/envs')
-  })
-
-  it('ignores an empty SOPS_ENV_DIR', () => {
-    expect(secretsDir({ env: { SOPS_ENV_DIR: '' }, home: HOME })).toBe(
-      join(HOME, '.config', 'sops', 'envs'),
-    )
-  })
+afterEach(() => {
+  while (dirs.length > 0) rmSync(dirs.pop(), { recursive: true, force: true })
 })
+
+function tempDir(prefix) {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  dirs.push(dir)
+  return dir
+}
 
 describe('localEnvFile', () => {
   // The package name, not the folder, so every lane worktree (phon-242, phon-eng-pipeline-54)
@@ -75,23 +67,14 @@ describe('childEnv', () => {
       dropped: [],
     })
   })
-
-  // This repo has no per-lane names, so with the SOPS file in use nothing is dropped from `.env`.
-  it('drops nothing from .env when the SOPS file is in use, since no name is per-lane', () => {
-    const dotenv = { EXPO_PUBLIC_PHON_API_URL: 'http://localhost:8787', A: '1' }
-    expect(childEnv({ env: { PATH: '/bin' }, dotenv, sopsFile: true })).toEqual({
-      env: { PATH: '/bin', EXPO_PUBLIC_PHON_API_URL: 'http://localhost:8787', A: '1' },
-      dropped: [],
-    })
-  })
 })
 
 describe('localEnvSource', () => {
   /** A checkout whose package.json names `phon`, and a secrets repo that may hold its file. */
   function setup({ withFile }) {
-    const root = mkdtempSync(join(tmpdir(), 'with-env-root-'))
+    const root = tempDir('with-env-root-')
     writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'phon' }))
-    const dir = mkdtempSync(join(tmpdir(), 'with-env-envs-'))
+    const dir = tempDir('with-env-envs-')
     if (withFile) {
       mkdirSync(join(dir, 'phon'))
       writeFileSync(join(dir, 'phon', 'local.env'), '')
@@ -186,7 +169,7 @@ describe('profileArgv', () => {
 describe('strayEnvFiles', () => {
   /** A checkout with the two package folders, each holding the named files. */
   function checkout(files) {
-    const root = mkdtempSync(join(tmpdir(), 'with-env-stray-'))
+    const root = tempDir('with-env-stray-')
     for (const dir of PACKAGE_DIRS) mkdirSync(join(root, dir), { recursive: true })
     for (const file of files) writeFileSync(join(root, file), '')
     return root
@@ -224,35 +207,6 @@ describe('strayEnvFiles', () => {
       'apps/server/wrangler.jsonc',
     ])
     expect(strayEnvFiles({ root })).toEqual([])
-  })
-
-  it('checks exactly the server and the app', () => {
-    expect(PACKAGE_DIRS).toEqual(['apps/server', 'apps/app'])
-  })
-})
-
-describe('missingNames', () => {
-  it('lists the expected names the environment lacks', () => {
-    expect(missingNames({ expected: ['A', 'B', 'C'], env: { A: '1', C: '' } })).toEqual(['B'])
-  })
-
-  // A clone with no KLIPY key still runs everything but GIF search.
-  it('counts an empty value as present', () => {
-    expect(missingNames({ expected: ['KLIPY_API_KEY'], env: { KLIPY_API_KEY: '' } })).toEqual([])
-  })
-})
-
-describe('shadowedNames', () => {
-  // A stray `.env` in Nick's checkout never wins over the SOPS file, and the wrapper says so by
-  // name when the two disagree.
-  it('names each .env value the environment no longer holds', () => {
-    expect(
-      shadowedNames({ dotenv: { A: 'old', B: 'same' }, env: { A: 'new', B: 'same' } }),
-    ).toEqual(['A'])
-  })
-
-  it('is empty with no .env', () => {
-    expect(shadowedNames({ dotenv: null, env: { A: '1' } })).toEqual([])
   })
 })
 

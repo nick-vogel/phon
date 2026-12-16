@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
 // check-rollback-target.mjs against a scratch git repository, whose `apps/server/wrangler.jsonc`
 // gains Durable Object migrations commit by commit, and a version file standing in for what
@@ -20,10 +20,14 @@ afterEach(async () => {
   dir = undefined
 })
 
-function git(...args) {
-  const result = spawnSync('git', args, { cwd: dir, encoding: 'utf8' })
+function gitIn(cwd, ...args) {
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8' })
   if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`)
   return result.stdout.trim()
+}
+
+function git(...args) {
+  return gitIn(dir, ...args)
 }
 
 /** The Worker's configuration with these migrations, commented as wrangler.jsonc is. */
@@ -41,21 +45,44 @@ function config(migrations, extra = {}) {
   ].join('\n')
 }
 
+async function commitConfigIn(cwd, text, message) {
+  await writeFile(join(cwd, CONFIG), `${text}\n`)
+  gitIn(cwd, 'add', CONFIG)
+  gitIn(cwd, 'commit', '-q', '-m', message)
+  return gitIn(cwd, 'rev-parse', 'HEAD')
+}
+
 /** Commits this configuration and answers the commit's SHA. */
-async function commitConfig(text, message) {
-  await writeFile(join(dir, CONFIG), `${text}\n`)
-  git('add', CONFIG)
-  git('commit', '-q', '-m', message)
-  return git('rev-parse', 'HEAD')
+function commitConfig(text, message) {
+  return commitConfigIn(dir, text, message)
+}
+
+async function initScratch() {
+  const repo = await mkdtemp(join(tmpdir(), 'rollback-target-'))
+  await mkdir(join(repo, 'apps/server'), { recursive: true })
+  gitIn(repo, 'init', '-q', '-b', 'main')
+  gitIn(repo, 'config', 'user.name', 'Maintainer')
+  gitIn(repo, 'config', 'user.email', 'maintainer@users.noreply.github.com')
+  return repo
 }
 
 /** An empty scratch repository with a folder for the Worker's configuration. */
 async function scratch() {
-  dir = await mkdtemp(join(tmpdir(), 'rollback-target-'))
-  await mkdir(join(dir, 'apps/server'), { recursive: true })
-  git('init', '-q', '-b', 'main')
-  git('config', 'user.name', 'Maintainer')
-  git('config', 'user.email', 'maintainer@users.noreply.github.com')
+  dir = await initScratch()
+}
+
+async function initHistory() {
+  const repo = await initScratch()
+  await commitConfigIn(repo, config(V1), 'Migration v1')
+  return {
+    repo,
+    beforeV2: await commitConfigIn(
+      repo,
+      config(V1, { compatibility_date: '2026-11-12' }),
+      'No migration',
+    ),
+    v2: await commitConfigIn(repo, config(V2), 'Migration v2'),
+  }
 }
 
 /**
@@ -63,44 +90,51 @@ async function scratch() {
  * v2. Answers the SHAs of the last two. The working tree holds v2.
  */
 async function history() {
-  await scratch()
-  await commitConfig(config(V1), 'Migration v1')
-  return {
-    beforeV2: await commitConfig(config(V1, { compatibility_date: '2026-11-12' }), 'No migration'),
-    v2: await commitConfig(config(V2), 'Migration v2'),
-  }
+  const created = await initHistory()
+  dir = created.repo
+  return { beforeV2: created.beforeV2, v2: created.v2 }
 }
 
 /** Writes the version file wrangler would print for a version with these annotations. */
-async function versionFile(annotations, id = VERSION_ID) {
-  const path = join(dir, 'version.json')
+async function versionFile(annotations, id = VERSION_ID, cwd = dir) {
+  const path = join(cwd, 'version.json')
   const version = { id, number: 7, metadata: { created_on: '2026-12-06T12:00:00Z' }, annotations }
   await writeFile(path, JSON.stringify(version, null, 2))
   return path
 }
 
 /** A version that a release deployed from this commit: its tag is the commit SHA. */
-function released(sha) {
-  return versionFile({ 'workers/tag': sha, 'workers/message': 'server-2026-12-06.1' })
+function released(sha, cwd = dir) {
+  return versionFile(
+    { 'workers/tag': sha, 'workers/message': 'server-2026-12-06.1' },
+    VERSION_ID,
+    cwd,
+  )
 }
 
-function check(file, { id = VERSION_ID, config: path = CONFIG } = {}) {
-  return run(['--version-id', id, '--version-file', file, '--config', path])
+function check(file, { id = VERSION_ID, config: path = CONFIG, cwd = dir } = {}) {
+  return run(['--version-id', id, '--version-file', file, '--config', path], cwd)
 }
 
-function run(args) {
-  return spawnSync('node', [SCRIPT, ...args], { cwd: dir, encoding: 'utf8' })
+function run(args, cwd = dir) {
+  return spawnSync('node', [SCRIPT, ...args], { cwd, encoding: 'utf8' })
 }
 
 describe('the rollback target check', () => {
-  it('refuses a version deployed before the newest migration, naming the migration and the commit', async () => {
-    const { beforeV2 } = await history()
+  let shared
+  beforeAll(async () => {
+    shared = await initHistory()
+  })
+  afterAll(async () => {
+    if (shared?.repo) await rm(shared.repo, { recursive: true, force: true })
+  })
 
-    const result = check(await released(beforeV2))
+  it('refuses a version deployed before the newest migration, naming the migration and the commit', async () => {
+    const result = check(await released(shared.beforeV2, shared.repo), { cwd: shared.repo })
 
     expect(result.status).toBe(1)
     expect(result.stderr).toContain('v2')
-    expect(result.stderr).toContain(beforeV2)
+    expect(result.stderr).toContain(shared.beforeV2)
     expect(result.stdout).toBe('')
   })
 
@@ -128,12 +162,10 @@ describe('the rollback target check', () => {
   })
 
   it('allows the version the newest migration arrived with, and prints its commit', async () => {
-    const { v2 } = await history()
-
-    const result = check(await released(v2))
+    const result = check(await released(shared.v2, shared.repo), { cwd: shared.repo })
 
     expect(result.status).toBe(0)
-    expect(result.stdout.trim()).toBe(v2)
+    expect(result.stdout.trim()).toBe(shared.v2)
   })
 
   it('allows a version after the newest migration', async () => {
@@ -168,9 +200,9 @@ describe('the rollback target check', () => {
   ])(
     'refuses a version with %s, since nothing names its migrations',
     async (_case, annotations) => {
-      await history()
-
-      const result = check(await versionFile(annotations))
+      const result = check(await versionFile(annotations, VERSION_ID, shared.repo), {
+        cwd: shared.repo,
+      })
 
       expect(result.status).toBe(1)
       expect(result.stderr).toContain(`version ${VERSION_ID} carries no commit SHA as its tag`)
@@ -178,10 +210,9 @@ describe('the rollback target check', () => {
   )
 
   it('refuses a version whose commit git does not know', async () => {
-    await history()
     const unknown = 'f'.repeat(40)
 
-    const result = check(await released(unknown))
+    const result = check(await released(unknown, shared.repo), { cwd: shared.repo })
 
     expect(result.status).toBe(1)
     expect(result.stderr).toContain(`names commit ${unknown}, which git does not know`)
@@ -238,21 +269,23 @@ describe('the rollback target check', () => {
   })
 
   it('refuses a version file for another version', async () => {
-    const { v2 } = await history()
-    const file = await versionFile({ 'workers/tag': v2 }, '00000000-0000-4000-8000-000000000000')
+    const file = await versionFile(
+      { 'workers/tag': shared.v2 },
+      '00000000-0000-4000-8000-000000000000',
+      shared.repo,
+    )
 
-    const result = check(file)
+    const result = check(file, { cwd: shared.repo })
 
     expect(result.status).toBe(2)
     expect(result.stderr).toContain(VERSION_ID)
   })
 
   it('refuses a version file that is not JSON', async () => {
-    await history()
-    const file = join(dir, 'version.json')
+    const file = join(shared.repo, 'version.json')
     await writeFile(file, 'Version not found\n')
 
-    const result = check(file)
+    const result = check(file, { cwd: shared.repo })
 
     expect(result.status).toBe(2)
     expect(result.stderr).toContain(file)
@@ -260,9 +293,10 @@ describe('the rollback target check', () => {
   })
 
   it('exits 2 naming the config when it cannot read it', async () => {
-    const { v2 } = await history()
-
-    const result = check(await released(v2), { config: 'apps/server/missing.jsonc' })
+    const result = check(await released(shared.v2, shared.repo), {
+      config: 'apps/server/missing.jsonc',
+      cwd: shared.repo,
+    })
 
     expect(result.status).toBe(2)
     expect(result.stderr).toContain('check-rollback-target: apps/server/missing.jsonc')
@@ -270,9 +304,10 @@ describe('the rollback target check', () => {
   })
 
   it('refuses to run without a version ID, a version file and a config', async () => {
-    const { v2 } = await history()
-
-    const result = run(['--version-file', await released(v2), '--config', CONFIG])
+    const result = run(
+      ['--version-file', await released(shared.v2, shared.repo), '--config', CONFIG],
+      shared.repo,
+    )
 
     expect(result.status).toBe(2)
     expect(result.stderr).toContain('--version-id')

@@ -38,8 +38,8 @@ jobs:
           count=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&head=$GITHUB_REPOSITORY_OWNER:$GITHUB_REF_NAME" --jq length) || count=0
           if [ "$count" -gt 0 ]; then echo "exists=true" >> "$GITHUB_OUTPUT"; else echo "exists=false" >> "$GITHUB_OUTPUT"; fi
 
-  check:
-    name: Lint, type check and test
+  tooling:
+    name: Lint, type check and scripts
     needs: [open-pr]
     # open-pr is skipped on pull_request, and a skipped need skips its dependents by default.
     if: ${{ !cancelled() && !failure() && needs.open-pr.outputs.exists != 'true' }}
@@ -58,4 +58,62 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck
-      - run: pnpm test
+      - run: pnpm test:scripts
+
+  test-app:
+    name: App tests
+    needs: [open-pr]
+    if: ${{ !cancelled() && !failure() && needs.open-pr.outputs.exists != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: apps/app/.jest-cache
+          key: jest-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'apps/app/jest.config.js', 'apps/app/babel.config.js') }}
+          restore-keys: |
+            jest-${{ runner.os }}-
+      - run: pnpm --filter @phon/app test
+
+  test-server:
+    name: Server tests
+    needs: [open-pr]
+    if: ${{ !cancelled() && !failure() && needs.open-pr.outputs.exists != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @phon/server test
+
+  check:
+    name: Lint, type check and test
+    needs: [open-pr, tooling, test-app, test-server]
+    if: ${{ always() && !cancelled() && needs.open-pr.outputs.exists != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require all checks to pass
+        run: |
+          for result in "${{ needs.tooling.result }}" "${{ needs.test-app.result }}" "${{ needs.test-server.result }}"; do
+            if [ "$result" != "success" ]; then
+              echo "::error::A required check did not succeed ($result)"
+              exit 1
+            fi
+          done

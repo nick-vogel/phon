@@ -6,10 +6,8 @@ import { describe, expect, it } from 'vitest'
 import {
   auditLocalEnv,
   exampleNames,
-  expectedNames,
   formatAudit,
   interpretChild,
-  PER_LANE_NAMES,
   scrubbedEnv,
 } from './local-env.mjs'
 
@@ -38,30 +36,9 @@ describe('exampleNames', () => {
     expect(exampleNames('\n# ---- Database ----\nnot a line\nA=1\n')).toEqual(['A'])
   })
 
-  // Anti-vacuity: the real file has to yield the names the app reads, or every
-  // check below passes against an empty list.
-  it('finds the secrets in the real .env.example', () => {
-    expect(exampleNames(EXAMPLE)).toEqual([
-      'PCO_CLIENT_ID',
-      'PCO_CLIENT_SECRET',
-      'EMAIL_HASH_KEY',
-      'KLIPY_API_KEY',
-      'EXPO_PUBLIC_PHON_API_URL',
-    ])
-  })
-})
-
-describe('expectedNames', () => {
-  // This repo has no per-lane names: each worktree's `wrangler dev` keeps its
-  // Durable Object state in that worktree's own `.wrangler/`.
-  it('has no per-lane names', () => {
-    expect(PER_LANE_NAMES).toEqual([])
-  })
-
-  // The Worker's secrets and the app's setting come from one file, so a
-  // local.env without the app's setting fails the check like a missing secret.
-  it("expects the server's secrets and the app's setting alike", () => {
-    expect(expectedNames(EXAMPLE)).toEqual(exampleNames(EXAMPLE))
+  // Anti-vacuity: the real file has to yield names, or every check below passes against an empty list.
+  it('finds names in the real .env.example', () => {
+    expect(exampleNames(EXAMPLE).length).toBeGreaterThan(0)
   })
 })
 
@@ -155,14 +132,9 @@ describe('the scripts that need values run through the env wrapper', () => {
   // bare too. The contrast with the dev scripts is what makes this a rule
   // rather than a snapshot.
   it('wraps the dev scripts and leaves the CI and build scripts bare', () => {
-    expect(['dev:server', 'dev:app', 'lint', 'typecheck', 'test', 'build'].map(wrapped)).toEqual([
-      true,
-      true,
-      false,
-      false,
-      false,
-      false,
-    ])
+    expect(
+      ['dev:server', 'dev:app', 'lint', 'typecheck', 'test', 'test:scripts', 'build'].map(wrapped),
+    ).toEqual([true, true, false, false, false, false, false])
   })
 })
 

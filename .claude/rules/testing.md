@@ -1,0 +1,31 @@
+# Testing
+
+Keep `pnpm test` fast, low-friction, and focused on real runtime regressions so it can run locally on every change and
+before every merge (`docs/merge-rules.md`) without making a laptop chug.
+
+## Rules
+
+1. **Test behavior at the cheapest honest seam.** Unit-test pure logic, parsing, formatting, validation, caching, and
+   state transitions in-process (`node --test`). Reserve Miniflare/Durable Object tests (`apps/server`) and Expo Router
+   Jest tests (`apps/app/test/router`) for thin integration rings covering real Worker/DO storage, auth/isolation,
+   WebSocket/push wiring, and real screen/router navigation. Keep security, tenant-isolation, child-safety, and
+   preview-config invariants tested against the real bindings.
+2. **Do not test prose, hex colours, or style property values.** Do not assert exact English sentences, JSX reading
+   order, raw hex literals, exact contrast ratios, pixel sizes, or verbatim mirrors of exported colour/config objects.
+   Structural guards that catch real regressions (such as token-only colour enforcement in `colour-literals.test.ts`,
+   WCAG AA contrast sweeps, dark-mode native header wiring, worklet compilation in `chat-patch-worklets.test.ts`, and
+   cross-package Android notification channel sync) are fine.
+3. **Do not exhaustively test fakes or test helpers.** Keep compact conformance checks where a fake mirrors an external
+   contract (Planning Center, Expo Push, KLIPY). Avoid maintaining standalone unit suites for test-harness internals or
+   dev-only script wrappers already exercised by real CLI tests.
+4. **Avoid per-test filesystem, Durable Object, Jest-VM, and wall-clock churn.** Share read-only git fixtures via
+   `beforeAll`/`afterAll` or `globalSetup` (never `process.once('exit')` inside worker helpers, and always clean up
+   temp directories). Reset router fakes and app module singletons between tests so related router flows share a suite
+   instead of booting a new Jest VM per test. Consolidate `it.each` validation tables onto shared seeded churches,
+   inject deterministic clocks/waiters instead of sleeping on wall-clock timeouts (`Retry-After`, rate-limit windows),
+   and never shrink real async settle or negative-assertion windows to margins that flake under saturated CI runners.
+5. **Keep slow non-app script checks out of the default `pnpm test` loop, and keep `maxWorkers: 2` locally.**
+   Repo/release/privacy script suites (`pnpm test:scripts`, `scripts/**/*.test.mjs`) run through their own script and
+   stay gated in CI's parallel `tooling` job feeding `Lint, type check and test`. Keep `maxWorkers: 2` locally in
+   `vitest.config.mjs` and `apps/app/jest.config.js` so concurrent local worktrees do not starve a laptop; CI runners
+   may override via environment variables. Run `pnpm test:scripts` locally whenever changing `scripts/`.
