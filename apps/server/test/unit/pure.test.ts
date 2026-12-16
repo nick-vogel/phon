@@ -9,8 +9,6 @@ import {
 import { callerKey } from '../../src/caller-limits.ts'
 import { readFlag } from '../../src/flags.ts'
 
-// Pure server rules (`callerKey`, `readFlag`, `app-version`) tested directly in Node without Miniflare.
-
 describe('callerKey', () => {
   it('distinguishes distinct IPv4 addresses and normalizes IPv4-mapped IPv6 addresses to IPv4', () => {
     assert.notEqual(callerKey('203.0.113.7'), callerKey('203.0.113.8'))

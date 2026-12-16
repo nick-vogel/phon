@@ -326,10 +326,11 @@ describe('native header, navigation, and chat theme wiring', () => {
     }
   })
 
-  it('grows to at least six lines at the default text size', () => {
+  it('grows to six lines and caps there at the default text size', () => {
     const { chat } = resolveTheme({ church: DEFAULT_THEME, choice: 'light', scheme: null })
     const maxHeight = chat.theme.composer?.maxHeight ?? 0
-    assert.ok(maxHeight >= 22 + 6 * 22, `expected 6 lines, got maxHeight ${maxHeight}`)
+    const lines = Math.floor((maxHeight - 22) / 22)
+    assert.equal(lines, 6, `expected 6 lines, got maxHeight ${maxHeight}`)
   })
 
   it('never cuts the second line of the composer at any accessibility text scale', () => {
