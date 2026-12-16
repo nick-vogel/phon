@@ -326,7 +326,7 @@ describe('native header, navigation, and chat theme wiring', () => {
     }
   })
 
-  it('caps the composer at six lines at default scale and shrinks to fewer whole lines as text grows', () => {
+  it('caps the composer at six lines at default scale and shrinks to fewer whole lines as text grows in both modes', () => {
     // One iOS body line (22 pt) and the padding to reach the 44 pt minimum tap target (44 - 22).
     const bodyLine = 22
     const verticalPadding = 22
@@ -341,14 +341,23 @@ describe('native header, navigation, and chat theme wiring', () => {
         scheme: null,
         fontScale,
       })
-      const maxHeight = chat.theme.composer?.maxHeight ?? 0
       const lineHeight = Math.ceil(bodyLine * fontScale)
-      const lines = Math.floor((maxHeight - verticalPadding) / lineHeight)
-      assert.equal(lines, expectedLines, `at fontScale ${fontScale}, maxHeight ${maxHeight}`)
+      for (const [label, theme] of [
+        ['light', chat.theme],
+        ['dark', chat.darkTheme],
+      ] as const) {
+        const maxHeight = theme.composer?.maxHeight ?? 0
+        const lines = Math.floor((maxHeight - verticalPadding) / lineHeight)
+        assert.equal(
+          lines,
+          expectedLines,
+          `${label} at fontScale ${fontScale}, maxHeight ${maxHeight}`,
+        )
+      }
     }
   })
 
-  it('never cuts the second line of the composer at any accessibility text scale', () => {
+  it('never cuts the second line of the composer at any accessibility text scale in both modes', () => {
     for (let step = 0; step <= 25; step += 1) {
       const fontScale = 1 + step / 10
       const { chat } = resolveTheme({
@@ -357,8 +366,16 @@ describe('native header, navigation, and chat theme wiring', () => {
         scheme: null,
         fontScale,
       })
-      const maxHeight = chat.theme.composer?.maxHeight ?? 0
-      assert.ok(maxHeight >= 22 + 2 * Math.ceil(22 * fontScale), `at font scale ${fontScale}`)
+      for (const [label, theme] of [
+        ['light', chat.theme],
+        ['dark', chat.darkTheme],
+      ] as const) {
+        const maxHeight = theme.composer?.maxHeight ?? 0
+        assert.ok(
+          maxHeight >= 22 + 2 * Math.ceil(22 * fontScale),
+          `${label} at font scale ${fontScale}`,
+        )
+      }
     }
   })
 })
