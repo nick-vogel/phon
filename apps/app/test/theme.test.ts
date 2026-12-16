@@ -312,6 +312,7 @@ describe('native header, navigation, and chat theme wiring', () => {
       [light.chat.darkTheme, dark.tokens],
     ] as const) {
       assert.equal(theme.colors?.outgoingBubble, tokens.primary)
+      assert.equal(theme.colors?.outgoingText, tokens.primaryForeground)
       assert.equal(theme.colors?.background, tokens.background)
       assert.equal(theme.colors?.dayPillBackground, tokens.background)
       assert.equal(theme.colors?.dayPillText, tokens.mutedForeground)
@@ -323,6 +324,12 @@ describe('native header, navigation, and chat theme wiring', () => {
       assert.equal(theme.colors?.inputText, tokens.foreground)
       assert.equal(theme.colors?.placeholder, tokens.mutedForeground)
     }
+  })
+
+  it('grows to at least six lines at the default text size', () => {
+    const { chat } = resolveTheme({ church: DEFAULT_THEME, choice: 'light', scheme: null })
+    const maxHeight = chat.theme.composer?.maxHeight ?? 0
+    assert.ok(maxHeight >= 22 + 6 * 22, `expected 6 lines, got maxHeight ${maxHeight}`)
   })
 
   it('never cuts the second line of the composer at any accessibility text scale', () => {

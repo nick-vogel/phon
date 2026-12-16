@@ -22,6 +22,8 @@ import {
 // Real gesture timing, haptics, VoiceOver/TalkBack rotors, and reaction-flight animations are
 // covered in the Simulator walk on a development build.
 
+// The haptic the reaction bar plays as it opens, once per open. Phon installs no `expo-haptics`,
+// so the chat library plays none on a phone; this stands in for it so a test can count the opens.
 const mockHaptics = {
   impactAsync: jest.fn(async () => {}),
   ImpactFeedbackStyle: { Medium: 'medium' },

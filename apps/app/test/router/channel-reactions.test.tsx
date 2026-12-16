@@ -8,7 +8,11 @@ import { answerServer } from './fakes'
 import { startApp } from './start-app'
 
 // What these tests cannot observe, and the Simulator walk that covers them: see `startApp` and
-// `chat-layout.ts`.
+// `chat-layout.ts`. Nor can they measure layout, so pill-row alignment and wrapping, emoji and
+// count sizing at the largest accessibility text size, the pressed colour a finger sees, the
+// reactors sheet's look and placement, long-press timing, the Android back gesture, VoiceOver and
+// TalkBack reading the pills or listing the pill's action in their own menus, and VoiceOver's
+// escape gesture are for the Simulator walk. They observe the accessibility tree and Modal props.
 
 const MEMBER: Member = {
   personId: 'person-1',

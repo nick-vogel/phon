@@ -130,7 +130,6 @@ describe('every script that spawns a child runs in its own checkout first', () =
     expect(firstSpawnIndex("import { readFileSync } from 'node:fs'\nre.exec(s)")).toBe(-1)
   })
 
-  // Every spelling the previous version missed, pinned (including dynamic import and require).
   it('sees a spawn however the module was brought in', () => {
     const spellings = [
       "import { execSync } from 'node:child_process'\nexecSync('ls')",

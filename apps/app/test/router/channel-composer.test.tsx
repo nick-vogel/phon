@@ -5,7 +5,11 @@ import { markUrgentSetupSeen } from '../../src/urgent-setup'
 import { answerServer } from './fakes'
 import { startApp } from './start-app'
 
-// What these tests cannot observe, and the Simulator walk that covers them: see `startApp`.
+// What these tests cannot observe, and the Simulator walk that covers them: see `startApp`. Nor
+// can they measure layout, so whether the composer field stays centred as the person types and
+// whether a tap on the disabled Send circle reaches nothing on a phone are for the Simulator walk
+// too. They observe the button's state as the accessibility tree reports it to VoiceOver and
+// TalkBack.
 
 const MEMBER: Member = {
   personId: 'person-1',

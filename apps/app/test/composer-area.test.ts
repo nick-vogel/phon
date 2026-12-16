@@ -12,11 +12,17 @@ describe('what sits in the composer area', () => {
         canMarkUrgent: true,
       })
       assert.equal(area.kind, 'oversight')
-      if (area.kind === 'oversight') assert.ok(area.reason.length > 0)
+      if (area.kind === 'oversight') assert.match(area.reason, /other admins can see/i)
     }
   })
 
-  it('shows a read-only reason and offers no compose controls when the member cannot post', () => {
+  it('shows a read-only reason distinct from oversight and offers no compose controls when the member cannot post', () => {
+    const oversight = composerArea({
+      overseeing: true,
+      readOnly: true,
+      leadsTeam: true,
+      canMarkUrgent: true,
+    })
     const area = composerArea({
       overseeing: false,
       readOnly: true,
@@ -24,7 +30,10 @@ describe('what sits in the composer area', () => {
       canMarkUrgent: true,
     })
     assert.equal(area.kind, 'read-only')
-    if (area.kind === 'read-only') assert.ok(area.reason.length > 0)
+    if (area.kind === 'read-only' && oversight.kind === 'oversight') {
+      assert.notEqual(area.reason, oversight.reason)
+      assert.match(area.reason, /post here/i)
+    }
   })
 
   it('offers the team announcement only to a team leader and urgent only where the role may', () => {

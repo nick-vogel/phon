@@ -32,8 +32,8 @@ export default defineConfig({
     setupFiles: ['./test/support/setup.ts'],
     // WebSockets to Durable Objects are not supported with per-file storage isolation (the
     // integration's known issues), so the files share one runtime. Each test seeds its own church
-    // or shares a read-only fixture with unique tokens, and `setup.ts` clears the shared registry
-    // and caches after every test.
+    // or shares a seeded church fixture with unique tokens, and `setup.ts` clears the shared
+    // registry and caches after every test.
     maxWorkers: 1,
     isolate: false,
   },
