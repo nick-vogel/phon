@@ -14,8 +14,9 @@ describe('the link rewrite', () => {
     assert.equal(redirectSystemPath({ path: CONNECT_RETURN, initial: true }), '/sign-in')
   })
 
-  it('sends a cold start on the sign-in return link to the sign-in screen', () => {
+  it('sends a cold start on the sign-in return link or email sign-in link to the sign-in screen', () => {
     assert.equal(redirectSystemPath({ path: SIGN_IN_RETURN, initial: true }), '/sign-in')
+    assert.equal(redirectSystemPath({ path: 'phon://email-sign-in', initial: true }), '/sign-in')
   })
 
   it('leaves the router in place when an auth session return link reaches the running app', () => {

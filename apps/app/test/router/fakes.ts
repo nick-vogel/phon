@@ -46,6 +46,11 @@ export function storeSession(token: string): void {
   mockSecureStore.set(SESSION_STORAGE_KEY, token)
 }
 
+/** Marks the first-run urgent setup screen as already seen on the fake device. */
+export function storeUrgentSetupSeen(): void {
+  mockSecureStore.set('phon.urgent-setup-seen', 'seen')
+}
+
 jest.mock('../../src/push', () => ({
   keepRegisteredForPush: () => () => {},
   registerForPush: async () => {},
@@ -185,3 +190,14 @@ jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons?: Alert
   mockAlertAnswer = null
   buttons?.find((button) => button.text === answer)?.onPress?.()
 })
+
+/** Resets all router test fakes between tests so multiple flows can share a Jest suite. */
+export function resetFakes(): void {
+  mockSecureStore.clear()
+  serverAnswers.clear()
+  serverRequests.length = 0
+  urlListeners.clear()
+  mockPlanningCenterAnswer = 'cancel'
+  mockAlertAnswer = null
+  ;(globalThis.fetch as jest.Mock).mockClear()
+}

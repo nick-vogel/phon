@@ -1,9 +1,11 @@
 import type { ChannelHistory, ChannelList, Member, Message } from '@phon/api-types'
 import { act, fireEvent, screen, waitFor } from 'expo-router/testing-library'
 import type { SharedValue } from 'react-native-reanimated'
-import { answerServer, storeSession } from './fakes'
-import type { HostElement } from './reading-order'
+import { installChannelSocket } from './channel-socket'
+import { answerServer, storeSession, storeUrgentSetupSeen } from './fakes'
 import { startApp } from './start-app'
+
+export type HostElement = NonNullable<typeof screen.root>
 
 /**
  * A channel showing one message from someone else, and the gestures on its bubble, for the router
@@ -99,30 +101,6 @@ export function photoFromGrace(): Message {
 }
 
 /**
- * The channel's WebSocket: it opens at once and sends no frame. The screen reads the history once
- * the socket is open, and the history is all these tests show.
- */
-class SocketThatOpens {
-  static readonly CONNECTING = 0
-  static readonly OPEN = 1
-  readyState = SocketThatOpens.CONNECTING
-  onopen: (() => void) | null = null
-  onmessage = null
-  onclose = null
-  constructor() {
-    setTimeout(() => {
-      this.readyState = SocketThatOpens.OPEN
-      this.onopen?.()
-    }, 0)
-  }
-  send() {}
-  close() {}
-}
-
-/** The urgent setup asks once, and the fake device keeps the answer for the file's later tests. */
-let urgentSetupAnswered = false
-
-/**
  * Starts the app and opens the Welcome channel on a history of one message, as a member, or as
  * an admin reading it by oversight. Gesture test IDs find the last bubble that registered them,
  * so the channel shows one message.
@@ -131,7 +109,7 @@ export async function openChannelShowing(
   message: Message,
   { overseeing = false }: { overseeing?: boolean } = {},
 ): Promise<void> {
-  globalThis.WebSocket = SocketThatOpens as unknown as typeof WebSocket
+  installChannelSocket()
   const me: Member = {
     personId: 'person-1',
     name: 'Ada Example',
@@ -156,16 +134,13 @@ export async function openChannelShowing(
   }
   const history: ChannelHistory = { messages: [message], authors: [GRACE] }
   storeSession('test-session')
+  storeUrgentSetupSeen()
   answerServer('GET', '/me/oversight-notice', { status: 200, body: { seen: true } })
   answerServer('GET', '/me', { status: 200, body: me })
   answerServer('GET', '/channels', { status: 200, body: channels })
   answerServer('GET', `/channels/${CHANNEL_ID}/messages`, { status: 200, body: history })
   answerServer('GET', `/channels/${CHANNEL_ID}/people`, { status: 200, body: { people: [] } })
   await startApp({ initialUrl: '/' })
-  if (!urgentSetupAnswered) {
-    await fireEvent.press(await screen.findByRole('button', { name: 'Done' }))
-    urgentSetupAnswered = true
-  }
   await fireEvent.press(await screen.findByText('Welcome'))
   await layOutTheMessageList()
 }

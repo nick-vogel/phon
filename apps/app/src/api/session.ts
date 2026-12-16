@@ -79,3 +79,9 @@ export function authorizationHeader(): Record<string, string> {
   const token = bearerToken()
   return token === null ? {} : { Authorization: `Bearer ${token}` }
 }
+
+/** Resets the in-memory session store to an unread cold start, for tests. */
+export function resetSessionForTests(): void {
+  loading = null
+  set({ loaded: false, token: null })
+}

@@ -5,3 +5,12 @@
 jest.mock('react-native-keyboard-controller', () =>
   require('react-native-keyboard-controller/jest'),
 )
+
+// Gesture Handler registers a gesture under its test ID only when it sees it runs under Jest,
+// which it reads as `globalThis` owning a `process` property (3.3.0, `lib/module/utils.js`, the
+// build the chat library loads). Under Node 26 the test environment's global answers no to every
+// own-property check, so it never sees it and a test could find no gesture.
+jest.mock('react-native-gesture-handler/lib/module/utils', () => ({
+  ...jest.requireActual('react-native-gesture-handler/lib/module/utils'),
+  isTestEnv: () => true,
+}))
