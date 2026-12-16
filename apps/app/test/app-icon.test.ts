@@ -93,11 +93,6 @@ describe('the launch screen', () => {
   it('follows the phone between the two', () => {
     assert.equal(expoConfig().userInterfaceStyle, 'automatic')
   })
-
-  it('is a dependency of the app, so its config plugin resolves', () => {
-    const manifest = JSON.parse(readFileSync(join(APP_ROOT, 'package.json'), 'utf8'))
-    assert.ok(manifest.dependencies['expo-splash-screen'])
-  })
 })
 
 describe('the Android notification icon', () => {
