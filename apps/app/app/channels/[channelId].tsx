@@ -458,7 +458,7 @@ export default function ChannelScreen() {
       <Send
         {...props}
         // Always shown, so the field keeps its place (phon#5). The library (7.2.0) then disables it
-        // with nothing to send, as `test/router/send-button.test.tsx` checks.
+        // with nothing to send, as `test/router/channel-composer.test.tsx` checks.
         isSendButtonAlwaysVisible
         sendButtonProps={sendButtonProps}
         onSend={(message, shouldResetInputToolbar) => {

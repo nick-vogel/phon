@@ -79,7 +79,7 @@ jobs:
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: apps/app/.jest-cache
-          key: jest-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'apps/app/jest.config.js', 'apps/app/babel.config.js') }}
+          key: jest-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'apps/app/jest.config.js') }}
           restore-keys: |
             jest-${{ runner.os }}-
       - run: pnpm --filter @phon/app test

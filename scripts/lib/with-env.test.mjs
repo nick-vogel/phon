@@ -86,6 +86,15 @@ describe('childEnv', () => {
       dropped: [],
     })
   })
+
+  // This repo has no per-lane names, so with the SOPS file in use nothing is dropped from `.env`.
+  it('drops nothing from .env when the SOPS file is in use, since no name is per-lane', () => {
+    const dotenv = { EXPO_PUBLIC_PHON_API_URL: 'http://localhost:8787', A: '1' }
+    expect(childEnv({ env: { PATH: '/bin' }, dotenv, sopsFile: true })).toEqual({
+      env: { PATH: '/bin', EXPO_PUBLIC_PHON_API_URL: 'http://localhost:8787', A: '1' },
+      dropped: [],
+    })
+  })
 })
 
 describe('localEnvSource', () => {

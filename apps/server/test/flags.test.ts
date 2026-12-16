@@ -19,15 +19,19 @@ describe('sending flags to the app on GET /me', () => {
     expect((await readMe(churchId, 'ben')).flags).toEqual({ ops_gif_search: false })
   })
 
-  // A flip is a commit (eng-pipeline#87): the var is a JSON boolean in wrangler.jsonc, so text
-  // set outside git, such as a dashboard variable, turns nothing on.
-  it('sends the registry default when the var is not a JSON boolean', async () => {
+  // A flip is a commit (eng-pipeline#87): the var is a JSON boolean in wrangler.jsonc, so a
+  // missing var or text set outside git, such as a dashboard variable, turns nothing on.
+  it('sends the registry default when the var is missing or not a JSON boolean', async () => {
     const { churchId } = await seedChurch({
       people: [{ personId: 'ben', name: 'Ben Okafor' }],
       channels: [],
     })
 
-    setFlagVar('ops_gif_search', 'true')
-    expect((await readMe(churchId, 'ben')).flags).toEqual({ ops_gif_search: false })
+    for (const value of [undefined, 'true']) {
+      setFlagVar('ops_gif_search', value)
+      expect((await readMe(churchId, 'ben')).flags, String(value)).toEqual({
+        ops_gif_search: false,
+      })
+    }
   })
 })

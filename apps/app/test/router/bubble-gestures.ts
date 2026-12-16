@@ -13,8 +13,8 @@ export type HostElement = NonNullable<typeof screen.root>
  * A channel showing one message from someone else, and the gestures on its bubble, for the router
  * tests of the bubble's double tap and long press.
  *
- * A test file that uses them also mocks Gesture Handler's `isTestEnv`, in its own file so that
- * Jest hoists the mock above every import (see `double-tap.test.tsx`).
+ * Gesture Handler's `isTestEnv` is mocked once in `native-modules.ts` before any test imports
+ * load the gesture modules.
  */
 
 // The chat library loads Gesture Handler's compiled build (`lib/module`), and the package's

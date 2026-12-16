@@ -2,7 +2,11 @@ import { fetch as expoFetch } from 'expo/fetch'
 import { File } from 'expo-file-system'
 import { APP_VERSION } from './fakes'
 
-// Image download (`expo-file-system`) and photo upload (`expo/fetch`) version header + 426 latch.
+// A posted image downloads through `expo-file-system`, and a photo upload goes through `expo/fetch`
+// rather than global `fetch`, so these tests answer both modules directly (failing as
+// expo-file-system 58 fails a 426 on iOS, and answering 426 on upload).
+// What these tests cannot observe: a real download or a real multipart upload, which the Simulator
+// walk (including phon#13) covers.
 // Each test runs in `jest.isolateModules` so `update-required.ts` keeps its production one-way
 // latch with no test-only reset hook in shipped code.
 

@@ -4,8 +4,8 @@ import type { ColourTokens } from '../theme/theme.ts'
  * The tokens the one-time screens, the GIF picker and the mention list draw their text and glyphs
  * with, each on the surface it sits on. The screens read those colours only from here, so the
  * contrast test in `test/theme.test.ts` checks every pair they actually draw, in both modes. Their
- * buttons and the GIF search field draw from `control-colours.ts`, which
- * `test/control-colours.test.ts` checks.
+ * buttons and the GIF search field draw from `control-colours.ts`, which `test/theme.test.ts`
+ * checks as well.
  */
 
 /** The oversight notice, urgent setup and Connect: titles, paragraphs, notes and failure lines. */
