@@ -1,7 +1,6 @@
 import { env } from 'cloudflare:workers'
 import type { ChannelList, GroupTypeList, Member, Role, SignInSession } from '@phon/api-types'
 import { describe, expect, it } from 'vitest'
-import { setPlanningCenterWaitForTests } from '../src/planning-center.ts'
 import { syncChurch } from '../src/roster-sync.ts'
 import {
   acceptSocket,
@@ -25,6 +24,7 @@ import { network } from './support/network.ts'
 import { birthdateFor } from './support/people.ts'
 import {
   fakePlanningCenter,
+  fastForwardSecondWaits,
   newOrganizationId,
   PLANNING_CENTER,
 } from './support/planning-center.ts'
@@ -488,31 +488,32 @@ describe('small group sync', () => {
   })
 
   it("reads Groups with the sync account's token only, and waits out a 429 on a Groups call", async () => {
-    const waited: number[] = []
-    setPlanningCenterWaitForTests(async (seconds) => {
-      waited.push(seconds)
-    })
-    const { churchId, groups, planningCenter } = await groupChurch()
-    await runScheduled()
-    await enable(churchId, '21')
-    groups.throttle('/groups/v2/groups/301/memberships', ['1'])
+    const waits = fastForwardSecondWaits()
+    try {
+      const { churchId, groups, planningCenter } = await groupChurch()
+      await runScheduled()
+      await enable(churchId, '21')
+      groups.throttle('/groups/v2/groups/301/memberships', ['1'])
 
-    await runScheduled()
+      await runScheduled()
 
-    const calls = network
-      .calls()
-      .filter((call) => call.url.startsWith(`${PLANNING_CENTER}/groups/`))
-    expect(calls.length).toBeGreaterThan(0)
-    for (const call of calls) {
-      expect(call.headers.authorization).toBe(`Bearer ${planningCenter.accessTokenOf('sync')}`)
+      const calls = network
+        .calls()
+        .filter((call) => call.url.startsWith(`${PLANNING_CENTER}/groups/`))
+      expect(calls.length).toBeGreaterThan(0)
+      for (const call of calls) {
+        expect(call.headers.authorization).toBe(`Bearer ${planningCenter.accessTokenOf('sync')}`)
+      }
+      const memberships = calls.filter(
+        (call) => new URL(call.url).pathname === '/groups/v2/groups/301/memberships',
+      )
+      const [throttled, repeated] = memberships
+      expect(repeated?.url).toBe(throttled?.url)
+      expect(waits.waitedSeconds).toEqual([1])
+      expect(await listedOfKind(churchId, 'cy', 'small-group')).toEqual(['group-301'])
+    } finally {
+      waits.restore()
     }
-    const memberships = calls.filter(
-      (call) => new URL(call.url).pathname === '/groups/v2/groups/301/memberships',
-    )
-    const [throttled, repeated] = memberships
-    expect(repeated?.url).toBe(throttled?.url)
-    expect(waited).toEqual([1])
-    expect(await listedOfKind(churchId, 'cy', 'small-group')).toEqual(['group-301'])
   })
 
   it('applies the Services roster while the Group types read fails and no Group type is on, and keeps the type list', async () => {

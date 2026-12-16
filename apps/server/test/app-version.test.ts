@@ -52,23 +52,32 @@ describe('minimum app version enforcement in the Worker', () => {
     }
   })
 
-  it('passes versions at or above minimum, missing/unparseable headers, and unset/invalid minimums', async () => {
+  it('passes versions at or above minimum and missing or unparseable headers on HTTP and sockets', async () => {
     setMinimumAppVersion('2.0.0')
     for (const version of ['2.0.0', '2.10.0', null, '2.0']) {
-      expect((await readMe(version)).status).toBe(200)
-      expect((await listChurches(version)).status).toBe(200)
+      expect((await readMe(version)).status, String(version)).toBe(200)
+      expect((await listChurches(version)).status, String(version)).toBe(200)
+      const socket = await acceptSocket(await upgradeSocket(version), 'sunday-team')
+      socket.close()
     }
-    const socket = await acceptSocket(await upgradeSocket('2.0.0'), 'sunday-team')
-    socket.close()
+  })
 
+  // A minimum that is not a semver string reads as none, so a typo never locks every app out.
+  it('passes an old version when MIN_APP_VERSION is unset or not a semver string', async () => {
     for (const minimum of [undefined, '2.0', 2]) {
       setMinimumAppVersion(minimum)
-      expect((await readMe('0.0.1')).status).toBe(200)
+      expect((await readMe('0.0.1')).status, String(minimum)).toBe(200)
+      expect((await listChurches('0.0.1')).status, String(minimum)).toBe(200)
+      const socket = await acceptSocket(await upgradeSocket('0.0.1'), 'sunday-team')
+      socket.close()
     }
   })
 })
 
 describe('the committed minimum app version', () => {
+  // The Vitest integration loads `vars` from wrangler.jsonc into `env`, and vitest.config.ts
+  // overrides no MIN_APP_VERSION, so this reads the value a deploy would send. An invalid one would
+  // read as no minimum at all, so a typo never locks every app out, and this test stops it landing.
   it('is unset or a semver version', () => {
     const committed: unknown = (env as unknown as Record<string, unknown>).MIN_APP_VERSION
     if (committed === undefined) return

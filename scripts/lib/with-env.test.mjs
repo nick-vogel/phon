@@ -7,10 +7,13 @@ import {
   childEnv,
   localEnvFile,
   localEnvSource,
+  missingNames,
   outerSpawn,
   PACKAGE_DIRS,
   PROFILES,
   profileArgv,
+  secretsDir,
+  shadowedNames,
   strayEnvFiles,
 } from './with-env.mjs'
 
@@ -33,6 +36,22 @@ function tempDir(prefix) {
   dirs.push(dir)
   return dir
 }
+
+describe('secretsDir', () => {
+  it('is ~/.config/sops/envs by default', () => {
+    expect(secretsDir({ env: {}, home: HOME })).toBe(join(HOME, '.config', 'sops', 'envs'))
+  })
+
+  it('is SOPS_ENV_DIR when it is set', () => {
+    expect(secretsDir({ env: { SOPS_ENV_DIR: '/srv/envs' }, home: HOME })).toBe('/srv/envs')
+  })
+
+  it('ignores an empty SOPS_ENV_DIR', () => {
+    expect(secretsDir({ env: { SOPS_ENV_DIR: '' }, home: HOME })).toBe(
+      join(HOME, '.config', 'sops', 'envs'),
+    )
+  })
+})
 
 describe('localEnvFile', () => {
   // The package name, not the folder, so every lane worktree (phon-242, phon-eng-pipeline-54)
@@ -207,6 +226,35 @@ describe('strayEnvFiles', () => {
       'apps/server/wrangler.jsonc',
     ])
     expect(strayEnvFiles({ root })).toEqual([])
+  })
+
+  it('checks exactly the server and the app', () => {
+    expect(PACKAGE_DIRS).toEqual(['apps/server', 'apps/app'])
+  })
+})
+
+describe('missingNames', () => {
+  it('lists the expected names the environment lacks', () => {
+    expect(missingNames({ expected: ['A', 'B', 'C'], env: { A: '1', C: '' } })).toEqual(['B'])
+  })
+
+  // A clone with no KLIPY key still runs everything but GIF search.
+  it('counts an empty value as present', () => {
+    expect(missingNames({ expected: ['KLIPY_API_KEY'], env: { KLIPY_API_KEY: '' } })).toEqual([])
+  })
+})
+
+describe('shadowedNames', () => {
+  // A stray `.env` in Nick's checkout never wins over the SOPS file, and the wrapper says so by
+  // name when the two disagree.
+  it('names each .env value the environment no longer holds', () => {
+    expect(
+      shadowedNames({ dotenv: { A: 'old', B: 'same' }, env: { A: 'new', B: 'same' } }),
+    ).toEqual(['A'])
+  })
+
+  it('is empty with no .env', () => {
+    expect(shadowedNames({ dotenv: null, env: { A: '1' } })).toEqual([])
   })
 })
 

@@ -36,13 +36,16 @@ describe('what the channel screen does when its live socket closes on its own', 
 })
 
 describe('which notices go once the channel socket opens again', () => {
-  it('clears drop and failed-load notices, while leaving unrelated info notices', () => {
+  it('clears drop and failed-load notices when the socket opens', () => {
     for (const opened of [true, false]) {
       const closed = channelClosed(opened, 1006)
       assert.equal(closed.outcome, 'dropped')
       if (closed.outcome === 'dropped') assert.equal(clearedOnOpen(closed.notice), true)
     }
     assert.equal(clearedOnOpen(NOT_LOADED_NOTICE), true)
+  })
+
+  it('leaves unrelated send and permission notices in place when the socket opens', () => {
     assert.equal(clearedOnOpen('Not connected. The message was not sent.'), false)
     assert.equal(clearedOnOpen('Only team leads can send a team announcement'), false)
   })

@@ -1,3 +1,4 @@
+import { vi } from 'vitest'
 import { network } from './network.ts'
 
 /** Planning Center's API origin, the only origin the fake answers for. */
@@ -336,4 +337,35 @@ function base64url(bytes: Uint8Array): string {
   let binary = ''
   for (const byte of bytes) binary += String.fromCharCode(byte)
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+/**
+ * Resolves `setTimeout` waits of at least 1 s on the next macrotask while advancing `Date.now()`
+ * by the waited milliseconds, so Planning Center `Retry-After` and pacing tests assert the exact
+ * waited durations without sleeping on the wall clock.
+ */
+export function fastForwardSecondWaits(): { waitedSeconds: number[]; restore: () => void } {
+  const waitedSeconds: number[] = []
+  let now = Date.now()
+  const realSetTimeout = globalThis.setTimeout
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+  const timers = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((
+    callback: (...args: unknown[]) => void,
+    ms?: number,
+    ...args: unknown[]
+  ) => {
+    if (typeof ms === 'number' && ms >= 1_000) {
+      waitedSeconds.push(ms / 1_000)
+      now += ms
+      return realSetTimeout(callback, 0, ...args)
+    }
+    return realSetTimeout(callback, ms, ...args)
+  }) as typeof setTimeout)
+  return {
+    waitedSeconds,
+    restore: () => {
+      timers.mockRestore()
+      clock.mockRestore()
+    },
+  }
 }

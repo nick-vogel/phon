@@ -169,7 +169,7 @@ describe('a member changing a channel alert level', () => {
     ])
   })
 
-  it('refuses invalid alert levels with 400 and unsupported methods with 405', async () => {
+  it('refuses invalid alert levels with 400 and leaves the stored level unchanged', async () => {
     const { churchId } = await seedChurch({ people: PEOPLE, channels: CHANNELS })
 
     for (const [label, channelId, level] of [
@@ -187,6 +187,10 @@ describe('a member changing a channel alert level', () => {
         level: channelId === 'staff' ? 'every-message' : 'mentions',
       })
     }
+  })
+
+  it('answers 405 for unsupported methods on channel alerts', async () => {
+    const { churchId } = await seedChurch({ people: PEOPLE, channels: CHANNELS })
 
     for (const method of ['POST', 'DELETE']) {
       expect(

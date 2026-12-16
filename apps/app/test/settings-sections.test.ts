@@ -32,6 +32,25 @@ describe('Settings sections and permission gating', () => {
   it('omits the Admin section before load and for members without admin permissions', () => {
     assert.deepEqual(sectionKeys(null), ['member', 'appearance', 'sign-out'])
     assert.deepEqual(sectionKeys(member()), ['member', 'appearance', 'sign-out'])
+  })
+
+  it('wires the member rows to their screens, Appearance to its control, and Sign out to its action', () => {
+    const [own, appearance, signOut] = settingsSections(member())
+    assert.deepEqual(
+      own?.rows.map((row) => ('path' in row ? row.path : null)),
+      ['/birthdate', '/quiet-hours', '/urgent-setup'],
+    )
+    assert.deepEqual(
+      appearance?.rows.map((row) => ('control' in row ? row.control : null)),
+      ['appearance'],
+    )
+    assert.deepEqual(
+      signOut?.rows.map((row) => ('action' in row ? row.action : null)),
+      ['sign-out'],
+    )
+  })
+
+  it('has no Admin row for creating channels or marking urgent, which live elsewhere', () => {
     assert.equal(adminPaths(member({ canCreate: ['open', 'private'] })), null)
     assert.equal(adminPaths(member({ canMarkUrgent: true })), null)
   })

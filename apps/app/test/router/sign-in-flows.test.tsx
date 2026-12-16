@@ -6,6 +6,15 @@ import { startApp } from './start-app'
 import { findSignInButton, openSyncAccountScreen } from './steps'
 import { connectSyncAccountFromSignIn, SYNC_CONNECTED_LINE } from './sync-connect'
 
+function insideScrollView(node: { parent: { type: unknown; parent: unknown } | null }): boolean {
+  let at = node.parent as { type: unknown; parent: unknown } | null
+  while (at !== null) {
+    if (at.type === 'RCTScrollView') return true
+    at = at.parent as { type: unknown; parent: unknown } | null
+  }
+  return false
+}
+
 // What these tests cannot observe, and the Simulator walk that covers them: see `startApp`.
 // React Native's Jest preset mocks `AccessibilityInfo`, so these verify what the app hands the
 // screen reader; VoiceOver itself is covered in the Simulator walk.
@@ -50,6 +59,23 @@ async function showSyncConnectedLine(): Promise<void> {
   await connectSyncAccountFromSignIn()
   await screen.findByText(SYNC_CONNECTED_LINE)
 }
+
+// Jest lays nothing out, so this cannot see the largest Dynamic Type size itself. It holds the
+// rule the screen's styles rest on: what scrolls is never cut off, and a text with no line limit
+// grows with the size. A pass at the largest size in the Simulator covers the real layout.
+test('the setup note and buttons scroll with the sign-in screen and grow with the text size', async () => {
+  await startApp({ initialUrl: '/sign-in' })
+  const note = await screen.findByText(/Setting up Phon for your church/)
+  const setup = [
+    note,
+    screen.getByRole('button', { name: 'Connect your church' }),
+    screen.getByRole('button', { name: "Connect your church's sync account" }),
+  ]
+
+  for (const element of setup) expect(insideScrollView(element)).toBe(true)
+  expect(note.props.numberOfLines).toBeUndefined()
+  expect(note.props.allowFontScaling).not.toBe(false)
+})
 
 test('a connect for a church that already has an admin says to ask one of its admins', async () => {
   answerServer('POST', '/auth/connect', { status: 409, body: { problem: 'already-connected' } })
@@ -113,10 +139,30 @@ test('the sync account success line clears when a Planning Center sign-in starts
   expect(screen.queryByText(SYNC_CONNECTED_LINE)).not.toBeOnTheScreen()
 })
 
+test('the sync account success line clears when a church connect starts', async () => {
+  await showSyncConnectedLine()
+  planningCenterAnswers('cancel')
+
+  await fireEvent.press(screen.getByRole('button', { name: 'Connect your church' }))
+
+  expect(await screen.findByText('Sign-in was cancelled.')).toBeOnTheScreen()
+  expect(screen.queryByText(SYNC_CONNECTED_LINE)).not.toBeOnTheScreen()
+})
+
 test('the sync account success line clears when navigating to email code sign-in', async () => {
   await showSyncConnectedLine()
 
   await fireEvent.press(screen.getByRole('button', { name: 'Sign in with an email code' }))
+  await testRouter.back('/sign-in')
+
+  expect(await findSignInButton()).toBeOnTheScreen()
+  expect(screen.queryByText(SYNC_CONNECTED_LINE)).not.toBeOnTheScreen()
+})
+
+test('the sync account success line clears when another sync account connect starts', async () => {
+  await showSyncConnectedLine()
+
+  await fireEvent.press(screen.getByRole('button', { name: "Connect your church's sync account" }))
   await testRouter.back('/sign-in')
 
   expect(await findSignInButton()).toBeOnTheScreen()

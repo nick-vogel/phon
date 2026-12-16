@@ -123,6 +123,28 @@ describe('every script that spawns a child runs in its own checkout first', () =
     expect(spawners).toContain('check-local-env.mjs')
   })
 
+  // The detector's own false-positive mode, pinned. `re.exec(...)` is not a spawn,
+  // and matching it is what the first version of this file did.
+  it('does not mistake RegExp.prototype.exec for spawning a process', () => {
+    expect(firstSpawnIndex('const m = /x/.exec(s)\nconst n = re.exec(s)')).toBe(-1)
+    expect(firstSpawnIndex("import { readFileSync } from 'node:fs'\nre.exec(s)")).toBe(-1)
+  })
+
+  // Every spelling the previous version missed, pinned (including dynamic import and require).
+  it('sees a spawn however the module was brought in', () => {
+    const spellings = [
+      "import { execSync } from 'node:child_process'\nexecSync('ls')",
+      'import { execSync } from "node:child_process"\nexecSync("ls")',
+      "import { execSync } from 'child_process'\nexecSync('ls')",
+      "const { execFileSync } = await import('node:child_process')\nexecFileSync('git', [])",
+      "import * as cp from 'node:child_process'\nspawnSync('ls')",
+      "const { spawn } = require('child_process')\nspawn('ls')",
+    ]
+    for (const code of spellings) {
+      expect(firstSpawnIndex(code), `missed: ${code.split('\n')[0]}`).toBeGreaterThan(-1)
+    }
+  })
+
   it('has every one of them call runFromRepoRoot', () => {
     const offenders = scriptFiles
       .filter((f) => firstSpawnIndex(codeOf(f.source)) !== -1)

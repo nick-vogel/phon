@@ -33,13 +33,6 @@ export function isUpdateRequired(): boolean {
   return required
 }
 
-/** Resets the update-required latch to false, for tests. */
-export function resetUpdateRequiredForTests(): void {
-  if (!required) return
-  required = false
-  for (const listener of listeners) listener()
-}
-
 /**
  * Whether a native failure's message reports a 426, for the two server paths that hand the app
  * no status, only a message:

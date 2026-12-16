@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   appearanceAt,
+  appearanceIndex,
   colorSchemeOverride,
   parseAppearanceChoice,
 } from '../src/theme/appearance-choices.ts'
@@ -98,15 +99,41 @@ describe('resolving a church theme', () => {
     }
   })
 
-  it('parses stored appearance choices, maps out-of-range segments to system, and overrides OS scheme', () => {
+  it('derives primarySoft from the church accent rather than a fixed neutral tint', () => {
+    const custom: ChurchTheme = {
+      ...DEFAULT_THEME,
+      accent: { ...DEFAULT_THEME.accent, fill: '#b91c1c' },
+    }
+    for (const mode of ['light', 'dark'] as const) {
+      const base = resolveTheme({ church: DEFAULT_THEME, choice: mode, scheme: mode })
+      const themed = resolveTheme({ church: custom, choice: mode, scheme: mode })
+      assert.notEqual(themed.tokens.primarySoft, base.tokens.primarySoft)
+      assert.notEqual(themed.tokens.primarySoft, themed.tokens.background)
+      assert.notEqual(themed.tokens.primarySoft, themed.tokens.primary)
+    }
+  })
+
+  it('parses stored appearance choices and defaults unknown values to system', () => {
     assert.equal(parseAppearanceChoice('light'), 'light')
     assert.equal(parseAppearanceChoice('dark'), 'dark')
     for (const unknown of [null, 'system', 'Dark', '']) {
       assert.equal(parseAppearanceChoice(unknown), 'system', String(unknown))
     }
+  })
+
+  it('round-trips every appearance choice through its segment index and maps out-of-range indices to system', () => {
+    const choices = ['system', 'light', 'dark'] as const
+    const indices = choices.map(appearanceIndex)
+    assert.equal(new Set(indices).size, choices.length)
+    for (const choice of choices) {
+      assert.equal(appearanceAt(appearanceIndex(choice)), choice)
+    }
     for (const bad of [-1, 3, Number.NaN]) {
       assert.equal(appearanceAt(bad), 'system', String(bad))
     }
+  })
+
+  it('maps each appearance choice to its native colour scheme override', () => {
     assert.equal(colorSchemeOverride('system'), 'auto')
     assert.equal(colorSchemeOverride('light'), 'light')
     assert.equal(colorSchemeOverride('dark'), 'dark')
@@ -141,33 +168,37 @@ describe('resolving a church theme', () => {
 describe('WCAG AA and non-text contrast across all UI surfaces', () => {
   const light = resolveTheme({ church: DEFAULT_THEME, choice: 'light', scheme: 'light' })
   const dark = resolveTheme({ church: DEFAULT_THEME, choice: 'dark', scheme: 'dark' })
+  const modes = [light, dark] as const
 
-  it('passes AA contrast for core surfaces, screens, banners, controls, list rows, and reaction pills in both modes', () => {
-    for (const resolved of [light, dark]) {
-      const checkAA = (fg: string, bg: string, label: string) => {
-        const entry = pair(resolved, fg, bg)
-        assert.equal(
-          entry.passesAA,
-          true,
-          `${resolved.mode} ${label}: ${fg} on ${bg} (${entry.ratio}:1)`,
-        )
-      }
-      const checkNonText = (fg: string, bg: string, label: string) => {
-        const entry = pair(resolved, fg, bg)
-        assert.ok(
-          entry.ratio >= NON_TEXT_CONTRAST,
-          `${resolved.mode} ${label}: ${fg} on ${bg} (${entry.ratio}:1)`,
-        )
-      }
+  const checkAA = (resolved: ResolvedTheme, fg: string, bg: string, label: string) => {
+    const entry = pair(resolved, fg, bg)
+    assert.equal(
+      entry.passesAA,
+      true,
+      `${resolved.mode} ${label}: ${fg} on ${bg} (${entry.ratio}:1)`,
+    )
+  }
 
-      // Core theme & chat surfaces
-      checkAA('primaryForeground', 'primary', 'primary button/bubble')
-      checkAA('primaryText', 'background', 'accent text on background')
-      checkAA('foreground', 'muted', 'incoming bubble')
-      checkAA('foreground', 'mention', 'mention tint')
-      checkAA('mutedForeground', 'card', 'composer placeholder')
+  const checkNonText = (resolved: ResolvedTheme, fg: string, bg: string, label: string) => {
+    const entry = pair(resolved, fg, bg)
+    assert.ok(
+      entry.ratio >= NON_TEXT_CONTRAST,
+      `${resolved.mode} ${label}: ${fg} on ${bg} (${entry.ratio}:1)`,
+    )
+  }
 
-      // One-time & overlay screens
+  it('passes AA contrast for core theme and chat surfaces in both modes', () => {
+    for (const resolved of modes) {
+      checkAA(resolved, 'primaryForeground', 'primary', 'primary button/bubble')
+      checkAA(resolved, 'primaryText', 'background', 'accent text on background')
+      checkAA(resolved, 'foreground', 'muted', 'incoming bubble')
+      checkAA(resolved, 'foreground', 'mention', 'mention tint')
+      checkAA(resolved, 'mutedForeground', 'card', 'composer placeholder')
+    }
+  })
+
+  it('passes AA contrast for one-time and overlay screens in both modes', () => {
+    for (const resolved of modes) {
       for (const [screen, { surface, ...drawn }] of [
         ['one-time screen', ONE_TIME_SCREEN_COLOURS],
         ['GIF picker', GIF_PICKER_COLOURS],
@@ -175,25 +206,34 @@ describe('WCAG AA and non-text contrast across all UI surfaces', () => {
         ['who-reacted sheet', REACTORS_SHEET_COLOURS],
       ] as const) {
         for (const [part, fg] of Object.entries(drawn)) {
-          checkAA(fg, surface, `${screen} ${part}`)
+          checkAA(resolved, fg, surface, `${screen} ${part}`)
         }
       }
+    }
+  })
 
-      // Notice banner
-      checkAA(BANNER_COLOURS.text, BANNER_COLOURS.surface, 'banner text')
-      checkAA(BANNER_COLOURS.icon, BANNER_COLOURS.surface, 'banner icon')
-      checkAA(BANNER_COLOURS.actionLabel, BANNER_COLOURS.action, 'banner action')
+  it('passes AA contrast for notice banners in both modes', () => {
+    for (const resolved of modes) {
+      checkAA(resolved, BANNER_COLOURS.text, BANNER_COLOURS.surface, 'banner text')
+      checkAA(resolved, BANNER_COLOURS.icon, BANNER_COLOURS.surface, 'banner icon')
+      checkAA(resolved, BANNER_COLOURS.actionLabel, BANNER_COLOURS.action, 'banner action')
+    }
+  })
 
-      // Controls (buttons & fields)
+  it('passes AA text and 3:1 non-text contrast for buttons and fields in both modes', () => {
+    for (const resolved of modes) {
       for (const variant of BUTTON_VARIANTS) {
         const { label, surface } = BUTTON_COLOURS[variant]
-        checkAA(label, surface, `${variant} button`)
+        checkAA(resolved, label, surface, `${variant} button`)
       }
-      checkAA(FIELD_COLOURS.text, FIELD_COLOURS.surface, 'field text')
-      checkAA(FIELD_COLOURS.placeholder, FIELD_COLOURS.surface, 'field placeholder')
-      checkNonText(FIELD_COLOURS.border, FIELD_COLOURS.surface, 'field border')
+      checkAA(resolved, FIELD_COLOURS.text, FIELD_COLOURS.surface, 'field text')
+      checkAA(resolved, FIELD_COLOURS.placeholder, FIELD_COLOURS.surface, 'field placeholder')
+      checkNonText(resolved, FIELD_COLOURS.border, FIELD_COLOURS.surface, 'field border')
+    }
+  })
 
-      // List rows, badges, sections
+  it('passes AA text and 3:1 non-text contrast for list rows, badges, and sections in both modes', () => {
+    for (const resolved of modes) {
       for (const part of [
         'title',
         'subtitle',
@@ -202,23 +242,27 @@ describe('WCAG AA and non-text contrast across all UI surfaces', () => {
         'destructive',
         'mutedTitle',
       ] as const) {
-        checkAA(LIST_ROW_COLOURS[part], LIST_ROW_COLOURS.surface, `list row ${part}`)
+        checkAA(resolved, LIST_ROW_COLOURS[part], LIST_ROW_COLOURS.surface, `list row ${part}`)
       }
-      checkAA(LIST_ROW_COLOURS.pressedText, LIST_ROW_COLOURS.pressed, 'list row pressed')
-      checkAA(CHANNEL_BADGE_COLOURS.text, CHANNEL_BADGE_COLOURS.fill, 'channel badge')
+      checkAA(resolved, LIST_ROW_COLOURS.pressedText, LIST_ROW_COLOURS.pressed, 'list row pressed')
+      checkAA(resolved, CHANNEL_BADGE_COLOURS.text, CHANNEL_BADGE_COLOURS.fill, 'channel badge')
       for (const part of ['mark', 'glyph'] as const) {
-        checkNonText(LIST_ROW_COLOURS[part], LIST_ROW_COLOURS.surface, `list row ${part}`)
+        checkNonText(resolved, LIST_ROW_COLOURS[part], LIST_ROW_COLOURS.surface, `list row ${part}`)
       }
       for (const part of ['header', 'note', 'error'] as const) {
-        checkAA(SECTION_COLOURS[part], SECTION_COLOURS.surface, `section ${part}`)
+        checkAA(resolved, SECTION_COLOURS[part], SECTION_COLOURS.surface, `section ${part}`)
       }
+    }
+  })
 
-      // Reaction pills
+  it('passes AA text and 3:1 outline contrast for reaction pills in both modes', () => {
+    for (const resolved of modes) {
       for (const state of ['unchosen', 'chosen', 'pressed'] as const) {
         const { count, surface } = REACTION_PILL_COLOURS[state]
-        checkAA(count, surface, `reaction pill ${state}`)
+        checkAA(resolved, count, surface, `reaction pill ${state}`)
       }
       checkNonText(
+        resolved,
         REACTION_PILL_COLOURS.chosen.outline,
         'background',
         'chosen reaction pill outline',
@@ -246,7 +290,15 @@ describe('native header, navigation, and chat theme wiring', () => {
     }
   })
 
-  it('wires chat outgoing bubbles, day separators, and composer to mode tokens with wallpaper and gradient off', () => {
+  it('turns chat wallpaper and outgoing bubble gradient off in both modes', () => {
+    const light = resolveTheme({ church: DEFAULT_THEME, choice: 'light', scheme: null })
+    for (const theme of [light.chat.theme, light.chat.darkTheme]) {
+      assert.equal(theme.wallpaper?.isEnabled, false)
+      assert.equal(theme.bubble?.outgoingGradient, null)
+    }
+  })
+
+  it('wires chat bubble, day separator, and composer colours to each mode tokens', () => {
     const light = resolveTheme({ church: DEFAULT_THEME, choice: 'light', scheme: null })
     const dark = resolveTheme({ church: DEFAULT_THEME, choice: 'dark', scheme: null })
     for (const [theme, tokens] of [
@@ -255,8 +307,6 @@ describe('native header, navigation, and chat theme wiring', () => {
     ] as const) {
       assert.equal(theme.colors?.outgoingBubble, tokens.primary)
       assert.equal(theme.colors?.background, tokens.background)
-      assert.equal(theme.wallpaper?.isEnabled, false)
-      assert.equal(theme.bubble?.outgoingGradient, null)
       assert.equal(theme.colors?.dayPillBackground, tokens.background)
       assert.equal(theme.colors?.dayPillText, tokens.mutedForeground)
       assert.equal(theme.colors?.onAccent, tokens.primaryForeground)

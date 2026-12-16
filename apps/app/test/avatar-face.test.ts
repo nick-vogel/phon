@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { avatarFace } from '../src/ui/avatar-face.ts'
+import { AVATAR_SIZE, avatarFace, initialsFontSize } from '../src/ui/avatar-face.ts'
 
 const photo = 'https://avatars.planningcenteronline.com/uploads/person/1/ben.jpg'
 
@@ -23,5 +23,17 @@ describe('what an avatar shows', () => {
   it('tries a new photo again after an earlier one failed', () => {
     const synced = 'https://avatars.planningcenteronline.com/uploads/person/1/ben-2.jpg'
     assert.deepEqual(avatarFace('Ben Ito', synced, photo), { kind: 'photo', uri: synced })
+  })
+})
+
+describe("the size of an avatar's initials", () => {
+  it("keeps the theme's caption size at the chat's avatar size and below", () => {
+    assert.equal(initialsFontSize(AVATAR_SIZE, 12), 12)
+    assert.equal(initialsFontSize(20, 12), 12)
+  })
+
+  it('grows with a larger circle so the Settings header does not hold tiny letters', () => {
+    assert.ok(initialsFontSize(56, 12) > 12)
+    assert.ok(initialsFontSize(64, 14) > initialsFontSize(56, 14))
   })
 })

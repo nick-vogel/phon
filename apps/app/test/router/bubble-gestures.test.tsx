@@ -252,6 +252,16 @@ describe('screen-reader React action', () => {
     expect(screen.getByRole('button', { name: 'Report' })).toBeOnTheScreen()
   })
 
+  test('with the React action on, a long press on the message still opens the bar and the menu', async () => {
+    await openChannelShowing(textFromGrace('Choir robes are in the closet'))
+    await theMessageForScreenReaders('Choir robes are in the closet')
+
+    await longPressTheBubble()
+
+    expect(await screen.findByRole('button', { name: '👍' })).toBeOnTheScreen()
+    expect(screen.getByRole('button', { name: 'Report' })).toBeOnTheScreen()
+  })
+
   test('under oversight no message offers a screen reader a React action', async () => {
     await openChannelShowing(textFromGrace('Practice is at six'), { overseeing: true })
     await screen.findByText('Practice is at six')

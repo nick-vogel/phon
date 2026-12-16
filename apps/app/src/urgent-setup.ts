@@ -59,9 +59,3 @@ export function useUrgentSetup(): UrgentSetupState {
     () => state,
   )
 }
-
-/** Resets the in-memory urgent setup state to an unread cold start, for tests. */
-export function resetUrgentSetupForTests(): void {
-  loading = false
-  set({ loaded: false, seen: false })
-}

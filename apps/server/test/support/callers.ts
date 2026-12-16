@@ -37,10 +37,10 @@ export function withCaller(headers?: HeadersInit): Headers {
  * every period on a multiple of 60 seconds of the wall clock (miniflare's `RateLimiterObject`),
  * and a request in the next period would start a fresh count.
  */
-export async function inOneLimitPeriod(ms = 3_000): Promise<void> {
+export async function inOneLimitPeriod(ms = 15_000): Promise<void> {
   const left = 60_000 - (Date.now() % 60_000)
   if (left < ms) await new Promise((resolve) => setTimeout(resolve, left + 100))
 }
 
-/** A test that waits with `inOneLimitPeriod` may wait up to a few seconds before its own work. */
-export const LIMIT_TEST_TIMEOUT_MS = 15_000
+/** A test that waits with `inOneLimitPeriod` may wait up to 15 seconds before its own work. */
+export const LIMIT_TEST_TIMEOUT_MS = 30_000

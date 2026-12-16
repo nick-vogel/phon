@@ -6,7 +6,7 @@ import { setFlagVar, turnFlag } from './support/flags.ts'
 // the flag registry vars through the Worker bindings.
 
 describe('sending flags to the app on GET /me', () => {
-  it('sends each flag from its wrangler var and falls back to default for non-booleans', async () => {
+  it('sends each flag from its wrangler boolean var', async () => {
     const { churchId } = await seedChurch({
       people: [{ personId: 'ben', name: 'Ben Okafor' }],
       channels: [],
@@ -17,6 +17,15 @@ describe('sending flags to the app on GET /me', () => {
 
     turnFlag('ops_gif_search', false)
     expect((await readMe(churchId, 'ben')).flags).toEqual({ ops_gif_search: false })
+  })
+
+  // A flip is a commit (eng-pipeline#87): the var is a JSON boolean in wrangler.jsonc, so text
+  // set outside git, such as a dashboard variable, turns nothing on.
+  it('sends the registry default when the var is not a JSON boolean', async () => {
+    const { churchId } = await seedChurch({
+      people: [{ personId: 'ben', name: 'Ben Okafor' }],
+      channels: [],
+    })
 
     setFlagVar('ops_gif_search', 'true')
     expect((await readMe(churchId, 'ben')).flags).toEqual({ ops_gif_search: false })

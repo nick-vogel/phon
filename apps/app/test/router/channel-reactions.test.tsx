@@ -1,8 +1,10 @@
 import type { ChannelHistory, ChannelList, ChannelPeople, Member, Message } from '@phon/api-types'
 import { fireEvent, screen, within } from 'expo-router/testing-library'
+import { saveSession } from '../../src/api/session'
+import { markUrgentSetupSeen } from '../../src/urgent-setup'
 import { installChannelSocket } from './channel-socket'
 import { layOutChat } from './chat-layout'
-import { answerServer, storeSession, storeUrgentSetupSeen } from './fakes'
+import { answerServer } from './fakes'
 import { startApp } from './start-app'
 
 // What these tests cannot observe, and the Simulator walk that covers them: see `startApp` and
@@ -80,8 +82,8 @@ test("a message's reactions show as pills under it, and a tap on one adds or tak
     authors: [{ personId: 'person-2', name: 'Bea Example', avatar: null }],
   }
   const socket = installChannelSocket()
-  storeSession('test-session')
-  storeUrgentSetupSeen()
+  await saveSession('test-session')
+  await markUrgentSetupSeen()
   answerServer('GET', '/me/oversight-notice', { status: 200, body: { seen: true } })
   answerServer('GET', '/me', { status: 200, body: MEMBER })
   answerServer('GET', '/channels', { status: 200, body: CHANNELS })
@@ -146,8 +148,8 @@ test('an admin reading by oversight sees the pills, and a tap on one sends nothi
     authors: [{ personId: 'person-2', name: 'Bea Example', avatar: null }],
   }
   const socket = installChannelSocket()
-  storeSession('test-session')
-  storeUrgentSetupSeen()
+  await saveSession('test-session')
+  await markUrgentSetupSeen()
   answerServer('GET', '/me/oversight-notice', { status: 200, body: { seen: true } })
   answerServer('GET', '/me', { status: 200, body: ADMIN })
   answerServer('GET', '/channels', { status: 200, body: OVERSIGHT_CHANNELS })
@@ -200,8 +202,8 @@ test('a long press on a reaction pill, or its screen-reader action, opens a shee
   }
 
   const socket = installChannelSocket()
-  storeSession('test-session')
-  storeUrgentSetupSeen()
+  await saveSession('test-session')
+  await markUrgentSetupSeen()
   answerServer('GET', '/me/oversight-notice', { status: 200, body: { seen: true } })
   answerServer('GET', '/me', { status: 200, body: MEMBER })
   answerServer('GET', '/channels', { status: 200, body: CHANNELS })

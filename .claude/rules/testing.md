@@ -10,20 +10,24 @@ before every merge (`docs/merge-rules.md`) without making a laptop chug.
    Jest tests (`apps/app/test/router`) for thin integration rings covering real Worker/DO storage, auth/isolation,
    WebSocket/push wiring, and real screen/router navigation. Keep security, tenant-isolation, child-safety, and
    preview-config invariants tested against the real bindings.
-2. **Do not test prose, hex colours, or style property values.** Do not assert exact English sentences, JSX reading
-   order, raw hex literals, exact contrast ratios, pixel sizes, or verbatim mirrors of exported colour/config objects.
-   Structural guards that catch real regressions (such as token-only colour enforcement in `colour-literals.test.ts`,
-   WCAG AA contrast sweeps, dark-mode native header wiring, worklet compilation in `chat-patch-worklets.test.ts`, and
-   cross-package Android notification channel sync) are fine.
+2. **Do not test fixed copy, hex colours, or style property values.** Follow the global rule on copy tests: do not
+   assert that fixed prose is present verbatim, nor JSX reading order, raw hex literals, exact contrast ratios, pixel
+   sizes, or verbatim mirrors of exported colour/config objects. Observing a runtime branch through its rendered
+   label/error text, enforcing rules over copy from outside the copy, and structural guards that catch real regressions
+   (such as token-only colour enforcement in `colour-literals.test.ts`, WCAG AA contrast sweeps, dark-mode native header
+   wiring, worklet compilation in `chat-patch-worklets.test.ts`, and cross-package Android notification channel sync)
+   stay.
 3. **Do not exhaustively test fakes or test helpers.** Keep compact conformance checks where a fake mirrors an external
    contract (Planning Center, Expo Push, KLIPY). Avoid maintaining standalone unit suites for test-harness internals or
    dev-only script wrappers already exercised by real CLI tests.
 4. **Avoid per-test filesystem, Durable Object, Jest-VM, and wall-clock churn.** Share read-only git fixtures via
    `beforeAll`/`afterAll` or `globalSetup` (never `process.once('exit')` inside worker helpers, and always clean up
-   temp directories). Reset router fakes and app module singletons between tests so related router flows share a suite
-   instead of booting a new Jest VM per test. Consolidate `it.each` validation tables onto shared seeded churches,
-   inject deterministic clocks/waiters instead of sleeping on wall-clock timeouts (`Retry-After`, rate-limit windows),
-   and never shrink real async settle or negative-assertion windows to margins that flake under saturated CI runners.
+   temp directories). Reset router fakes and public session state between tests so related router flows share a suite
+   instead of booting a new Jest VM per test, and keep one-way module latches isolated with `jest.isolateModules` or a
+   dedicated file rather than adding test hooks to shipped code. Consolidate `it.each` validation tables onto shared
+   seeded churches, mock timer waits (`Retry-After`, pacing) from the test side rather than sleeping on the wall clock,
+   and never shrink real async settle, rate-limit period, or negative-assertion windows to margins that flake under
+   saturated CI runners.
 5. **Keep slow non-app script checks out of the default `pnpm test` loop, and keep `maxWorkers: 2` locally.**
    Repo/release/privacy script suites (`pnpm test:scripts`, `scripts/**/*.test.mjs`) run through their own script and
    stay gated in CI's parallel `tooling` job feeding `Lint, type check and test`. Keep `maxWorkers: 2` locally in

@@ -311,7 +311,7 @@ describe('a refused marker', () => {
     expect(await unreadOf(churchId, 'ben', 'staff')).toEqual({ unread: true, mentions: 0 })
   })
 
-  it('answers 400 for malformed bodies and 405 for unsupported methods without moving markers', async () => {
+  it('answers 400 for malformed read-marker bodies without moving markers', async () => {
     const { churchId } = await church()
     await postMessage(churchId, 'cy', 'general', 'Coffee after service?')
 
@@ -329,14 +329,19 @@ describe('a refused marker', () => {
       })
       expect(response.status, label).toBe(400)
     }
+
+    expect(await unreadOf(churchId, 'ben', 'general')).toEqual({ unread: true, mentions: 0 })
+  })
+
+  it('answers 405 for unsupported methods on read markers', async () => {
+    const { churchId } = await church()
+
     for (const method of ['GET', 'POST', 'DELETE']) {
       expect(
         (await asMember(churchId, 'ben', '/channels/general/read', { method })).status,
         method,
       ).toBe(405)
     }
-
-    expect(await unreadOf(churchId, 'ben', 'general')).toEqual({ unread: true, mentions: 0 })
   })
 
   it('answers 404 for a channel the person may not open', async () => {

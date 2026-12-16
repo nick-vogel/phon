@@ -36,9 +36,16 @@ describe('exampleNames', () => {
     expect(exampleNames('\n# ---- Database ----\nnot a line\nA=1\n')).toEqual(['A'])
   })
 
-  // Anti-vacuity: the real file has to yield names, or every check below passes against an empty list.
-  it('finds names in the real .env.example', () => {
-    expect(exampleNames(EXAMPLE).length).toBeGreaterThan(0)
+  // Anti-vacuity: the real file has to yield the names the app reads, or every
+  // check below passes against an empty list.
+  it('finds the secrets in the real .env.example', () => {
+    expect(exampleNames(EXAMPLE)).toEqual([
+      'PCO_CLIENT_ID',
+      'PCO_CLIENT_SECRET',
+      'EMAIL_HASH_KEY',
+      'KLIPY_API_KEY',
+      'EXPO_PUBLIC_PHON_API_URL',
+    ])
   })
 })
 

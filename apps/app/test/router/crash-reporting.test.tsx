@@ -1,33 +1,7 @@
 import * as Sentry from '@sentry/react-native'
-import { fetch as expoFetch } from 'expo/fetch'
-import { File } from 'expo-file-system'
-import { postImage } from '../../src/api/client'
-import { localImage } from '../../src/api/images'
 import { startCrashReporting } from '../../src/crash-reporting'
-import { isUpdateRequired } from '../../src/update-required'
-import { APP_VERSION } from './fakes'
 
-// Native SDK & client tests that do not boot Expo Router (`app/`):
-// 1. Crash reporting through the real Sentry SDK (PII/query scrubbing & DSN gating).
-// 2. Image download (`expo-file-system`) & photo upload (`expo/fetch`) version header + 426 latch.
-
-jest.mock('expo/fetch', () => ({ fetch: jest.fn() }))
-
-jest.mock('expo-file-system', () => {
-  class FakeFile {
-    static downloadFileAsync = jest.fn()
-    readonly exists = false
-    readonly name = 'photo.jpg'
-    readonly type = 'image/jpeg'
-    async bytes() {
-      return new Uint8Array([0xff, 0xd8, 0xff, 0xe0])
-    }
-  }
-  class FakeDirectory {
-    create() {}
-  }
-  return { File: FakeFile, Directory: FakeDirectory, Paths: { cache: 'file:///cache' } }
-})
+// Crash reporting through the real Sentry SDK (PII/query scrubbing and DSN gating).
 
 const TEST_DSN = 'https://public@glitchtip.example/1'
 
@@ -151,44 +125,5 @@ describe('crash reporting', () => {
       expect(message?.message).toBe('/gifs could not be read')
       expect(JSON.stringify([error, message])).not.toMatch(/rehearsal|birthday/)
     })
-  })
-})
-
-describe('native image client app-version header and 426 handling', () => {
-  beforeEach(() => {
-    jest.mocked(File.downloadFileAsync).mockReset()
-    jest.mocked(expoFetch).mockReset()
-  })
-
-  test('an image download carries the app version, and its 426 shows the app must be updated', async () => {
-    const refused = new Error('Unable to download a file: response has status 426')
-    jest.mocked(File.downloadFileAsync).mockRejectedValue(refused)
-
-    await expect(
-      localImage('channel-1', { id: 'image-1', contentType: 'image/jpeg' }),
-    ).rejects.toBe(refused)
-
-    const [, , options] = jest.mocked(File.downloadFileAsync).mock.calls[0] ?? []
-    expect(options?.headers?.['Phon-App-Version']).toBe(APP_VERSION)
-    expect(isUpdateRequired()).toBe(true)
-  })
-
-  test('a photo upload carries the app version, and its 426 shows the app must be updated', async () => {
-    jest
-      .mocked(expoFetch)
-      .mockResolvedValue(
-        new Response(JSON.stringify({ problem: 'update-required' }), { status: 426 }) as never,
-      )
-
-    await expect(
-      postImage('channel-1', { uri: 'file:///photo.jpg' }, '', {
-        teamAnnouncement: false,
-        urgent: false,
-      }),
-    ).rejects.toThrow()
-
-    const [, init] = jest.mocked(expoFetch).mock.calls[0] ?? []
-    expect(new Headers(init?.headers).get('Phon-App-Version')).toBe(APP_VERSION)
-    expect(isUpdateRequired()).toBe(true)
   })
 })

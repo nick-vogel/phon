@@ -1,6 +1,8 @@
 import type { ChannelHistory, ChannelList, ChannelPeople, Flags, Member } from '@phon/api-types'
 import { fireEvent, screen, waitFor } from 'expo-router/testing-library'
-import { answerServer, storeSession, storeUrgentSetupSeen } from './fakes'
+import { saveSession } from '../../src/api/session'
+import { markUrgentSetupSeen } from '../../src/urgent-setup'
+import { answerServer } from './fakes'
 import { startApp } from './start-app'
 
 // What these tests cannot observe, and the Simulator walk that covers them: see `startApp`.
@@ -42,8 +44,8 @@ beforeEach(() => {
 })
 
 async function openChannel(flags?: Flags) {
-  storeSession('test-session')
-  storeUrgentSetupSeen()
+  await saveSession('test-session')
+  await markUrgentSetupSeen()
   answerServer('GET', '/me/oversight-notice', { status: 200, body: { seen: true } })
   answerServer('GET', '/me', { status: 200, body: { ...MEMBER, flags } })
   answerServer('GET', '/channels', { status: 200, body: CHANNELS })

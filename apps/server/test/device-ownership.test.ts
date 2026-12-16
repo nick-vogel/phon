@@ -1,7 +1,8 @@
-import { runInDurableObject } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
+import type { Message } from '@phon/api-types'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { REGISTRY_NAME } from '../src/church-registry.ts'
+import { pushMessages, sendPushes } from '../src/expo-push.ts'
 import type { Identity } from '../src/identity.ts'
 import { envWithDirectory, envWithFailingClaim, registerDeviceWith } from './support/bindings.ts'
 import { postMessage, registerDevice, seedChurch } from './support/church.ts'
@@ -369,17 +370,33 @@ describe('a device registered by two churches at once, with a failure or cancell
     sharedChurches = { A: a.churchId, B: b.churchId, C: c.churchId }
   })
 
-  async function directoryHasDevice(churchId: string, token: string): Promise<boolean> {
-    return runInDurableObject(env.CHURCH_DIRECTORY.getByName(churchId), (_directory, state) => {
-      const rows = state.storage.sql
-        .exec<{ n: number }>(
-          'SELECT 1 AS n FROM devices WHERE church_id = ? AND token = ? LIMIT 1',
-          churchId,
-          token,
-        )
-        .toArray()
-      return rows.length > 0
-    })
+  async function pushersFor(shared: string): Promise<string[]> {
+    const expo = fakeExpoPush()
+    const pushing: string[] = []
+    for (const churchId of [sharedChurches.A, sharedChurches.B, sharedChurches.C]) {
+      const { channelName, authorName, pushes } = await env.CHURCH_DIRECTORY.getByName(
+        churchId,
+      ).alertTargets(churchId, 'staff', { authorId: 'ana', mentions: [] })
+      const probeId = `probe-${churchId}-${shared}`
+      const probe: Message = {
+        id: probeId,
+        churchId,
+        channelId: 'staff',
+        authorId: 'ana',
+        body: 'Staff only',
+        sentAt: '2026-01-01T00:00:00.000Z',
+        mentions: [],
+        image: null,
+        reactions: [],
+      }
+      const messages = pushMessages(probe, { channelName, authorName }, pushes)
+      await sendPushes(env, churchId, messages)
+      const sent = expo
+        .pushes()
+        .filter((message) => 'messageId' in message.data && message.data.messageId === probeId)
+      if (sent.some((message) => message.to === shared)) pushing.push(churchId)
+    }
+    return pushing
   }
 
   const cases = matrixCases()
@@ -476,26 +493,24 @@ describe('a device registered by two churches at once, with a failure or cancell
       expect(off).toEqual([])
       expect(ran).toEqual(calls.map((planned) => `${planned.who} ${planned.label}`))
       expect({ [first]: answerFirst, [second]: answerSecond }).toEqual(matrixCase.answers)
+      const pushing = await pushersFor(shared)
+      // Every church the registry lists for the phone holds a row for it, so pushes to it; no
+      // church the registry does not list pushes to it.
       const registry = env.CHURCH_REGISTRY.getByName(REGISTRY_NAME)
-      const owners = async () => {
-        const listed: string[] = []
-        for (const churchId of [churches.A, churches.B, churches.C]) {
-          if ((await registry.ownedBy(churchId, [shared])).length > 0) {
-            expect(await directoryHasDevice(churchId, shared)).toBe(true)
-            listed.push(churchId)
-          }
+      const listed: string[] = []
+      for (const churchId of [churches.A, churches.B, churches.C]) {
+        if ((await registry.ownedBy(churchId, [shared])).length > 0) {
+          listed.push(churchId)
         }
-        return listed
       }
-
-      const listed = await owners()
-      expect(listed.length).toBeLessThanOrEqual(1)
+      expect(listed).toEqual(pushing)
+      expect(pushing.length).toBeLessThanOrEqual(1)
       // Where the phone's pushes end up once both stop, faulted or not: a church that should have
       // it and does not is a phone that hears nothing until its next launch.
-      expect(listed).toEqual(matrixCase.pushing.map((church) => churches[church]))
+      expect(pushing).toEqual(matrixCase.pushing.map((church) => churches[church]))
 
       expect((await registerDevice(churches.C, 'cy', shared)).status).toBe(204)
-      expect(await owners()).toEqual([churches.C])
+      expect(await pushersFor(shared)).toEqual([churches.C])
     })
   }
 })

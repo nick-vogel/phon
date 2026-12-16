@@ -1,8 +1,7 @@
 import { env } from 'cloudflare:workers'
 import type { ChannelList, ChannelSummary, Member, Role, SignInSession } from '@phon/api-types'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { channelObjectName, HOLDER_HEADERS } from '../src/channel.ts'
-import { setPlanningCenterWaitForTests } from '../src/planning-center.ts'
 import { syncAllChurches } from '../src/roster-sync.ts'
 import { envWithFailingEvict } from './support/bindings.ts'
 import {
@@ -27,6 +26,7 @@ import { birthdateFor } from './support/people.ts'
 import {
   type FakePlanningCenterOptions,
   fakePlanningCenter,
+  fastForwardSecondWaits,
   newOrganizationId,
   PLANNING_CENTER,
 } from './support/planning-center.ts'
@@ -672,32 +672,27 @@ describe('the roster sync and a private channel', () => {
 
 describe("the roster sync and Planning Center's rate limit", () => {
   it('waits out a 429 for its Retry-After, repeats the call, and completes', async () => {
-    const waited: number[] = []
-    setPlanningCenterWaitForTests(async (seconds) => {
-      waited.push(seconds)
-    })
-    const { churchId, services } = await connectedChurch()
-    services.throttle('/services/v2/teams', ['1'])
+    const waits = fastForwardSecondWaits()
+    try {
+      const { churchId, services } = await connectedChurch()
+      services.throttle('/services/v2/teams', ['1'])
 
-    await runScheduled()
+      await runScheduled()
 
-    const calls = servicesCalls()
-    const [throttled, repeated] = calls
-    expect(throttled?.url).toBe(`${PLANNING_CENTER}/services/v2/teams?per_page=100`)
-    expect(repeated?.url).toBe(throttled?.url)
-    expect(waited).toEqual([1])
-    expect(await listedOfKind(churchId, 'ana', 'team')).toEqual(['team-11', 'team-14'])
-    expect(await listedOfKind(churchId, 'fay', 'team-leads')).toEqual(['team-leads'])
+      const calls = servicesCalls()
+      const [throttled, repeated] = calls
+      expect(throttled?.url).toBe(`${PLANNING_CENTER}/services/v2/teams?per_page=100`)
+      expect(repeated?.url).toBe(throttled?.url)
+      expect(waits.waitedSeconds).toEqual([1])
+      expect(await listedOfKind(churchId, 'ana', 'team')).toEqual(['team-11', 'team-14'])
+      expect(await listedOfKind(churchId, 'fay', 'team-leads')).toEqual(['team-leads'])
+    } finally {
+      waits.restore()
+    }
   })
 
   it('waits the rate period once an answer says the limit is reached, before its next call', async () => {
-    const waited: number[] = []
-    let now = Date.now()
-    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
-    setPlanningCenterWaitForTests(async (seconds) => {
-      waited.push(seconds)
-      now += seconds * 1000
-    })
+    const waits = fastForwardSecondWaits()
     try {
       const { churchId } = await connectedChurch([TEAMS[0] as FakeTeam], {
         rateLimit: { limit: 2, periodSeconds: 1 },
@@ -712,10 +707,10 @@ describe("the roster sync and Planning Center's rate limit", () => {
         '/services/v2/teams/11/people',
         '/services/v2/teams/11/team_leaders',
       ])
-      expect(waited).toEqual([1])
+      expect(waits.waitedSeconds).toEqual([1])
       expect(await listedOfKind(churchId, 'bo', 'team')).toEqual(['team-11'])
     } finally {
-      clock.mockRestore()
+      waits.restore()
     }
   })
 

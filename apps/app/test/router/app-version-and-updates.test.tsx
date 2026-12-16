@@ -2,6 +2,7 @@ import type { ChannelHistory, ChannelList, ChannelPeople, Member } from '@phon/a
 import { router } from 'expo-router'
 import { fireEvent, screen } from 'expo-router/testing-library'
 import { act } from 'react'
+import { saveSession } from '../../src/api/session'
 import { installChannelSocket } from './channel-socket'
 import {
   APP_VERSION,
@@ -9,8 +10,6 @@ import {
   answerServer,
   planningCenterAnswers,
   serverRequests,
-  storeSession,
-  storeUrgentSetupSeen,
 } from './fakes'
 import { startApp } from './start-app'
 import { findSignInButton } from './steps'
@@ -18,7 +17,7 @@ import { connectSyncAccountFromSignIn, SYNC_CONNECTED_LINE } from './sync-connec
 
 // What these tests cannot observe, and the Simulator walk that covers them: see `startApp`.
 // Photo upload and image download bypass global `fetch` and are covered in
-// `sdk-and-native-clients.test.tsx`.
+// `native-image-clients.test.tsx`; socket 426 is in `update-required-socket.test.tsx`.
 
 const MEMBER: Member = {
   personId: 'person-1',
@@ -128,7 +127,7 @@ test('every request to the server and every socket upgrade carries the app versi
 })
 
 test('a 426 from a server call shows the update screen in place of every other screen', async () => {
-  storeSession('test-session')
+  await saveSession('test-session')
   answerServer('GET', '/me/oversight-notice', {
     status: 426,
     body: { problem: 'update-required' },
@@ -140,22 +139,4 @@ test('a 426 from a server call shows the update screen in place of every other s
   expect(screen.getByText('Update Phon from the App Store to keep using it.')).toBeOnTheScreen()
   expect(screen.queryByRole('button')).not.toBeOnTheScreen()
   expect(screen.queryByText('Before you start')).not.toBeOnTheScreen()
-})
-
-test('a 426 refusing the channel socket shows the update screen in place of the channel', async () => {
-  const socket = installChannelSocket()
-  storeSession('test-session')
-  storeUrgentSetupSeen()
-  answerServer('GET', '/me/oversight-notice', { status: 200, body: { seen: true } })
-  answerServer('GET', '/me', { status: 200, body: MEMBER })
-  answerServer('GET', '/channels', { status: 200, body: CHANNELS })
-  answerServer('GET', '/channels/channel-1/messages', { status: 200, body: HISTORY })
-  answerServer('GET', '/channels/channel-1/people', { status: 200, body: PEOPLE })
-  await startApp({ initialUrl: '/' })
-
-  socket.refuseUpgrades('Received bad response code from server: 426.')
-  await fireEvent.press(await screen.findByText('Welcome'))
-
-  expect(await screen.findByRole('header', { name: 'Update Phon' })).toBeOnTheScreen()
-  expect(screen.queryByRole('button', { name: 'Send' })).not.toBeOnTheScreen()
 })

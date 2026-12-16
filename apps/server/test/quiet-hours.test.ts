@@ -190,7 +190,7 @@ describe('the quiet hours route', () => {
     expect(await readQuietHours(churchId, 'cy')).toEqual({ quietHours: quiet })
   })
 
-  it('refuses invalid quiet-hours payloads with 400 and unsupported methods with 405, keeping what was set', async () => {
+  it('refuses invalid quiet-hours payloads with 400 and keeps what was set', async () => {
     const { churchId } = await seedChurch({ people: PEOPLE, channels: [] })
     const kept = { start: '22:00', end: '07:00', timeZone: 'Etc/GMT' }
     expect((await setQuietHours(churchId, 'cy', { quietHours: kept })).status).toBe(204)
@@ -216,13 +216,18 @@ describe('the quiet hours route', () => {
     ] as const) {
       expect((await setQuietHours(churchId, 'cy', body)).status, label).toBe(400)
     }
+
+    expect(await readQuietHours(churchId, 'cy')).toEqual({ quietHours: kept })
+  })
+
+  it('answers 405 for unsupported methods on quiet hours', async () => {
+    const { churchId } = await seedChurch({ people: PEOPLE, channels: [] })
+
     for (const method of ['POST', 'DELETE']) {
       expect((await asMember(churchId, 'cy', '/me/quiet-hours', { method })).status, method).toBe(
         405,
       )
     }
-
-    expect(await readQuietHours(churchId, 'cy')).toEqual({ quietHours: kept })
   })
 
   it('answers 401 without a session', async () => {

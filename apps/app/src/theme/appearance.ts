@@ -67,9 +67,3 @@ export function useAppearance(): AppearanceState {
     () => state,
   )
 }
-
-/** Resets the in-memory appearance choice to an unread cold start, for tests. */
-export function resetAppearanceForTests(): void {
-  loading = false
-  set({ loaded: false, choice: 'system' })
-}

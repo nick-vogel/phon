@@ -44,6 +44,7 @@ const WRITE_ROUTES: Array<[label: string, method: string, path: string, body: un
 
 describe('the deployed Worker and the seeded test identities', () => {
   it('refuses a test identity on every authenticated GET and WebSocket route', async () => {
+    // On, so the test entry answers the GIF search 200 and the 401 below is the identity's alone.
     turnFlag('ops_gif_search', true)
     fakeKlipy()
     const { churchId } = await seedChurch({
@@ -59,6 +60,7 @@ describe('the deployed Worker and the seeded test identities', () => {
     })
 
     for (const [label, path, headers] of GET_ROUTES) {
+      // The test entry accepts the identity, so the refusal below is the deployed entry's own.
       const viaTestEntry = await asMember(churchId, 'ana', path, { headers })
       expect(viaTestEntry.status, label).toBe(path.endsWith('socket') ? 101 : 200)
       viaTestEntry.webSocket?.accept()

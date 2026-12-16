@@ -2,7 +2,6 @@ import { runInDurableObject } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { afterEach, beforeEach } from 'vitest'
 import { churchListCache } from '../../src/church-list.ts'
-import { setPlanningCenterWaitForTests } from '../../src/planning-center.ts'
 import { clearMinimumAppVersion } from './app-version.ts'
 import { clearTurnedFlags } from './flags.ts'
 import { network } from './network.ts'
@@ -28,7 +27,6 @@ afterEach(async () => {
     // The church list cache outlives a test too, so the next test's list would otherwise answer
     // with this test's churches.
     churchListCache.clear()
-    setPlanningCenterWaitForTests(null)
     clearTurnedFlags()
     clearMinimumAppVersion()
   }

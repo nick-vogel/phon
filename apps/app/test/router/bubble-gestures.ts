@@ -1,8 +1,10 @@
 import type { ChannelHistory, ChannelList, Member, Message } from '@phon/api-types'
 import { act, fireEvent, screen, waitFor } from 'expo-router/testing-library'
 import type { SharedValue } from 'react-native-reanimated'
+import { saveSession } from '../../src/api/session'
+import { markUrgentSetupSeen } from '../../src/urgent-setup'
 import { installChannelSocket } from './channel-socket'
-import { answerServer, storeSession, storeUrgentSetupSeen } from './fakes'
+import { answerServer } from './fakes'
 import { startApp } from './start-app'
 
 export type HostElement = NonNullable<typeof screen.root>
@@ -133,8 +135,8 @@ export async function openChannelShowing(
     ],
   }
   const history: ChannelHistory = { messages: [message], authors: [GRACE] }
-  storeSession('test-session')
-  storeUrgentSetupSeen()
+  await saveSession('test-session')
+  await markUrgentSetupSeen()
   answerServer('GET', '/me/oversight-notice', { status: 200, body: { seen: true } })
   answerServer('GET', '/me', { status: 200, body: me })
   answerServer('GET', '/channels', { status: 200, body: channels })

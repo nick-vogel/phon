@@ -24,9 +24,9 @@ import { SESSION_STORAGE_KEY } from '../../src/api/session'
  * - the native alert: `Alert.alert`, which taps the button a test named.
  *
  * Jest gives each test file a fresh module registry, so each file starts with an empty store and
- * the app's module state unread. Within a file the app's module state carries from one test to
- * the next, as it does across screens on a phone, so a test that needs a fresh launch goes in its
- * own file.
+ * the app's module state unread. `reset.ts` clears the fakes, session and sync-connected notice
+ * after every test so related flows share a file; tests that trigger a one-way module latch such as
+ * `update-required.ts` keep their own file or use `jest.isolateModulesAsync`.
  */
 
 const mockSecureStore = new Map<string, string>()
@@ -44,11 +44,6 @@ jest.mock('expo-secure-store', () => ({
 /** Stores a session token on the fake device, as a sign-in on an earlier launch left it. */
 export function storeSession(token: string): void {
   mockSecureStore.set(SESSION_STORAGE_KEY, token)
-}
-
-/** Marks the first-run urgent setup screen as already seen on the fake device. */
-export function storeUrgentSetupSeen(): void {
-  mockSecureStore.set('phon.urgent-setup-seen', 'seen')
 }
 
 jest.mock('../../src/push', () => ({
