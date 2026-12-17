@@ -149,20 +149,15 @@ describe('the scripts that need values run through the env wrapper', () => {
   const pkg = JSON.parse(readFileSync(resolve(REPO_ROOT, 'package.json'), 'utf8'))
   const wrapped = (name) => pkg.scripts[name]?.startsWith('node scripts/with-env.mjs ') ?? false
 
-  // CI holds no age key and runs `pnpm lint`, `pnpm typecheck` and `pnpm test`
-  // bare: the server tests set their own fixed secrets in vitest.config.ts.
+  // CI holds no age key and runs `pnpm lint`, `pnpm typecheck`, `pnpm test:scripts`
+  // and `pnpm test` bare: the server tests set their own fixed secrets in vitest.config.ts.
   // `pnpm build` is a `wrangler deploy --dry-run` and an Expo export, and stays
   // bare too. The contrast with the dev scripts is what makes this a rule
   // rather than a snapshot.
   it('wraps the dev scripts and leaves the CI and build scripts bare', () => {
-    expect(['dev:server', 'dev:app', 'lint', 'typecheck', 'test', 'build'].map(wrapped)).toEqual([
-      true,
-      true,
-      false,
-      false,
-      false,
-      false,
-    ])
+    expect(
+      ['dev:server', 'dev:app', 'lint', 'typecheck', 'test', 'test:scripts', 'build'].map(wrapped),
+    ).toEqual([true, true, false, false, false, false, false])
   })
 })
 

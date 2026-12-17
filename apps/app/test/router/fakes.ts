@@ -24,9 +24,10 @@ import { SESSION_STORAGE_KEY } from '../../src/api/session'
  * - the native alert: `Alert.alert`, which taps the button a test named.
  *
  * Jest gives each test file a fresh module registry, so each file starts with an empty store and
- * the app's module state unread. Within a file the app's module state carries from one test to
- * the next, as it does across screens on a phone, so a test that needs a fresh launch goes in its
- * own file.
+ * the app's module state unread. `reset.ts` clears the fakes, session (`clearSession`, which
+ * leaves `session.loaded` true) and sync-connected notice after every test so related flows share
+ * a file. A test that needs a fresh unread launch (`loadSession()` from SecureStore) or sets a
+ * one-way module latch (`update-required.ts`) goes in its own file or uses `jest.isolateModules`.
  */
 
 const mockSecureStore = new Map<string, string>()
@@ -185,3 +186,14 @@ jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons?: Alert
   mockAlertAnswer = null
   buttons?.find((button) => button.text === answer)?.onPress?.()
 })
+
+/** Resets all router test fakes between tests so multiple flows can share a Jest suite. */
+export function resetFakes(): void {
+  mockSecureStore.clear()
+  serverAnswers.clear()
+  serverRequests.length = 0
+  urlListeners.clear()
+  mockPlanningCenterAnswer = 'cancel'
+  mockAlertAnswer = null
+  ;(globalThis.fetch as jest.Mock).mockClear()
+}

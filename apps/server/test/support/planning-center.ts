@@ -1,3 +1,4 @@
+import { vi } from 'vitest'
 import { network } from './network.ts'
 
 /** Planning Center's API origin, the only origin the fake answers for. */
@@ -108,7 +109,7 @@ export function fakePlanningCenter(options: FakePlanningCenterOptions = {}) {
     if (!request.headers.get('user-agent')) {
       return Response.json({ error: 'forbidden' }, { status: 403 })
     }
-    const form = new URLSearchParams(await request.text())
+    const form = new URLSearchParams(new TextDecoder().decode(await request.arrayBuffer()))
     const client =
       form.get('client_id') === TEST_CLIENT.id && form.get('client_secret') === TEST_CLIENT.secret
 
@@ -336,4 +337,38 @@ function base64url(bytes: Uint8Array): string {
   let binary = ''
   for (const byte of bytes) binary += String.fromCharCode(byte)
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+/**
+ * Resolves `setTimeout` waits of at least 1 s on the next macrotask and advances `Date.now()`
+ * inside the callback when the wait actually completes, so Planning Center `Retry-After` and
+ * pacing tests assert real call-timestamp gaps without sleeping on the wall clock (and still fail
+ * if production code fires a wait without awaiting it).
+ */
+export function fastForwardSecondWaits(): { waitedSeconds: number[]; restore: () => void } {
+  const waitedSeconds: number[] = []
+  let now = Date.now()
+  const realSetTimeout = globalThis.setTimeout
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+  const timers = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((
+    callback: (...args: unknown[]) => void,
+    ms?: number,
+    ...args: unknown[]
+  ) => {
+    if (typeof ms === 'number' && ms >= 1_000) {
+      waitedSeconds.push(ms / 1_000)
+      return realSetTimeout(() => {
+        now += ms
+        callback(...args)
+      }, 0)
+    }
+    return realSetTimeout(callback, ms, ...args)
+  }) as typeof setTimeout)
+  return {
+    waitedSeconds,
+    restore: () => {
+      timers.mockRestore()
+      clock.mockRestore()
+    },
+  }
 }

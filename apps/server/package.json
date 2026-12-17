@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p test && tsc --noEmit -p test/config",
-    "test": "vitest run && node --test 'test/config/*.test.ts'",
+    "test": "vitest run && node --test 'test/config/*.test.ts' 'test/unit/*.test.ts'",
     "build": "wrangler deploy --dry-run --outdir dist",
     "types": "wrangler types",
     "preview": "wrangler preview --ignore-base-config"

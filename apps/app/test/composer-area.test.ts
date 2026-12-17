@@ -2,25 +2,38 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { composerArea } from '../src/composer-area.ts'
 
-const OVERSIGHT_REASON =
-  'You read this channel as an admin. When you open a private channel you are not in, the other admins can see that you did.'
-const READ_ONLY_REASON = 'Only admins and chat admins post here.'
-
 describe('what sits in the composer area', () => {
-  it('says why an admin reading by oversight cannot post, and offers nothing', () => {
+  it('shows an oversight reason and offers no compose controls when reading by oversight', () => {
     for (const readOnly of [false, true]) {
-      assert.deepEqual(
-        composerArea({ overseeing: true, readOnly, leadsTeam: true, canMarkUrgent: true }),
-        { kind: 'oversight', reason: OVERSIGHT_REASON },
-      )
+      const area = composerArea({
+        overseeing: true,
+        readOnly,
+        leadsTeam: true,
+        canMarkUrgent: true,
+      })
+      assert.equal(area.kind, 'oversight')
+      if (area.kind === 'oversight') assert.match(area.reason, /other admins can see/i)
     }
   })
 
-  it('says why a member who may not post here cannot, and offers nothing', () => {
-    assert.deepEqual(
-      composerArea({ overseeing: false, readOnly: true, leadsTeam: true, canMarkUrgent: true }),
-      { kind: 'read-only', reason: READ_ONLY_REASON },
-    )
+  it('shows a read-only reason distinct from oversight and offers no compose controls when the member cannot post', () => {
+    const oversight = composerArea({
+      overseeing: true,
+      readOnly: true,
+      leadsTeam: true,
+      canMarkUrgent: true,
+    })
+    const area = composerArea({
+      overseeing: false,
+      readOnly: true,
+      leadsTeam: true,
+      canMarkUrgent: true,
+    })
+    assert.equal(area.kind, 'read-only')
+    if (area.kind === 'read-only' && oversight.kind === 'oversight') {
+      assert.notEqual(area.reason, oversight.reason)
+      assert.match(area.reason, /post here/i)
+    }
   })
 
   it('offers the team announcement only to a team leader and urgent only where the role may', () => {

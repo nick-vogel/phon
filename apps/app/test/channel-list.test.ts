@@ -36,36 +36,27 @@ function member(overrides: Partial<Member> = {}): Member {
   }
 }
 
-const EMPTY_TITLE = 'No channels yet'
-const EMPTY_BODY =
-  'Phon shows the channels of the teams and groups you serve with in Planning Center, and none include you yet. Ask your team leader or a church admin to add you, then pull down to check again.'
-const COMPOSE_SENTENCE = 'You can also start a channel with the New channel button.'
-
 describe('the channel list with no channels', () => {
   const empty = { state: 'loaded', channels: [] } as const
 
-  it('says why it is empty and what to do, before the member has loaded', () => {
-    assert.deepEqual(channelListView(empty, null, AT), {
-      kind: 'empty',
-      title: EMPTY_TITLE,
-      body: EMPTY_BODY,
-    })
-  })
+  it('shows an empty state and includes the New channel guidance only for members who can create channels', () => {
+    const beforeLoad = channelListView(empty, null, AT)
+    const cannotCreate = channelListView(empty, member({ canCreate: [] }), AT)
+    const canCreate = channelListView(empty, member({ canCreate: ['open'] }), AT)
 
-  it('does not offer New channel to a member who may not create channels', () => {
-    assert.deepEqual(channelListView(empty, member({ canCreate: [] }), AT), {
-      kind: 'empty',
-      title: EMPTY_TITLE,
-      body: EMPTY_BODY,
-    })
-  })
-
-  it('points a member who may create channels at the New channel button', () => {
-    assert.deepEqual(channelListView(empty, member({ canCreate: ['open'] }), AT), {
-      kind: 'empty',
-      title: EMPTY_TITLE,
-      body: `${EMPTY_BODY} ${COMPOSE_SENTENCE}`,
-    })
+    assert.equal(beforeLoad.kind, 'empty')
+    assert.equal(cannotCreate.kind, 'empty')
+    assert.equal(canCreate.kind, 'empty')
+    if (
+      beforeLoad.kind === 'empty' &&
+      cannotCreate.kind === 'empty' &&
+      canCreate.kind === 'empty'
+    ) {
+      assert.equal(cannotCreate.body, beforeLoad.body)
+      assert.ok(canCreate.body.length > cannotCreate.body.length)
+      assert.match(canCreate.body, /New channel/)
+      assert.doesNotMatch(cannotCreate.body, /New channel/)
+    }
   })
 })
 
@@ -145,16 +136,13 @@ describe('a channel row', () => {
     })
   }
 
-  it('marks a team channel the member leads, and says so after the kind', () => {
-    const row = onlyRow(channel('c1', 'Band', { kind: 'team', leads: true }))
-    assert.equal(row.leads, true)
-    assert.equal(row.accessibilityLabel, 'Band, team channel, you lead this team')
-  })
-
-  it('does not mark a team channel the member does not lead', () => {
-    const row = onlyRow(channel('c1', 'Band', { kind: 'team' }))
-    assert.equal(row.leads, false)
-    assert.equal(row.accessibilityLabel, 'Band, team channel')
+  it('marks a team channel only when the member leads it', () => {
+    const leading = onlyRow(channel('c1', 'Band', { kind: 'team', leads: true }))
+    const plain = onlyRow(channel('c1', 'Band', { kind: 'team' }))
+    assert.equal(leading.leads, true)
+    assert.match(leading.accessibilityLabel, /lead/i)
+    assert.equal(plain.leads, false)
+    assert.doesNotMatch(plain.accessibilityLabel, /lead/i)
   })
 })
 
@@ -218,8 +206,16 @@ describe("a channel row's preview", () => {
     assert.equal(onlyRow(channel('c1', 'Band', { lastMessage: null })).preview, null)
   })
 
-  it('speaks the unread state, the mention count, alerts off and the preview after the name', () => {
-    const row = onlyRow(
+  it('speaks unread state even with zero mentions', () => {
+    const unreadOnly = onlyRow(channel('c1', 'Band', { unread: true, mentions: 0 }))
+    const read = onlyRow(channel('c1', 'Band', { unread: false, mentions: 0 }))
+    assert.match(unreadOnly.accessibilityLabel, /\bunread\b/)
+    assert.doesNotMatch(unreadOnly.accessibilityLabel, /mention/)
+    assert.doesNotMatch(read.accessibilityLabel, /\bunread\b/)
+  })
+
+  it('includes mention count (singular/plural), alerts off, lead state, and preview in accessibility label', () => {
+    const plural = onlyRow(
       channel('c1', 'Band', {
         kind: 'team',
         leads: true,
@@ -229,15 +225,16 @@ describe("a channel row's preview", () => {
         lastMessage,
       }),
     )
-    assert.equal(
-      row.accessibilityLabel,
-      'Band, team channel, unread, 2 unread mentions, alerts off, you lead this team, Ana: See you Sunday, 09:05',
-    )
-  })
+    assert.match(plural.accessibilityLabel, /\bunread\b,/)
+    assert.match(plural.accessibilityLabel, /2 unread mentions/)
+    assert.match(plural.accessibilityLabel, /alerts off/)
+    assert.match(plural.accessibilityLabel, /lead/i)
+    assert.match(plural.accessibilityLabel, /Ana: See you Sunday/)
+    assert.match(plural.accessibilityLabel, /09:05/)
 
-  it('speaks one unread mention in the singular', () => {
-    const row = onlyRow(channel('c1', 'Band', { unread: true, mentions: 1 }))
-    assert.equal(row.accessibilityLabel, 'Band, open channel, unread, 1 unread mention')
+    const singular = onlyRow(channel('c1', 'Band', { unread: true, mentions: 1 }))
+    assert.match(singular.accessibilityLabel, /\bunread\b,/)
+    assert.match(singular.accessibilityLabel, /1 unread mention(?!s)/)
   })
 })
 

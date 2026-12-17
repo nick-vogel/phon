@@ -26,6 +26,7 @@ import { birthdateFor } from './support/people.ts'
 import {
   type FakePlanningCenterOptions,
   fakePlanningCenter,
+  fastForwardSecondWaits,
   newOrganizationId,
   PLANNING_CENTER,
 } from './support/planning-center.ts'
@@ -671,36 +672,48 @@ describe('the roster sync and a private channel', () => {
 
 describe("the roster sync and Planning Center's rate limit", () => {
   it('waits out a 429 for its Retry-After, repeats the call, and completes', async () => {
-    const { churchId, services } = await connectedChurch()
-    services.throttle('/services/v2/teams', ['1'])
+    const waits = fastForwardSecondWaits()
+    try {
+      const { churchId, services } = await connectedChurch()
+      services.throttle('/services/v2/teams', ['1'])
 
-    await runScheduled()
+      await runScheduled()
 
-    const calls = servicesCalls()
-    const [throttled, repeated] = calls
-    expect(throttled?.url).toBe(`${PLANNING_CENTER}/services/v2/teams?per_page=100`)
-    expect(repeated?.url).toBe(throttled?.url)
-    expect((repeated?.at ?? 0) - (throttled?.at ?? 0)).toBeGreaterThanOrEqual(1000)
-    expect(await listedOfKind(churchId, 'ana', 'team')).toEqual(['team-11', 'team-14'])
-    expect(await listedOfKind(churchId, 'fay', 'team-leads')).toEqual(['team-leads'])
+      const calls = servicesCalls()
+      const [throttled, repeated] = calls
+      expect(throttled?.url).toBe(`${PLANNING_CENTER}/services/v2/teams?per_page=100`)
+      expect(repeated?.url).toBe(throttled?.url)
+      expect((repeated?.at ?? 0) - (throttled?.at ?? 0)).toBeGreaterThanOrEqual(1_000)
+      expect(waits.waitedSeconds).toEqual([1])
+      expect(await listedOfKind(churchId, 'ana', 'team')).toEqual(['team-11', 'team-14'])
+      expect(await listedOfKind(churchId, 'fay', 'team-leads')).toEqual(['team-leads'])
+    } finally {
+      waits.restore()
+    }
   })
 
   it('waits the rate period once an answer says the limit is reached, before its next call', async () => {
-    const { churchId } = await connectedChurch([TEAMS[0] as FakeTeam], {
-      rateLimit: { limit: 2, periodSeconds: 1 },
-    })
+    const waits = fastForwardSecondWaits()
+    try {
+      const { churchId } = await connectedChurch([TEAMS[0] as FakeTeam], {
+        rateLimit: { limit: 2, periodSeconds: 1 },
+      })
 
-    await runScheduled()
+      await runScheduled()
 
-    // Teams, Worship's people, Worship's leaders: the second answer reports 2 of 2.
-    const calls = servicesCalls()
-    expect(calls.map((call) => new URL(call.url).pathname)).toEqual([
-      '/services/v2/teams',
-      '/services/v2/teams/11/people',
-      '/services/v2/teams/11/team_leaders',
-    ])
-    expect((calls[2]?.at ?? 0) - (calls[1]?.at ?? 0)).toBeGreaterThanOrEqual(1000)
-    expect(await listedOfKind(churchId, 'bo', 'team')).toEqual(['team-11'])
+      // Teams, Worship's people, Worship's leaders: the second answer reports 2 of 2.
+      const calls = servicesCalls()
+      expect(calls.map((call) => new URL(call.url).pathname)).toEqual([
+        '/services/v2/teams',
+        '/services/v2/teams/11/people',
+        '/services/v2/teams/11/team_leaders',
+      ])
+      expect((calls[2]?.at ?? 0) - (calls[1]?.at ?? 0)).toBeGreaterThanOrEqual(1_000)
+      expect(waits.waitedSeconds).toEqual([1])
+      expect(await listedOfKind(churchId, 'bo', 'team')).toEqual(['team-11'])
+    } finally {
+      waits.restore()
+    }
   })
 
   it('changes nothing when Planning Center still answers 429 after five retries', async () => {

@@ -5,12 +5,13 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import { expectedNames } from './local-env.mjs'
 
@@ -21,10 +22,21 @@ import { expectedNames } from './local-env.mjs'
 const REPO_ROOT = join(import.meta.dirname, '..', '..')
 const WRAPPER = join(REPO_ROOT, 'scripts', 'with-env.mjs')
 const EXPECTED = expectedNames(readFileSync(join(REPO_ROOT, '.env.example'), 'utf8'))
+const dirs = []
+
+afterEach(() => {
+  while (dirs.length > 0) rmSync(dirs.pop(), { recursive: true, force: true })
+})
+
+function tempDir(prefix) {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  dirs.push(dir)
+  return dir
+}
 
 /** A PATH that holds this node and nothing else, so `sops` cannot be found. */
 function nodeOnlyPath() {
-  const dir = mkdtempSync(join(tmpdir(), 'with-env-path-'))
+  const dir = tempDir('with-env-path-')
   symlinkSync(process.execPath, join(dir, 'node'))
   return dir
 }
@@ -41,7 +53,7 @@ const wrapper = (args, env, script = WRAPPER) =>
 
 /** A copy of this checkout's wrapper, package.json and .env.example, so a test can add files. */
 function checkoutCopy() {
-  const root = mkdtempSync(join(tmpdir(), 'with-env-copy-'))
+  const root = tempDir('with-env-copy-')
   cpSync(join(REPO_ROOT, 'scripts'), join(root, 'scripts'), { recursive: true })
   for (const file of ['package.json', '.env.example'])
     cpSync(join(REPO_ROOT, file), join(root, file))
@@ -63,7 +75,7 @@ describe('with-env, where it stops', () => {
     () => {
       const run = wrapper(
         ['dev:server'],
-        shellWithoutExpected({ SOPS_ENV_DIR: mkdtempSync(join(tmpdir(), 'no-envs-')) }),
+        shellWithoutExpected({ SOPS_ENV_DIR: tempDir('no-envs-') }),
       )
       expect(run.status).toBe(1)
       expect(run.stderr).toMatch(/no .*phon\/local\.env, so the values come from the shell alone/)
@@ -74,7 +86,7 @@ describe('with-env, where it stops', () => {
 
   // The secrets repo holds the file, but this machine has no `sops`.
   it('fails with exit 1 and a hint when the secrets repo has the file and sops is missing', () => {
-    const envs = mkdtempSync(join(tmpdir(), 'envs-'))
+    const envs = tempDir('envs-')
     mkdirSync(join(envs, 'phon'))
     writeFileSync(join(envs, 'phon', 'local.env'), '')
     const run = wrapper(['dev:server'], {

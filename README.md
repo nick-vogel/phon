@@ -20,13 +20,14 @@ Run these from the root after `pnpm install`:
 
 - `pnpm lint`: Biome over the whole workspace.
 - `pnpm typecheck`: TypeScript in every package.
-- `pnpm test`: the tests in every package.
+- `pnpm test`: the app and server test suites (`apps/app` and `apps/server`).
+- `pnpm test:scripts`: the repository, release, and privacy script tests (`scripts/**/*.test.mjs`).
 - `pnpm build`: the Worker's `wrangler deploy --dry-run`, which bundles it without deploying, and an Expo export of the app for iOS and Android into `apps/app/dist`.
 - `pnpm dev:server`: `wrangler dev` for the Worker, with the local env (see "Local development").
 - `pnpm dev:app`: `expo start` for the phone app, with the local env.
 - `pnpm env:check`: checks that the local env delivers every name in `.env.example`, and that no package holds an env file of its own. It prints names only.
 
-CI runs `lint`, `typecheck` and `test` on every pull request.
+CI runs `lint`, `typecheck`, `test:scripts` and `test` on every pull request.
 
 ## Local development
 
@@ -329,7 +330,7 @@ Then point a Simulator dev build at the `sign-in` Preview URL, as above. "Connec
 
 ## Tests
 
-The server's tests run inside Cloudflare's Vitest integration (`@cloudflare/vitest-plugin`), against the Worker's public surface: its HTTP routes and its WebSockets. Every outgoing fetch goes through one recorder, `apps/server/test/support/network.ts`, which answers only the calls a test stubs and fails the test on any other. The R2 bucket is Miniflare's local simulation: the `IMAGES` binding in `wrangler.jsonc` has no `remote` key, and `apps/server/vitest.config.ts` replaces it with a local bucket in any case, so no test reaches a real one. The configuration tests, `apps/server/test/config/*.test.ts`, run with `node --test` instead, because they read `wrangler.jsonc` with wrangler itself, which runs in Node.
+The server's tests run inside Cloudflare's Vitest integration (`@cloudflare/vitest-plugin`), against the Worker's public surface: its HTTP routes and its WebSockets. Every outgoing fetch goes through one recorder, `apps/server/test/support/network.ts`, which answers only the calls a test stubs and fails the test on any other. The R2 bucket is Miniflare's local simulation: the `IMAGES` binding in `wrangler.jsonc` has no `remote` key, and `apps/server/vitest.config.ts` replaces it with a local bucket in any case, so no test reaches a real one. The configuration tests (`apps/server/test/config/*.test.ts`) and pure unit tests (`apps/server/test/unit/*.test.ts`) run with `node --test` instead, because they read `wrangler.jsonc` with wrangler in Node or test pure server logic without booting Miniflare. Repo, release, and privacy script tests (`scripts/**/*.test.mjs`) run through `pnpm test:scripts` (and in CI's `tooling` job) so default `pnpm test` stays focused on the app and server packages.
 
 The tests run against a test entry, `apps/server/test/support/test-worker.ts`, which accepts seeded test identities and has a seed route. The deployed entry, `apps/server/src/index.ts`, has neither. The sign-in, connect and roster sync tests drive the deployed entry against a fake Planning Center, `apps/server/test/support/planning-center.ts`, fake Services and Groups APIs, `apps/server/test/support/services.ts` and `apps/server/test/support/groups.ts`, which page and throttle the same way through `apps/server/test/support/json-api.ts`, and a fake People API for birthdate reads and writes, `apps/server/test/support/people.ts`. The GIF search tests run against a fake KLIPY, `apps/server/test/support/klipy.ts`, which records every search's query. The roster sync tests run the deployed entry's `scheduled` handler, and assert only on what people can list and open afterwards and on the recorded Planning Center calls. In the fakes and the seed, a person whose fixture names no birthdate has an adult's (`ADULT_BIRTHDATE` in `apps/server/test/support/people.ts`), and `null` is none on file.
 

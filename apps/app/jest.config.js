@@ -16,12 +16,14 @@ module.exports = {
     ...presetIgnores,
   ],
   resolver: '<rootDir>/test/router/resolver.js',
+  cacheDirectory: '<rootDir>/.jest-cache',
   testMatch: ['<rootDir>/test/router/**/*.test.tsx'],
   setupFiles: ['<rootDir>/test/router/native-modules.ts', '<rootDir>/test/router/fakes.ts'],
-  // `renderRouter` loads the app directory inside the first test of each worker, so on an empty
-  // transform cache (every CI run) that test pays for transforming the whole app: 31 to 39 s per
-  // first suite, measured with `jest --no-cache` locally and in CI on 2026-12-01. Jest's 5 s
-  // default fails it there, and only there.
+  setupFilesAfterEnv: ['<rootDir>/test/router/reset.ts'],
+  // `renderRouter` loads the app directory inside the first test of each worker, so on a cold
+  // transform cache (a fresh checkout or a CI cache miss) that test pays for transforming the whole
+  // app: 31 to 39 s per first suite, measured with `jest --no-cache` locally and in CI on
+  // 2026-12-01. Jest's 5 s default fails it there, and only there.
   testTimeout: 60_000,
   maxWorkers: 2,
   moduleNameMapper: {

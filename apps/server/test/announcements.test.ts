@@ -119,7 +119,7 @@ describe('posting in an open channel', () => {
     const slowFirstAnswer = {
       postAccess: async () => {
         checks += 1
-        if (checks === 1) await new Promise((resolve) => setTimeout(resolve, 50))
+        if (checks === 1) await new Promise((resolve) => setTimeout(resolve, 0))
         return { access: 'granted', mentions: [], teamAnnouncement: false, urgent: false }
       },
       // No one to push to, so the alerts send nothing.

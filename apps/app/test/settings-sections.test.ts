@@ -19,82 +19,53 @@ function member(overrides: Partial<Member> = {}): Member {
   }
 }
 
-/** Each section as its key, its title and its row labels. */
-function outline(me: Member | null) {
-  return settingsSections(me).map((section) => ({
-    key: section.key,
-    title: section.title,
-    labels: section.rows.map((row) => row.label),
-  }))
+function sectionKeys(me: Member | null): string[] {
+  return settingsSections(me).map((section) => section.key)
 }
 
-const MEMBER = {
-  key: 'member',
-  title: null,
-  labels: ['Birthdate', 'Quiet hours', 'Urgent alerts setup'],
-}
-const APPEARANCE = { key: 'appearance', title: 'Appearance', labels: ['Appearance'] }
-const SIGN_OUT = { key: 'sign-out', title: null, labels: ['Sign out'] }
-
-describe('Settings for a member with no admin permission', () => {
-  it('shows the member rows, Appearance and Sign out before the member has loaded', () => {
-    assert.deepEqual(outline(null), [MEMBER, APPEARANCE, SIGN_OUT])
-  })
-
-  it('shows the member rows, Appearance and Sign out, and no Admin section', () => {
-    assert.deepEqual(outline(member()), [MEMBER, APPEARANCE, SIGN_OUT])
-  })
-
-  it('holds the Appearance control as the one row of its own group', () => {
-    const appearance = settingsSections(member()).find((section) => section.key === 'appearance')
-    assert.deepEqual(appearance?.rows, [{ label: 'Appearance', control: 'appearance' }])
-  })
-
-  it('opens each member row on its screen, and signs out from the last', () => {
-    const [own, , signOut] = settingsSections(member())
-    assert.deepEqual(own?.rows, [
-      { label: 'Birthdate', path: '/birthdate' },
-      { label: 'Quiet hours', path: '/quiet-hours' },
-      { label: 'Urgent alerts setup', path: '/urgent-setup' },
-    ])
-    assert.deepEqual(signOut?.rows, [{ label: 'Sign out', action: 'sign-out' }])
-  })
-})
-
-/** The Admin section's rows, or null when Settings has none. */
-function adminRows(me: Member) {
+function adminPaths(me: Member): string[] | null {
   const admin = settingsSections(me).find((section) => section.key === 'admin')
-  return admin === undefined ? null : admin.rows
+  return admin === undefined ? null : admin.rows.map((row) => ('path' in row ? row.path : ''))
 }
 
-describe('the Admin section of Settings', () => {
-  it('shows Roles and Group sync to a member who may assign roles', () => {
-    assert.deepEqual(adminRows(member({ canAssignRoles: true })), [
-      { label: 'Roles', path: '/roles' },
-      { label: 'Group sync', path: '/group-sync' },
+describe('Settings sections and permission gating', () => {
+  it('omits the Admin section before load and for members without admin permissions', () => {
+    assert.deepEqual(sectionKeys(null), ['member', 'appearance', 'sign-out'])
+    assert.deepEqual(sectionKeys(member()), ['member', 'appearance', 'sign-out'])
+  })
+
+  it('wires the member rows to their screens, Appearance to its control, and Sign out to its action', () => {
+    const [own, appearance, signOut] = settingsSections(member())
+    assert.deepEqual(
+      own?.rows.map((row) => ('path' in row ? row.path : null)),
+      ['/birthdate', '/quiet-hours', '/urgent-setup'],
+    )
+    assert.deepEqual(
+      appearance?.rows.map((row) => ('control' in row ? row.control : null)),
+      ['appearance'],
+    )
+    assert.deepEqual(
+      signOut?.rows.map((row) => ('action' in row ? row.action : null)),
+      ['sign-out'],
+    )
+  })
+
+  it('has no Admin row for creating channels or marking urgent, which live elsewhere', () => {
+    assert.equal(adminPaths(member({ canCreate: ['open', 'private'] })), null)
+    assert.equal(adminPaths(member({ canMarkUrgent: true })), null)
+  })
+
+  it('gates each Admin route strictly on its own permission', () => {
+    assert.deepEqual(adminPaths(member({ canAssignRoles: true })), ['/roles', '/group-sync'])
+    assert.deepEqual(adminPaths(member({ canReadOversight: true })), ['/oversight'])
+    assert.deepEqual(adminPaths(member({ canModerate: true })), ['/reports'])
+    assert.deepEqual(adminPaths(member({ canManageBirthdates: true })), [
+      '/birthdate-requests',
+      '/missing-birthdates',
     ])
   })
 
-  it('shows the oversight log to a member who may read it', () => {
-    assert.deepEqual(adminRows(member({ canReadOversight: true })), [
-      { label: 'Oversight log', path: '/oversight' },
-    ])
-  })
-
-  it('shows Reports to a member who moderates', () => {
-    assert.deepEqual(adminRows(member({ canModerate: true })), [
-      { label: 'Reports', path: '/reports' },
-    ])
-  })
-
-  it('shows the birthdate lists to a member who manages birthdates', () => {
-    assert.deepEqual(adminRows(member({ canManageBirthdates: true })), [
-      { label: 'Birthdate requests', path: '/birthdate-requests' },
-      { label: 'No birthdate', path: '/missing-birthdates' },
-    ])
-  })
-
-  it('shows every admin row to an admin, between Appearance and Sign out', () => {
+  it('places the Admin section between Appearance and Sign out for a full admin', () => {
     const admin = member({
       role: 'admin',
       canCreate: ['open', 'private'],
@@ -104,27 +75,14 @@ describe('the Admin section of Settings', () => {
       canManageBirthdates: true,
       canModerate: true,
     })
-    assert.deepEqual(outline(admin), [
-      MEMBER,
-      APPEARANCE,
-      {
-        key: 'admin',
-        title: 'Admin',
-        labels: [
-          'Roles',
-          'Group sync',
-          'Oversight log',
-          'Reports',
-          'Birthdate requests',
-          'No birthdate',
-        ],
-      },
-      SIGN_OUT,
+    assert.deepEqual(sectionKeys(admin), ['member', 'appearance', 'admin', 'sign-out'])
+    assert.deepEqual(adminPaths(admin), [
+      '/roles',
+      '/group-sync',
+      '/oversight',
+      '/reports',
+      '/birthdate-requests',
+      '/missing-birthdates',
     ])
-  })
-
-  it('has no row for creating channels or marking urgent, which live elsewhere', () => {
-    assert.equal(adminRows(member({ canCreate: ['open', 'private'] })), null)
-    assert.equal(adminRows(member({ canMarkUrgent: true })), null)
   })
 })

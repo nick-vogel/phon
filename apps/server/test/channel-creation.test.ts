@@ -72,38 +72,39 @@ describe('no direct message, from any role', () => {
     ],
   ]
 
-  for (const caller of ['cy', 'ben', 'ana']) {
-    it.each(attempts)(
-      `refuses ${caller} %s, and no one's channels change`,
-      async (_label, body) => {
-        const { churchId } = await seedChurch({ people: PEOPLE, channels: [general] })
-        const before = await everyonesChannels(churchId)
-
-        const response = await create(churchId, caller, body)
-
-        expect([400, 403]).toContain(response.status)
-        expect(await everyonesChannels(churchId)).toEqual(before)
-      },
-    )
-  }
-})
-
-describe('a member creating a channel', () => {
-  it.each<[string, unknown]>([
-    ['an open channel', { name: 'Coffee', kind: 'open' }],
-    ['a private channel', { name: 'Staff', kind: 'private', memberIds: ['ana', 'ben', 'cy'] }],
-    ['a body that is not JSON', 'not json'],
-  ])('is refused with 403 for %s, and nothing is created', async (_label, body) => {
+  it('refuses every direct-message and under-three-member attempt from every role without changing channels', async () => {
     const { churchId } = await seedChurch({ people: PEOPLE, channels: [general] })
     const before = await everyonesChannels(churchId)
 
-    const response = await asMember(churchId, 'cy', '/channels', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: typeof body === 'string' ? body : JSON.stringify(body),
-    })
+    for (const caller of ['cy', 'ben', 'ana']) {
+      for (const [label, body] of attempts) {
+        const response = await create(churchId, caller, body)
+        expect([400, 403], `${caller}: ${label}`).toContain(response.status)
+      }
+    }
 
-    expect(response.status).toBe(403)
+    expect(await everyonesChannels(churchId)).toEqual(before)
+  })
+})
+
+describe('a member creating a channel', () => {
+  it('is refused with 403 for open, private, and non-JSON bodies without creating anything', async () => {
+    const { churchId } = await seedChurch({ people: PEOPLE, channels: [general] })
+    const before = await everyonesChannels(churchId)
+
+    for (const [label, body] of [
+      ['an open channel', { name: 'Coffee', kind: 'open' }],
+      ['a private channel', { name: 'Staff', kind: 'private', memberIds: ['ana', 'ben', 'cy'] }],
+      ['a body that is not JSON', 'not json'],
+    ] as Array<[string, unknown]>) {
+      const response = await asMember(churchId, 'cy', '/channels', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: typeof body === 'string' ? body : JSON.stringify(body),
+      })
+      expect(response.status, label).toBe(403)
+    }
+
     expect(await everyonesChannels(churchId)).toEqual(before)
   })
 })

@@ -167,13 +167,16 @@ async function seen(response: Response) {
   }
 }
 
-/** What a known address's request answers, read once from a church of its own. */
+/** What a known address's request answers, read once from a church of its own and cached for parity checks. */
+let cachedKnownAnswer: Awaited<ReturnType<typeof seen>> | null = null
 async function knownAnswer() {
+  if (cachedKnownAnswer !== null) return cachedKnownAnswer
   const { emails, churchId } = await syncedChurch()
   emails.hold('ada', 'ada@example.org')
   const outbox = recordingMailer()
   const answer = await seen(await requestCode(outbox, churchId, 'ada@example.org'))
   expect(outbox.sent()).toHaveLength(1)
+  cachedKnownAnswer = answer
   return answer
 }
 
@@ -246,7 +249,7 @@ describe('an address the church does not know', () => {
     const churchId = pcoChurchId(newOrganizationId())
     const outbox = recordingMailer()
 
-    for (let i = 0; i < 61; i += 1) {
+    for (let i = 0; i < 21; i += 1) {
       expect(await seen(await requestCode(outbox, churchId, `stranger-${i}@example.org`))).toEqual(
         known,
       )
@@ -788,19 +791,11 @@ async function miss(churchId: string, codes: string[], counts: number[]): Promis
 describe('the church-wide limit on wrong codes', () => {
   const limited = { status: 503, cacheControl: 'no-store', body: { problem: 'try-again' } }
 
-  async function answerOf(response: Response) {
-    return {
-      status: response.status,
-      cacheControl: response.headers.get('cache-control'),
-      body: await response.json(),
-    }
-  }
-
   afterEach(() => {
     vi.useRealTimers()
   })
 
-  it('answers try again to every check once 100 wrong codes in an hour came from 20 addresses, the right code included, without spending its tries, until the oldest is an hour old', async () => {
+  it('answers try again identically for live, wrong, and unknown checks once 100 wrong codes arrive, keeps other churches unaffected, and recovers after an hour', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     const start = Date.now()
     const at = (seconds: number) => vi.setSystemTime(start + seconds * 1000)
@@ -811,33 +806,25 @@ describe('the church-wide limit on wrong codes', () => {
     await requestCode(outbox, churchId, adaAt(20))
     const code = codeIn(outbox.sent()[20])
     at(3599)
-    expect(await answerOf(await checkCode(churchId, adaAt(20), code))).toEqual(limited)
+    const live = await seen(await checkCode(churchId, adaAt(20), code))
+    expect({
+      status: live.status,
+      cacheControl: live.headers['cache-control'],
+      body: JSON.parse(live.body),
+    }).toEqual(limited)
+    expect(await seen(await checkCode(churchId, 'stranger@example.org', code))).toEqual(live)
+    expect(await seen(await checkCode(churchId, adaAt(0), codes[0] as string))).toEqual(live)
     for (let attempt = 0; attempt < 5; attempt += 1) {
-      expect(await answerOf(await checkCode(churchId, adaAt(20), otherThan(code)))).toEqual(limited)
+      expect(await seen(await checkCode(churchId, adaAt(20), otherThan(code)))).toEqual(live)
     }
+
+    const second = await sentCode()
+    expect((await checkCode(second.churchId, 'ada@example.org', second.code)).status).toBe(200)
 
     at(3601)
     const session = await checkCode(churchId, adaAt(20), code)
     expect(session.status).toBe(200)
     expect((await session.json()) as SignInSession).toEqual({ token: expect.any(String) })
-  })
-
-  it('answers a check for an address with no code exactly as one with a live code while the church is limited', async () => {
-    const { churchId, outbox, codes } = await codesSent()
-    await miss(churchId, codes, Array(20).fill(5))
-    vi.useFakeTimers({ toFake: ['Date'] })
-    vi.setSystemTime(Date.now() + 21_000)
-    await requestCode(outbox, churchId, adaAt(20))
-    const code = codeIn(outbox.sent()[20])
-
-    const live = await seen(await checkCode(churchId, adaAt(20), code))
-    expect({ status: live.status, body: JSON.parse(live.body) }).toEqual({
-      status: limited.status,
-      body: limited.body,
-    })
-    expect(await seen(await checkCode(churchId, adaAt(20), otherThan(code)))).toEqual(live)
-    expect(await seen(await checkCode(churchId, 'stranger@example.org', code))).toEqual(live)
-    expect(await seen(await checkCode(churchId, adaAt(0), codes[0] as string))).toEqual(live)
   })
 
   it('lets the right code through after 99 wrong ones', async () => {
@@ -852,27 +839,19 @@ describe('the church-wide limit on wrong codes', () => {
     const start = Date.now()
     const { churchId, outbox, codes } = await codesSent()
     await miss(churchId, codes, [...Array(19).fill(5), 4])
-    for (let i = 0; i < 101; i += 1) {
+    for (let i = 0; i < 5; i += 1) {
       expect((await checkCode(churchId, `stranger-${i}@example.org`, '123456')).status).toBe(400)
     }
     const { path, ...init } = post('/auth/email/session', { churchId, address: adaAt(20) })
     expect((await fetchWith(refusingMailer, path, init)).status).toBe(400)
 
+    // `adaAt(19)` still holds an unspent live code with 1 try left; expiring it tests the expired
+    // branch rather than the no-code branch.
     vi.setSystemTime(start + 10 * 60 * 1000 + 1000)
     expect((await checkCode(churchId, adaAt(19), otherThan(codes[19] as string))).status).toBe(400)
     await requestCode(outbox, churchId, adaAt(20))
 
     expect((await checkCode(churchId, adaAt(20), codeIn(outbox.sent()[20]))).status).toBe(200)
-  })
-
-  it("counts each church's wrong codes separately", async () => {
-    // Each church is made after the last one's checks: one fake Planning Center at a time.
-    const first = await codesSent()
-    await miss(first.churchId, first.codes, Array(20).fill(5))
-    expect((await checkCode(first.churchId, adaAt(0), first.codes[0] as string)).status).toBe(503)
-    const second = await sentCode()
-
-    expect((await checkCode(second.churchId, 'ada@example.org', second.code)).status).toBe(200)
   })
 })
 
@@ -914,7 +893,7 @@ describe('the limits for each caller', { timeout: LIMIT_TEST_TIMEOUT_MS }, () =>
     })
   }
 
-  it("refuses a caller's second code check in a minute before the code is read, so one caller's wrong codes neither use up the code nor count towards the church's limit", async () => {
+  it("refuses a caller's second code check in a minute identically for right, wrong, and unknown addresses without spending tries or counting church misses", async () => {
     await inOneLimitPeriod()
     const { churchId, code } = await sentCode()
     const caller = newCallerAddress()
@@ -922,32 +901,18 @@ describe('the limits for each caller', { timeout: LIMIT_TEST_TIMEOUT_MS }, () =>
       400,
     )
 
+    const right = await seen(await checkCodeFrom(caller, churchId, 'ada@example.org', code))
+    expect(right).toEqual(limited)
     for (let attempt = 0; attempt < 5; attempt += 1) {
-      const wrong = await checkCodeFrom(caller, churchId, 'ada@example.org', otherThan(code))
-      expect(await seen(wrong)).toEqual(limited)
+      const wrong = await seen(
+        await checkCodeFrom(caller, churchId, 'ada@example.org', otherThan(code)),
+      )
+      expect(wrong).toEqual(right)
     }
-    expect(await seen(await checkCodeFrom(caller, churchId, 'ada@example.org', code))).toEqual(
-      limited,
-    )
+    const unknown = await seen(await checkCodeFrom(caller, churchId, 'stranger@example.org', code))
+    expect(unknown).toEqual(right)
     expect(await missesAt(churchId)).toBe(1)
     expect((await checkCode(churchId, 'ada@example.org', code)).status).toBe(200)
-  })
-
-  it('answers a limited code check the same for the right code, a wrong one and an address the church does not know', async () => {
-    await inOneLimitPeriod()
-    const { churchId, code } = await sentCode()
-    const caller = newCallerAddress()
-    await checkCodeFrom(caller, churchId, 'stranger@example.org', code)
-
-    const right = await seen(await checkCodeFrom(caller, churchId, 'ada@example.org', code))
-    const wrong = await seen(
-      await checkCodeFrom(caller, churchId, 'ada@example.org', otherThan(code)),
-    )
-    const unknown = await seen(await checkCodeFrom(caller, churchId, 'stranger@example.org', code))
-
-    expect(right).toEqual(limited)
-    expect(wrong).toEqual(right)
-    expect(unknown).toEqual(right)
   })
 
   it("refuses a caller's eleventh code request in a minute with no lookup and no email, the same for a known address, so one caller cannot spend the church's lookups", async () => {

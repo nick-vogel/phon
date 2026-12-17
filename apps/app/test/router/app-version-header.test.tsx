@@ -14,9 +14,10 @@ import { startApp } from './start-app'
 import { findSignInButton } from './steps'
 import { connectSyncAccountFromSignIn, SYNC_CONNECTED_LINE } from './sync-connect'
 
-// What this test cannot observe, and the Simulator walk that covers it: see `startApp`. The photo
-// upload and the image download go around the global `fetch`, so `upload-app-version.test.tsx` and
-// `download-app-version.test.tsx` check their header.
+// What these tests cannot observe, and the Simulator walk that covers them: see `startApp`.
+// Photo upload and image download bypass global `fetch` and are covered in
+// `native-image-clients.test.tsx`; 426 update screens are in `update-required-call.test.tsx`
+// and `update-required-socket.test.tsx`.
 
 const MEMBER: Member = {
   personId: 'person-1',

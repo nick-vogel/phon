@@ -1,18 +1,29 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 // eng-pipeline#53. Every launcher that runs one child (here, the env wrapper) hands its exit status back to pnpm, and passes Ctrl-C on. A launcher
 // that reports 0 when its dev server was interrupted tells pnpm, and any
 // script chained after it, that the run passed.
 
 const RUN_CHILD = join(import.meta.dirname, 'run-child.mjs')
+const dirs = []
+
+afterEach(() => {
+  while (dirs.length > 0) rmSync(dirs.pop(), { recursive: true, force: true })
+})
+
+function tempDir(prefix) {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  dirs.push(dir)
+  return dir
+}
 
 /** A launcher script that runs `command args` through runChild. */
 function launcher(command, args) {
-  const dir = mkdtempSync(join(tmpdir(), 'run-child-'))
+  const dir = tempDir('run-child-')
   const file = join(dir, 'launch.mjs')
   writeFileSync(
     file,
@@ -32,8 +43,21 @@ describe('runChild', () => {
   // when it re-raised the signal on itself, so the re-raise was caught and the
   // process exited 0.
   it('dies of the same signal when the child is interrupted', async () => {
-    const child = spawn(process.execPath, [launcher('/bin/sleep', ['30'])], { stdio: 'ignore' })
-    await new Promise((resolve) => setTimeout(resolve, 300))
+    const child = spawn(
+      process.execPath,
+      [launcher('/bin/sh', ['-c', 'printf ready; exec /bin/sleep 30'])],
+      { stdio: ['ignore', 'pipe', 'ignore'] },
+    )
+    await new Promise((resolve, reject) => {
+      let out = ''
+      child.stdout.on('data', (chunk) => {
+        out += chunk.toString()
+        if (out.includes('ready')) resolve()
+      })
+      child.once('exit', (code, signal) =>
+        reject(new Error(`exited before ready: ${code}/${signal}`)),
+      )
+    })
     child.kill('SIGINT')
     const [code, signal] = await new Promise((resolve) =>
       child.on('exit', (...result) => resolve(result)),
@@ -54,7 +78,7 @@ describe('runChild', () => {
   // the lookup of a missing command fail with ENOTDIR, which used to escape as a
   // stack trace instead of this one line.
   it('exits 1 and names the command when the PATH lookup fails with ENOTDIR', () => {
-    const fileOnPath = join(mkdtempSync(join(tmpdir(), 'run-child-path-')), 'not-a-dir')
+    const fileOnPath = join(tempDir('run-child-path-'), 'not-a-dir')
     writeFileSync(fileOnPath, '')
     const run = spawnSync(process.execPath, [launcher('no-such-command', [])], {
       encoding: 'utf8',

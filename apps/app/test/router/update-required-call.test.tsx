@@ -4,7 +4,8 @@ import { startApp } from './start-app'
 
 // What this test cannot observe, and the Simulator walk that covers it: see `startApp`. The
 // Simulator demo of phon#46 shows the update screen against a local Worker whose minimum is above
-// the app's version.
+// the app's version. Kept in its own file so `update-required.ts` keeps its production one-way
+// latch with no test-only reset hook.
 
 test('a 426 from a server call shows the update screen in place of every other screen', async () => {
   storeSession('test-session')

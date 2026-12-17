@@ -2,19 +2,13 @@ import { act, screen } from 'expo-router/testing-library'
 import { useState } from 'react'
 import { DeviceEventEmitter, Dimensions, StyleSheet } from 'react-native'
 import type * as Reanimated from 'react-native-reanimated'
+import type { HostElement } from './bubble-gestures'
 import { longPressTheBubble, openChannelShowing, textFromGrace } from './bubble-gestures'
-import type { HostElement } from './reading-order'
 
 // What these tests cannot observe, and the Simulator walk that covers it: Jest reads the positions
 // the overlay hands its views, in window points, from a bubble frame the test makes up, so it
 // cannot see the bar drawn, its tail, or how it looks against a real header and real rows. The
 // walk long presses a one-line bubble in a channel and sees the bar sit just above it.
-
-// Gesture Handler's test environment check, as `double-tap.test.tsx` explains.
-jest.mock('react-native-gesture-handler/lib/module/utils', () => ({
-  ...jest.requireActual('react-native-gesture-handler/lib/module/utils'),
-  isTestEnv: () => true,
-}))
 
 /** The reaction bar's pill, 48 points tall (the chat library's `BAR_HEIGHT`, 7.2.0). */
 const BAR_HEIGHT = 48

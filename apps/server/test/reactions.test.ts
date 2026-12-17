@@ -154,20 +154,25 @@ describe('reacting to a message', () => {
 })
 
 describe('a reaction the server refuses', () => {
-  it.each([
-    ['a word', 'ok'],
-    ['two emoji', '👍👍'],
-    ['an emoji and text', '👍 yes'],
-    ['an empty string', ''],
-  ])('refuses %s as the emoji, and stores nothing', async (_name, emoji) => {
+  it('refuses non-emoji, multiple emoji, text, and empty strings, and stores nothing', async () => {
     const { churchId } = await seedChurch({ people: [ben, cy], channels: [general] })
     const benSocket = await openSocket(churchId, 'ben', 'general')
-    const message = await post(benSocket, 'Rehearsal at 6')
+    try {
+      const message = await post(benSocket, 'Rehearsal at 6')
 
-    benSocket.send({ type: 'react', messageId: message.id, emoji })
-
-    expect(await benSocket.nextFrame()).toMatchObject({ type: 'error' })
-    expect((await readHistory(churchId, 'cy', 'general')).messages[0]?.reactions).toEqual([])
+      for (const [name, emoji] of [
+        ['a word', 'ok'],
+        ['two emoji', '👍👍'],
+        ['an emoji and text', '👍 yes'],
+        ['an empty string', ''],
+      ] as const) {
+        benSocket.send({ type: 'react', messageId: message.id, emoji })
+        expect(await benSocket.nextFrame(), name).toMatchObject({ type: 'error' })
+      }
+      expect((await readHistory(churchId, 'cy', 'general')).messages[0]?.reactions).toEqual([])
+    } finally {
+      benSocket.close()
+    }
   })
 
   it('takes a single emoji built of several code points, such as a flag or a family', async () => {

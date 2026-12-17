@@ -21,6 +21,8 @@ type Config = Settings & { previews?: Settings }
 
 const serverRoot = join(import.meta.dirname, '..', '..')
 
+let cachedConfig: Config | undefined
+
 /**
  * The Worker's configuration as wrangler reads it to deploy. A Preview takes no setting from the top
  * level: `wrangler preview` deploys the `previews` block alone, so each test below reads the two
@@ -28,7 +30,10 @@ const serverRoot = join(import.meta.dirname, '..', '..')
  * from a package it bundles and does not install, so TypeScript reads that one as `any`.
  */
 function config(): Config {
-  return unstable_readConfig({ config: join(serverRoot, 'wrangler.jsonc') })
+  if (cachedConfig === undefined) {
+    cachedConfig = unstable_readConfig({ config: join(serverRoot, 'wrangler.jsonc') }) as Config
+  }
+  return cachedConfig
 }
 
 function previews(of: Config): Settings {

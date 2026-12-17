@@ -1,7 +1,7 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import {
   childEnv,
@@ -25,6 +25,17 @@ import {
 
 const HOME = '/Users/someone'
 const NODE = '/opt/node/bin/node'
+const dirs = []
+
+afterEach(() => {
+  while (dirs.length > 0) rmSync(dirs.pop(), { recursive: true, force: true })
+})
+
+function tempDir(prefix) {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  dirs.push(dir)
+  return dir
+}
 
 describe('secretsDir', () => {
   it('is ~/.config/sops/envs by default', () => {
@@ -89,9 +100,9 @@ describe('childEnv', () => {
 describe('localEnvSource', () => {
   /** A checkout whose package.json names `phon`, and a secrets repo that may hold its file. */
   function setup({ withFile }) {
-    const root = mkdtempSync(join(tmpdir(), 'with-env-root-'))
+    const root = tempDir('with-env-root-')
     writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'phon' }))
-    const dir = mkdtempSync(join(tmpdir(), 'with-env-envs-'))
+    const dir = tempDir('with-env-envs-')
     if (withFile) {
       mkdirSync(join(dir, 'phon'))
       writeFileSync(join(dir, 'phon', 'local.env'), '')
@@ -186,7 +197,7 @@ describe('profileArgv', () => {
 describe('strayEnvFiles', () => {
   /** A checkout with the two package folders, each holding the named files. */
   function checkout(files) {
-    const root = mkdtempSync(join(tmpdir(), 'with-env-stray-'))
+    const root = tempDir('with-env-stray-')
     for (const dir of PACKAGE_DIRS) mkdirSync(join(root, dir), { recursive: true })
     for (const file of files) writeFileSync(join(root, file), '')
     return root

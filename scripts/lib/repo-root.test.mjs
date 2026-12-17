@@ -130,9 +130,6 @@ describe('every script that spawns a child runs in its own checkout first', () =
     expect(firstSpawnIndex("import { readFileSync } from 'node:fs'\nre.exec(s)")).toBe(-1)
   })
 
-  // EVERY SPELLING THE PREVIOUS VERSION MISSED, pinned. The dynamic-import case is
-  // not hypothetical: Riverbed's gate-optimistic-sources.mjs uses it, and the detector skipped
-  // that file entirely while both enforcement cases reported green.
   it('sees a spawn however the module was brought in', () => {
     const spellings = [
       "import { execSync } from 'node:child_process'\nexecSync('ls')",

@@ -174,51 +174,48 @@ describe('searching GIFs', () => {
     expect(answered.gifs.map((gif) => gif.id)).toEqual(['wave'])
   })
 
-  it.each([
-    ['answers something that is not a search', { status: 200, body: { result: true } }],
-    ['answers result false', { status: 200, body: { result: false, data: null } }],
-    ['fails', { status: 500, body: 'Internal error' }],
-  ])('answers 502 when KLIPY %s', async (_label, failWith) => {
+  it('answers 502 when KLIPY returns a malformed payload, error status, or network error', async () => {
     const churchId = await church()
-    fakeKlipy({ failWith })
 
-    const answered = await asMember(churchId, 'ben', '/gifs?q=hello')
+    for (const [label, failWith] of [
+      ['answers something that is not a search', { status: 200, body: { result: true } }],
+      ['answers result false', { status: 200, body: { result: false, data: null } }],
+      ['fails', { status: 500, body: 'Internal error' }],
+    ] as const) {
+      fakeKlipy({ failWith })
+      const answered = await asMember(churchId, 'ben', '/gifs?q=hello')
+      expect(answered.status, label).toBe(502)
+      expect(await answered.text(), label).toBe('GIF search is unavailable')
+    }
 
-    expect(answered.status).toBe(502)
-    expect(await answered.text()).toBe('GIF search is unavailable')
-  })
-
-  it('answers 502 when KLIPY cannot be reached', async () => {
-    const churchId = await church()
     network.stubPath('GET', KLIPY_SEARCH, () => {
       throw new TypeError('Network connection lost')
     })
-
-    const answered = await asMember(churchId, 'ben', '/gifs?q=hello')
-
-    expect(answered.status).toBe(502)
+    expect((await asMember(churchId, 'ben', '/gifs?q=hello')).status).toBe(502)
   })
 
-  it.each([
-    ['no session', 401, '/gifs?q=hello', 'GET', 'none'],
-    ['a person the church does not know', 404, '/gifs?q=hello', 'GET', 'stranger'],
-    ['a POST', 405, '/gifs?q=hello', 'POST', 'ben'],
-    ['no search text', 400, '/gifs', 'GET', 'ben'],
-    ['only spaces', 400, '/gifs?q=%20%20', 'GET', 'ben'],
-    ['search text past 100 characters', 400, `/gifs?q=${'a'.repeat(101)}`, 'GET', 'ben'],
-    ['page 0', 400, '/gifs?q=hello&page=0', 'GET', 'ben'],
-    ['page 51', 400, '/gifs?q=hello&page=51', 'GET', 'ben'],
-    ['a page that is not a number', 400, '/gifs?q=hello&page=two', 'GET', 'ben'],
-  ])('refuses %s with %i, and asks KLIPY nothing', async (_label, status, path, method, who) => {
+  it('refuses unauthorized, wrong-method, and invalid query requests without calling KLIPY', async () => {
     const churchId = await church()
     fakeKlipy({ pages: [[klipyItem('wave')]] })
 
-    const answered =
-      who === 'none'
-        ? await exports.default.fetch(`https://phon.test${path}`, { method })
-        : await asMember(churchId, who, path, { method })
+    for (const [label, status, path, method, who] of [
+      ['no session', 401, '/gifs?q=hello', 'GET', 'none'],
+      ['a person the church does not know', 404, '/gifs?q=hello', 'GET', 'stranger'],
+      ['a POST', 405, '/gifs?q=hello', 'POST', 'ben'],
+      ['no search text', 400, '/gifs', 'GET', 'ben'],
+      ['only spaces', 400, '/gifs?q=%20%20', 'GET', 'ben'],
+      ['search text past 100 characters', 400, `/gifs?q=${'a'.repeat(101)}`, 'GET', 'ben'],
+      ['page 0', 400, '/gifs?q=hello&page=0', 'GET', 'ben'],
+      ['page 51', 400, '/gifs?q=hello&page=51', 'GET', 'ben'],
+      ['a page that is not a number', 400, '/gifs?q=hello&page=two', 'GET', 'ben'],
+    ] as const) {
+      const answered =
+        who === 'none'
+          ? await exports.default.fetch(`https://phon.test${path}`, { method })
+          : await asMember(churchId, who, path, { method })
+      expect(answered.status, label).toBe(status)
+    }
 
-    expect(answered.status).toBe(status)
     expect(klipyCalls()).toEqual([])
   })
 })

@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import {
+  APP_VERSION_HEADER,
+  compareAppVersions,
+  parseAppVersion,
+  refuseOutdatedApp,
+} from '../../src/app-version.ts'
+import { callerKey } from '../../src/caller-limits.ts'
+import { readFlag } from '../../src/flags.ts'
+
+describe('callerKey', () => {
+  it('distinguishes distinct IPv4 addresses and normalizes IPv4-mapped IPv6 addresses to IPv4', () => {
+    assert.notEqual(callerKey('203.0.113.7'), callerKey('203.0.113.8'))
+    assert.equal(callerKey('::ffff:203.0.113.7'), callerKey('203.0.113.7'))
+    assert.equal(callerKey('::FFFF:203.0.113.7'), callerKey('203.0.113.7'))
+    assert.equal(callerKey('0:0:0:0:0:ffff:203.0.113.7'), callerKey('203.0.113.7'))
+  })
+
+  it('groups IPv6 addresses by /64 regardless of notation', () => {
+    const key = callerKey('2001:db8:0:1:2:3:4:5')
+    assert.equal(callerKey('2001:DB8::1:0:0:0:9'), key)
+    assert.equal(callerKey('2001:0db8:0000:0001::'), key)
+    assert.notEqual(callerKey('2001:db8:0:2::5'), key)
+    assert.notEqual(callerKey('2001:db8::5'), key)
+  })
+
+  it('gives each unreadable address its own key distinct from readable addresses', () => {
+    const malformed = [
+      '2001:db8::1::2',
+      '2001:db8:0:1:2:3:4:5:6',
+      '2001:db8:0:1:12345::',
+      'bad:203.0.113.7',
+    ]
+    const keys = malformed.map(callerKey)
+    assert.equal(new Set(keys).size, malformed.length)
+    for (const key of keys) {
+      for (const readable of [null, '203.0.113.7', '192.0.2.1', '2001:db8:0:1::']) {
+        assert.notEqual(key, callerKey(readable))
+      }
+    }
+  })
+
+  it('shares one key for missing or empty caller addresses', () => {
+    assert.equal(callerKey(null), callerKey(''))
+    assert.notEqual(callerKey(null), callerKey('203.0.113.7'))
+  })
+})
+
+describe('readFlag', () => {
+  it('returns the flag boolean when the var is a JSON boolean', () => {
+    assert.equal(readFlag({ FLAG_OPS_GIF_SEARCH: true }, 'ops_gif_search'), true)
+    assert.equal(readFlag({ FLAG_OPS_GIF_SEARCH: false }, 'ops_gif_search'), false)
+  })
+
+  // A flip is a commit (eng-pipeline#87): non-boolean vars fall back to the registry default.
+  it('falls back to the registry default when the var is missing or not a boolean', () => {
+    for (const nonBoolean of [undefined, 'true', 1, null]) {
+      assert.equal(readFlag({ FLAG_OPS_GIF_SEARCH: nonBoolean }, 'ops_gif_search'), false)
+    }
+  })
+})
+
+describe('app version parsing and refusal', () => {
+  it('parses semver versions, rejects non-semver strings, and orders pre-releases before releases', () => {
+    const v199 = parseAppVersion('1.9.9')
+    const v200Beta = parseAppVersion('2.0.0-beta.1')
+    const v200 = parseAppVersion('2.0.0')
+    const v210 = parseAppVersion('2.10.0')
+    assert.ok(v199 && v200Beta && v200 && v210)
+    assert.ok(compareAppVersions(v199, v200) < 0)
+    assert.ok(compareAppVersions(v200Beta, v200) < 0)
+    assert.equal(compareAppVersions(v200, v200), 0)
+    assert.ok(compareAppVersions(v210, v200) > 0)
+    assert.equal(parseAppVersion('2.0'), null)
+  })
+
+  it('refuses only requests carrying a parseable version below the minimum', () => {
+    const min = parseAppVersion('2.0.0')
+    const req = (version?: string) =>
+      new Request('https://phon.test/me', {
+        headers: version === undefined ? {} : { [APP_VERSION_HEADER]: version },
+      })
+    assert.equal(refuseOutdatedApp(req('1.9.9'), min)?.status, 426)
+    assert.equal(refuseOutdatedApp(req('2.0.0-beta.1'), min)?.status, 426)
+    assert.equal(refuseOutdatedApp(req('2.0.0'), min), null)
+    assert.equal(refuseOutdatedApp(req('2.10.0'), min), null)
+    assert.equal(refuseOutdatedApp(req(undefined), min), null)
+    assert.equal(refuseOutdatedApp(req('2.0'), min), null)
+    assert.equal(refuseOutdatedApp(req('0.0.1'), null), null)
+  })
+})

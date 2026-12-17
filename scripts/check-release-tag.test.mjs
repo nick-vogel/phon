@@ -3,58 +3,87 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
 // check-release-tag.mjs against a scratch git repository, whose `main` stands in for origin/main.
 const SCRIPT = fileURLToPath(new URL('./check-release-tag.mjs', import.meta.url))
 
 let dir
 afterEach(async () => {
-  if (dir) await rm(dir, { recursive: true, force: true })
+  if (dir) {
+    await rm(dir, { recursive: true, force: true })
+    dir = undefined
+  }
 })
 
-function git(...args) {
-  const result = spawnSync('git', args, { cwd: dir, encoding: 'utf8' })
+function gitIn(cwd, ...args) {
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8' })
   if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`)
   return result.stdout.trim()
 }
 
-async function commit(file, message) {
-  await writeFile(join(dir, file), `${message}\n`)
-  git('add', file)
-  git('commit', '-q', '-m', message)
-  return git('rev-parse', 'HEAD')
+function git(...args) {
+  return gitIn(dir, ...args)
+}
+
+async function commitIn(cwd, file, message) {
+  await writeFile(join(cwd, file), `${message}\n`)
+  gitIn(cwd, 'add', file)
+  gitIn(cwd, 'commit', '-q', '-m', message)
+  return gitIn(cwd, 'rev-parse', 'HEAD')
+}
+
+function commit(file, message) {
+  return commitIn(dir, file, message)
+}
+
+async function initRepo() {
+  const repo = await mkdtemp(join(tmpdir(), 'release-tag-'))
+  gitIn(repo, 'init', '-q', '-b', 'main')
+  gitIn(repo, 'config', 'user.name', 'Maintainer')
+  gitIn(repo, 'config', 'user.email', 'maintainer@users.noreply.github.com')
+  const sha = await commitIn(repo, 'README.md', 'First commit')
+  return { repo, sha }
 }
 
 /** A scratch repository with one commit on `main`, whose SHA it answers. */
 async function scratch() {
-  dir = await mkdtemp(join(tmpdir(), 'release-tag-'))
-  git('init', '-q', '-b', 'main')
-  git('config', 'user.name', 'Maintainer')
-  git('config', 'user.email', 'maintainer@users.noreply.github.com')
-  return commit('README.md', 'First commit')
+  const created = await initRepo()
+  dir = created.repo
+  return created.sha
 }
 
-function check(args) {
-  return spawnSync('node', [SCRIPT, ...args], { cwd: dir, encoding: 'utf8' })
+function check(args, cwd = dir) {
+  return spawnSync('node', [SCRIPT, ...args], { cwd, encoding: 'utf8' })
 }
 
 describe('the release tag check', () => {
-  it('accepts a server tag on a commit on main', async () => {
-    const sha = await scratch()
+  let sharedDir
+  let sharedSha
+  beforeAll(async () => {
+    const created = await initRepo()
+    sharedDir = created.repo
+    sharedSha = created.sha
+  })
+  afterAll(async () => {
+    if (sharedDir) await rm(sharedDir, { recursive: true, force: true })
+  })
 
-    const result = check(['--tag', 'server-2026-12-06.1', '--commit', sha, '--main', 'main'])
+  it('accepts a server tag on a commit on main', () => {
+    const result = check(
+      ['--tag', 'server-2026-12-06.1', '--commit', sharedSha, '--main', 'main'],
+      sharedDir,
+    )
 
     expect(result.stderr).toBe('')
     expect(result.status).toBe(0)
   })
 
-  it('accepts the tenth release of a day', async () => {
-    const sha = await scratch()
-
-    expect(check(['--tag', 'server-2026-12-06.10', '--commit', sha, '--main', 'main']).status).toBe(
-      0,
-    )
+  it('accepts the tenth release of a day', () => {
+    expect(
+      check(['--tag', 'server-2026-12-06.10', '--commit', sharedSha, '--main', 'main'], sharedDir)
+        .status,
+    ).toBe(0)
   })
 
   it.each([
@@ -69,10 +98,8 @@ describe('the release tag check', () => {
     ['a day the month does not have', 'server-2026-02-30.1'],
     ['a suffix', 'server-2026-12-06.1-hotfix'],
     ['a leading v', 'vserver-2026-12-06.1'],
-  ])('refuses a tag with %s, naming the format', async (_case, tag) => {
-    const sha = await scratch()
-
-    const result = check(['--tag', tag, '--commit', sha, '--main', 'main'])
+  ])('refuses a tag with %s, naming the format', (_case, tag) => {
+    const result = check(['--tag', tag, '--commit', sharedSha, '--main', 'main'], sharedDir)
 
     expect(result.status).toBe(1)
     expect(result.stderr).toContain(tag)
@@ -91,20 +118,23 @@ describe('the release tag check', () => {
     expect(result.stderr).toContain('is not on main')
   })
 
-  it('refuses a commit git does not know', async () => {
-    await scratch()
+  it('refuses a commit git does not know', () => {
     const unknown = 'f'.repeat(40)
 
-    const result = check(['--tag', 'server-2026-12-06.1', '--commit', unknown, '--main', 'main'])
+    const result = check(
+      ['--tag', 'server-2026-12-06.1', '--commit', unknown, '--main', 'main'],
+      sharedDir,
+    )
 
     expect(result.status).toBe(1)
     expect(result.stderr).toContain(unknown)
   })
 
-  it('refuses when git does not know the main branch, so a checkout with no main never deploys', async () => {
-    const sha = await scratch()
-
-    const result = check(['--tag', 'server-2026-12-06.1', '--commit', sha, '--main', 'origin/main'])
+  it('refuses when git does not know the main branch, so a checkout with no main never deploys', () => {
+    const result = check(
+      ['--tag', 'server-2026-12-06.1', '--commit', sharedSha, '--main', 'origin/main'],
+      sharedDir,
+    )
 
     expect(result.status).toBe(2)
     expect(result.stderr).toContain('origin/main')
@@ -158,10 +188,8 @@ describe('the release tag check', () => {
     })
   })
 
-  it('refuses to run without a tag, a commit and a main branch', async () => {
-    const sha = await scratch()
-
-    const result = check(['--tag', 'server-2026-12-06.1', '--commit', sha])
+  it('refuses to run without a tag, a commit and a main branch', () => {
+    const result = check(['--tag', 'server-2026-12-06.1', '--commit', sharedSha], sharedDir)
 
     expect(result.status).toBe(2)
     expect(result.stderr).toContain('--main')

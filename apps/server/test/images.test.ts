@@ -68,6 +68,7 @@ describe('posting an image', () => {
     const message = await posted(churchId, 'ben', 'general', 'image/jpeg')
 
     expect(await cySocket.nextFrame()).toEqual({ type: 'message', message })
+    cySocket.close()
     expect((await readHistory(churchId, 'cy', 'general')).messages).toEqual([message])
     expect(message).toMatchObject({ body: '', image: { contentType: 'image/jpeg' } })
   })

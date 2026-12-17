@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
 // check-private-terms.mjs against a scratch git repository and a scratch terms file. The terms here are made up:
 // the real list stays outside the repository, since it names what it guards (.claude/rules/public-repository.md).
@@ -12,25 +12,38 @@ const TERMS = ['# a comment', '', 'Example Fellowship', 'word:EXF', 'retired-hos
 
 let dir
 afterEach(async () => {
-  if (dir) await rm(dir, { recursive: true, force: true })
+  if (dir) {
+    await rm(dir, { recursive: true, force: true })
+    dir = undefined
+  }
 })
 
-function git(...args) {
-  const result = spawnSync('git', args, { cwd: dir, encoding: 'utf8' })
+function gitIn(cwd, ...args) {
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8' })
   if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`)
   return result.stdout.trim()
 }
 
+function git(...args) {
+  return gitIn(dir, ...args)
+}
+
+async function initRepo(email = 'maintainer@users.noreply.github.com') {
+  const repo = await mkdtemp(join(tmpdir(), 'private-terms-'))
+  gitIn(repo, 'init', '-q', '-b', 'main')
+  gitIn(repo, 'config', 'user.name', 'Maintainer')
+  gitIn(repo, 'config', 'user.email', email)
+  await writeFile(join(repo, 'terms.txt'), TERMS)
+  await writeFile(join(repo, 'README.md'), 'A church team chat app.\n')
+  gitIn(repo, 'add', 'README.md')
+  gitIn(repo, 'commit', '-q', '-m', 'First commit')
+  return { repo, head: gitIn(repo, 'rev-parse', 'HEAD') }
+}
+
 async function scratch(email = 'maintainer@users.noreply.github.com') {
-  dir = await mkdtemp(join(tmpdir(), 'private-terms-'))
-  git('init', '-q', '-b', 'main')
-  git('config', 'user.name', 'Maintainer')
-  git('config', 'user.email', email)
-  await writeFile(join(dir, 'terms.txt'), TERMS)
-  await writeFile(join(dir, 'README.md'), 'A church team chat app.\n')
-  git('add', 'README.md')
-  git('commit', '-q', '-m', 'First commit')
-  return git('rev-parse', 'HEAD')
+  const created = await initRepo(email)
+  dir = created.repo
+  return created.head
 }
 
 async function commit(file, text, message = 'A change') {
@@ -40,9 +53,9 @@ async function commit(file, text, message = 'A change') {
   return git('rev-parse', 'HEAD')
 }
 
-function check(args, { terms = join(dir, 'terms.txt'), input } = {}) {
+function check(args, { cwd = dir, terms = join(cwd, 'terms.txt'), input } = {}) {
   return spawnSync('node', [SCRIPT, ...args], {
-    cwd: dir,
+    cwd,
     encoding: 'utf8',
     input,
     env: { ...process.env, PRIVATE_TERMS_FILE: terms },
@@ -181,33 +194,47 @@ describe('pnpm check:private', () => {
     expect(committer.stderr).toContain("'s author and committer holds the term on line 5")
   })
 
-  it('fails text on stdin that holds a term, for a pull request title and body', async () => {
-    await scratch()
-    const dirty = check(['--stdin'], { input: 'Fix the channel list\n\nFor Example Fellowship.' })
-    expect(dirty.status).toBe(1)
-    expect(dirty.stderr).toContain('stdin holds the term on line 3')
-    expect(check(['--stdin'], { input: 'Fix the channel list' }).status).toBe(0)
-  })
+  describe('read-only stdin and CLI argument checks', () => {
+    let sharedDir
+    beforeAll(async () => {
+      const created = await initRepo()
+      sharedDir = created.repo
+      await writeFile(join(sharedDir, 'notes.md'), 'clean\n')
+      gitIn(sharedDir, 'add', 'notes.md')
+      gitIn(sharedDir, 'commit', '-q', '-m', 'A change')
+    })
+    afterAll(async () => {
+      if (sharedDir) await rm(sharedDir, { recursive: true, force: true })
+    })
 
-  it.for([
-    { args: ['--', '--stdin'] },
-    { args: ['--', '--range', 'HEAD~1..HEAD'] },
-    { args: ['--rang', 'HEAD~1..HEAD'] },
-    { args: ['--stdin', '--range', 'HEAD~1..HEAD'] },
-    { args: ['--range', ''] },
-    { args: ['--range=--stdin'] },
-    { args: ['--range=--branches=nope'] },
-    { args: ['--range', 'HEAD~1..HEAD', '--range', 'HEAD..HEAD'] },
-    { args: ['--stdin', '--stdin'] },
-    { args: ['--'] },
-    { args: ['--range', 'no-such-ref..HEAD'] },
-  ])('refuses $args with exit 2 and checks nothing, even with no terms file', async ({ args }) => {
-    await scratch()
-    await commit('notes.md', 'clean\n')
-    const result = check(args, { terms: join(dir, 'no-such-terms.txt') })
-    expect(result.status).toBe(2)
-    expect(result.stderr).toMatch(/^check:private: /)
-    expect(result.stderr).not.toContain('no private terms file')
+    it('fails text on stdin that holds a term, for a pull request title and body', () => {
+      const dirty = check(['--stdin'], {
+        cwd: sharedDir,
+        input: 'Fix the channel list\n\nFor Example Fellowship.',
+      })
+      expect(dirty.status).toBe(1)
+      expect(dirty.stderr).toContain('stdin holds the term on line 3')
+      expect(check(['--stdin'], { cwd: sharedDir, input: 'Fix the channel list' }).status).toBe(0)
+    })
+
+    it.for([
+      { args: ['--', '--stdin'] },
+      { args: ['--', '--range', 'HEAD~1..HEAD'] },
+      { args: ['--rang', 'HEAD~1..HEAD'] },
+      { args: ['--stdin', '--range', 'HEAD~1..HEAD'] },
+      { args: ['--range', ''] },
+      { args: ['--range=--stdin'] },
+      { args: ['--range=--branches=nope'] },
+      { args: ['--range', 'HEAD~1..HEAD', '--range', 'HEAD..HEAD'] },
+      { args: ['--stdin', '--stdin'] },
+      { args: ['--'] },
+      { args: ['--range', 'no-such-ref..HEAD'] },
+    ])('refuses $args with exit 2 and checks nothing, even with no terms file', ({ args }) => {
+      const result = check(args, { cwd: sharedDir, terms: join(sharedDir, 'no-such-terms.txt') })
+      expect(result.status).toBe(2)
+      expect(result.stderr).toMatch(/^check:private: /)
+      expect(result.stderr).not.toContain('no private terms file')
+    })
   })
 
   it('reads --range=<range> as --range <range>', async () => {

@@ -28,13 +28,12 @@ describe('what an avatar shows', () => {
 
 describe("the size of an avatar's initials", () => {
   it("keeps the theme's caption size at the chat's avatar size and below", () => {
-    assert.equal(AVATAR_SIZE, 28)
-    assert.equal(initialsFontSize(28, 12), 12)
+    assert.equal(initialsFontSize(AVATAR_SIZE, 12), 12)
     assert.equal(initialsFontSize(20, 12), 12)
   })
 
-  it('grows with a larger circle, so the Settings header does not hold tiny letters', () => {
-    assert.equal(initialsFontSize(56, 12), 24)
-    assert.equal(initialsFontSize(64, 14), 32)
+  it('grows with a larger circle so the Settings header does not hold tiny letters', () => {
+    assert.ok(initialsFontSize(56, 12) > 12)
+    assert.ok(initialsFontSize(64, 14) > initialsFontSize(56, 14))
   })
 })

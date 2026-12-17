@@ -1,6 +1,8 @@
 import { env } from 'cloudflare:workers'
-import { describe, expect, it } from 'vitest'
+import type { Message } from '@phon/api-types'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { REGISTRY_NAME } from '../src/church-registry.ts'
+import { pushMessages, sendPushes } from '../src/expo-push.ts'
 import type { Identity } from '../src/identity.ts'
 import { envWithDirectory, envWithFailingClaim, registerDeviceWith } from './support/bindings.ts'
 import { postMessage, registerDevice, seedChurch } from './support/church.ts'
@@ -360,14 +362,51 @@ function steppedEnv(
 describe('a device registered by two churches at once, with a failure or cancellation at any call', {
   timeout: 30_000,
 }, () => {
-  for (const matrixCase of matrixCases()) {
+  let sharedChurches: Record<Church, string>
+  beforeAll(async () => {
+    const a = await seedChurch({ people: [ana, ben, cy], channels: [staff] })
+    const b = await seedChurch({ people: [ana, ben, cy], channels: [staff] })
+    const c = await seedChurch({ people: [ana, ben, cy], channels: [staff] })
+    sharedChurches = { A: a.churchId, B: b.churchId, C: c.churchId }
+  })
+
+  async function pushersFor(shared: string): Promise<string[]> {
+    const expo = fakeExpoPush()
+    const pushing: string[] = []
+    for (const churchId of [sharedChurches.A, sharedChurches.B, sharedChurches.C]) {
+      const { channelName, authorName, pushes } = await env.CHURCH_DIRECTORY.getByName(
+        churchId,
+      ).alertTargets(churchId, 'staff', { authorId: 'ana', mentions: [] })
+      const probeId = `probe-${churchId}-${shared}`
+      const probe: Message = {
+        id: probeId,
+        churchId,
+        channelId: 'staff',
+        authorId: 'ana',
+        body: 'Staff only',
+        sentAt: '2026-01-01T00:00:00.000Z',
+        mentions: [],
+        image: null,
+        reactions: [],
+      }
+      const messages = pushMessages(probe, { channelName, authorName }, pushes)
+      await sendPushes(env, churchId, messages)
+      const sent = expo
+        .pushes()
+        .filter((message) => 'messageId' in message.data && message.data.messageId === probeId)
+      if (sent.some((message) => message.to === shared)) pushing.push(churchId)
+    }
+    return pushing
+  }
+
+  const cases = matrixCases()
+  for (let caseIndex = 0; caseIndex < cases.length; caseIndex += 1) {
+    const matrixCase = cases[caseIndex] as MatrixCase
     it(matrixCase.name, async () => {
       const { registrants, refused, fault, calls } = matrixCase
-      const expo = fakeExpoPush()
-      const { a, b, c } = await threeChurches()
-      const churches: Record<Church, string> = { A: a.churchId, B: b.churchId, C: c.churchId }
-      const shared = tokenOf('shared-phone')
-      expect((await registerDevice(a.churchId, 'cy', shared)).status).toBe(204)
+      const churches = sharedChurches
+      const shared = tokenOf(`shared-matrix-${caseIndex}`)
+      expect((await registerDevice(churches.A, 'cy', shared)).status).toBe(204)
 
       let base: Env = env
       for (const who of refused) {
@@ -454,22 +493,14 @@ describe('a device registered by two churches at once, with a failure or cancell
       expect(off).toEqual([])
       expect(ran).toEqual(calls.map((planned) => `${planned.who} ${planned.label}`))
       expect({ [first]: answerFirst, [second]: answerSecond }).toEqual(matrixCase.answers)
+      const pushing = await pushersFor(shared)
+      // Every church the registry lists for the phone holds a row for it, so pushes to it; no
+      // church the registry does not list pushes to it.
       const registry = env.CHURCH_REGISTRY.getByName(REGISTRY_NAME)
-      const pushers = async () => {
-        const pushing: string[] = []
-        for (const church of [a, b, c]) {
-          if ((await pushedTo(expo, church.churchId)).includes(shared))
-            pushing.push(church.churchId)
-        }
-        return pushing
-      }
-
-      const pushing = await pushers()
-      // Every church the registry lists for the phone holds a row for it, so pushes to it.
       const listed: string[] = []
-      for (const church of [a, b, c]) {
-        if ((await registry.ownedBy(church.churchId, [shared])).length > 0) {
-          listed.push(church.churchId)
+      for (const churchId of [churches.A, churches.B, churches.C]) {
+        if ((await registry.ownedBy(churchId, [shared])).length > 0) {
+          listed.push(churchId)
         }
       }
       expect(listed).toEqual(pushing)
@@ -478,8 +509,8 @@ describe('a device registered by two churches at once, with a failure or cancell
       // it and does not is a phone that hears nothing until its next launch.
       expect(pushing).toEqual(matrixCase.pushing.map((church) => churches[church]))
 
-      expect((await registerDevice(c.churchId, 'cy', shared)).status).toBe(204)
-      expect(await pushers()).toEqual([c.churchId])
+      expect((await registerDevice(churches.C, 'cy', shared)).status).toBe(204)
+      expect(await pushersFor(shared)).toEqual([churches.C])
     })
   }
 })

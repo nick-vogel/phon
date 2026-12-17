@@ -71,25 +71,24 @@ const OPENS = { listed: true, history: 200, socket: 101 }
 const REFUSED = { listed: false, history: 404, socket: 404 }
 
 describe('a minor and an adult, channel kind by channel kind', () => {
-  it.each([
-    ['announcements', 'news', OPENS, OPENS],
-    ['open', 'general', REFUSED, OPENS],
-    ['team', 'team-1', OPENS, OPENS],
-    ['team leads', 'leads-1', OPENS, OPENS],
-    ['small group', 'group-1', REFUSED, OPENS],
-    ['private', 'staff', REFUSED, OPENS],
-  ])(
-    '%s: the minor and the adult open it as the rule says',
-    async (_kind, channelId, minor, adult) => {
-      const { churchId } = await seedChurch({
-        people: [ada, tia, abe, cal, dot, eve],
-        channels: CHANNELS,
-      })
+  it('opens each channel kind for the minor and the adult as the rule says', async () => {
+    const { churchId } = await seedChurch({
+      people: [ada, tia, abe, cal, dot, eve],
+      channels: CHANNELS,
+    })
 
-      expect(await access(churchId, 'tia', channelId)).toEqual(minor)
-      expect(await access(churchId, 'abe', channelId)).toEqual(adult)
-    },
-  )
+    for (const [kind, channelId, minor, adult] of [
+      ['announcements', 'news', OPENS, OPENS],
+      ['open', 'general', REFUSED, OPENS],
+      ['team', 'team-1', OPENS, OPENS],
+      ['team leads', 'leads-1', OPENS, OPENS],
+      ['small group', 'group-1', REFUSED, OPENS],
+      ['private', 'staff', REFUSED, OPENS],
+    ] as const) {
+      expect(await access(churchId, 'tia', channelId), `minor ${kind}`).toEqual(minor)
+      expect(await access(churchId, 'abe', channelId), `adult ${kind}`).toEqual(adult)
+    }
+  })
 
   it('lists the minor announcements and their own team channels only, and every one to the adult', async () => {
     const { churchId } = await seedChurch({
@@ -169,14 +168,7 @@ describe('a minor and an adult, channel kind by channel kind', () => {
 describe('a person with no birthdate on file', () => {
   const nan = { personId: 'nan', name: 'Nan Achebe', birthdate: null }
 
-  it.each([
-    ['announcements', 'news', OPENS],
-    ['open', 'general', REFUSED],
-    ['team', 'team-1', OPENS],
-    ['team leads', 'leads-1', OPENS],
-    ['small group', 'group-1', REFUSED],
-    ['private', 'staff', REFUSED],
-  ])("%s: gets a minor's access", async (_kind, channelId, expected) => {
+  it("gets a minor's access across every channel kind", async () => {
     const { churchId } = await seedChurch({
       people: [ada, abe, cal, dot, eve, nan],
       channels: CHANNELS.map((channel) =>
@@ -186,7 +178,16 @@ describe('a person with no birthdate on file', () => {
       ),
     })
 
-    expect(await access(churchId, 'nan', channelId)).toEqual(expected)
+    for (const [kind, channelId, expected] of [
+      ['announcements', 'news', OPENS],
+      ['open', 'general', REFUSED],
+      ['team', 'team-1', OPENS],
+      ['team leads', 'leads-1', OPENS],
+      ['small group', 'group-1', REFUSED],
+      ['private', 'staff', REFUSED],
+    ] as const) {
+      expect(await access(churchId, 'nan', channelId), kind).toEqual(expected)
+    }
   })
 })
 

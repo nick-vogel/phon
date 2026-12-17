@@ -24,6 +24,7 @@ import { network } from './support/network.ts'
 import { birthdateFor } from './support/people.ts'
 import {
   fakePlanningCenter,
+  fastForwardSecondWaits,
   newOrganizationId,
   PLANNING_CENTER,
 } from './support/planning-center.ts'
@@ -487,27 +488,33 @@ describe('small group sync', () => {
   })
 
   it("reads Groups with the sync account's token only, and waits out a 429 on a Groups call", async () => {
-    const { churchId, groups, planningCenter } = await groupChurch()
-    await runScheduled()
-    await enable(churchId, '21')
-    groups.throttle('/groups/v2/groups/301/memberships', ['1'])
+    const waits = fastForwardSecondWaits()
+    try {
+      const { churchId, groups, planningCenter } = await groupChurch()
+      await runScheduled()
+      await enable(churchId, '21')
+      groups.throttle('/groups/v2/groups/301/memberships', ['1'])
 
-    await runScheduled()
+      await runScheduled()
 
-    const calls = network
-      .calls()
-      .filter((call) => call.url.startsWith(`${PLANNING_CENTER}/groups/`))
-    expect(calls.length).toBeGreaterThan(0)
-    for (const call of calls) {
-      expect(call.headers.authorization).toBe(`Bearer ${planningCenter.accessTokenOf('sync')}`)
+      const calls = network
+        .calls()
+        .filter((call) => call.url.startsWith(`${PLANNING_CENTER}/groups/`))
+      expect(calls.length).toBeGreaterThan(0)
+      for (const call of calls) {
+        expect(call.headers.authorization).toBe(`Bearer ${planningCenter.accessTokenOf('sync')}`)
+      }
+      const memberships = calls.filter(
+        (call) => new URL(call.url).pathname === '/groups/v2/groups/301/memberships',
+      )
+      const [throttled, repeated] = memberships
+      expect(repeated?.url).toBe(throttled?.url)
+      expect((repeated?.at ?? 0) - (throttled?.at ?? 0)).toBeGreaterThanOrEqual(1_000)
+      expect(waits.waitedSeconds).toEqual([1])
+      expect(await listedOfKind(churchId, 'cy', 'small-group')).toEqual(['group-301'])
+    } finally {
+      waits.restore()
     }
-    const memberships = calls.filter(
-      (call) => new URL(call.url).pathname === '/groups/v2/groups/301/memberships',
-    )
-    const [throttled, repeated] = memberships
-    expect(repeated?.url).toBe(throttled?.url)
-    expect((repeated?.at ?? 0) - (throttled?.at ?? 0)).toBeGreaterThanOrEqual(1000)
-    expect(await listedOfKind(churchId, 'cy', 'small-group')).toEqual(['group-301'])
   })
 
   it('applies the Services roster while the Group types read fails and no Group type is on, and keeps the type list', async () => {
