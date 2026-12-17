@@ -327,9 +327,6 @@ describe('native header, navigation, and chat theme wiring', () => {
   })
 
   it('caps the composer at six lines at default scale and shrinks to fewer whole lines as text grows in both modes', () => {
-    // One iOS body line (22 pt) and the padding to reach the 44 pt minimum tap target (44 - 22).
-    const bodyLine = 22
-    const verticalPadding = 22
     for (const [fontScale, expectedLines] of [
       [1, 6],
       [2, 3],
@@ -341,14 +338,17 @@ describe('native header, navigation, and chat theme wiring', () => {
         scheme: null,
         fontScale,
       })
-      const lineHeight = Math.ceil(bodyLine * fontScale)
       for (const [label, theme] of [
         ['light', chat.theme],
         ['dark', chat.darkTheme],
       ] as const) {
+        const bodyLine = theme.typography?.composer?.lineHeight ?? 0
         const minHeight = theme.composer?.minHeight ?? 0
         const maxHeight = theme.composer?.maxHeight ?? 0
+        assert.ok(bodyLine > 0, `${label} missing composer lineHeight`)
         assert.ok(minHeight >= 44, `${label} minHeight ${minHeight} below 44 pt tap target`)
+        const verticalPadding = minHeight - bodyLine
+        const lineHeight = Math.ceil(bodyLine * fontScale)
         assert.equal(
           (maxHeight - verticalPadding) % lineHeight,
           0,
@@ -377,9 +377,12 @@ describe('native header, navigation, and chat theme wiring', () => {
         ['light', chat.theme],
         ['dark', chat.darkTheme],
       ] as const) {
+        const bodyLine = theme.typography?.composer?.lineHeight ?? 0
+        const minHeight = theme.composer?.minHeight ?? 0
         const maxHeight = theme.composer?.maxHeight ?? 0
+        const verticalPadding = minHeight - bodyLine
         assert.ok(
-          maxHeight >= 22 + 2 * Math.ceil(22 * fontScale),
+          maxHeight >= verticalPadding + 2 * Math.ceil(bodyLine * fontScale),
           `${label} at font scale ${fontScale}`,
         )
       }
