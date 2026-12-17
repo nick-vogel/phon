@@ -346,8 +346,15 @@ describe('native header, navigation, and chat theme wiring', () => {
         ['light', chat.theme],
         ['dark', chat.darkTheme],
       ] as const) {
+        const minHeight = theme.composer?.minHeight ?? 0
         const maxHeight = theme.composer?.maxHeight ?? 0
-        const lines = Math.floor((maxHeight - verticalPadding) / lineHeight)
+        assert.ok(minHeight >= 44, `${label} minHeight ${minHeight} below 44 pt tap target`)
+        assert.equal(
+          (maxHeight - verticalPadding) % lineHeight,
+          0,
+          `${label} at fontScale ${fontScale} cuts a line (maxHeight ${maxHeight}, lineHeight ${lineHeight})`,
+        )
+        const lines = (maxHeight - verticalPadding) / lineHeight
         assert.equal(
           lines,
           expectedLines,

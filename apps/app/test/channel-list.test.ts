@@ -225,6 +225,7 @@ describe("a channel row's preview", () => {
         lastMessage,
       }),
     )
+    assert.match(plural.accessibilityLabel, /\bunread\b,/)
     assert.match(plural.accessibilityLabel, /2 unread mentions/)
     assert.match(plural.accessibilityLabel, /alerts off/)
     assert.match(plural.accessibilityLabel, /lead/i)
@@ -232,6 +233,7 @@ describe("a channel row's preview", () => {
     assert.match(plural.accessibilityLabel, /09:05/)
 
     const singular = onlyRow(channel('c1', 'Band', { unread: true, mentions: 1 }))
+    assert.match(singular.accessibilityLabel, /\bunread\b,/)
     assert.match(singular.accessibilityLabel, /1 unread mention(?!s)/)
   })
 })
