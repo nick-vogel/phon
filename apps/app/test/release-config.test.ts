@@ -53,6 +53,27 @@ describe('the release configuration for the store builds', () => {
     }
   })
 
+  // `eas build --auto-submit` looks up the submit profile named after the build profile, and stops
+  // when there is none (`@expo/eas-json` 27.11, `submit/resolver.js`; phon#65).
+  it('gives every store build a submit profile of the same name', () => {
+    const eas = appFile('eas.json')
+    const storeBuilds = Object.entries<{ distribution?: string; developmentClient?: boolean }>(
+      eas.build,
+    )
+      .filter(([, config]) => config.distribution !== 'internal' && !config.developmentClient)
+      .map(([profile]) => profile)
+    assert.deepEqual(storeBuilds, ['production'])
+    for (const profile of storeBuilds) assert.ok(eas.submit?.[profile], profile)
+  })
+
+  // Without the declaration the build asks the question again, and App Store Connect can hold the
+  // build at "Missing Compliance" (phon#65). The app encrypts nothing itself: its traffic is
+  // HTTPS from iOS, and sign-in only hashes.
+  it('declares that the iOS app uses no non-exempt encryption', () => {
+    const { expo } = appFile('app.json')
+    assert.equal(expo.ios.infoPlist?.ITSAppUsesNonExemptEncryption, false)
+  })
+
   // A member's app ignores `phon://crash-drill`, so no one can crash it with a link (phon#47).
   it('turns the crash drill on in the Simulator build of the preview only', () => {
     const eas = appFile('eas.json')
