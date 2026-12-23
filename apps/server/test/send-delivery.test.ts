@@ -9,8 +9,10 @@ import {
   deleteMessage,
   type MemberSocket,
   openSocket,
+  pinMessage,
   readHistory,
   seedChurch,
+  unpinMessage,
 } from './support/church.ts'
 
 // What tells a sender their message was or was not stored, and what keeps a send repeated after a
@@ -245,6 +247,40 @@ describe('a send with a client ID', () => {
     ])
     anaSocket.close()
     benSocket.close()
+  })
+
+  it("carries the ID on the author's updated copies, pinned, unpinned or deleted by an admin, and never on anyone else's", async () => {
+    const { churchId } = await seedChurch({
+      people: [
+        { ...ana, role: 'admin' },
+        ben,
+        { personId: 'cara', name: 'Cara Lin', role: 'chat-admin' },
+        { personId: 'dee', name: 'Dee Patel', role: 'admin' },
+      ],
+      channels: [sundayTeam],
+    })
+    const anaSocket = await openSocket(churchId, 'ana', 'sunday-team')
+    const caraSocket = await openSocket(churchId, 'cara', 'sunday-team')
+    const deeSocket = await openSocket(churchId, 'dee', 'sunday-team')
+    anaSocket.send({ type: 'send', body: 'Set-up at 7', clientId: FIRST_ID })
+    const { message } = await nextOfType(anaSocket, 'message')
+
+    expect((await pinMessage(churchId, 'cara', 'sunday-team', message.id)).status).toBe(204)
+    expect((await nextOfType(anaSocket, 'updated')).message).toMatchObject({
+      pinned: { by: 'cara' },
+      clientId: FIRST_ID,
+    })
+    expect((await nextOfType(caraSocket, 'updated')).message).not.toHaveProperty('clientId')
+    expect((await unpinMessage(churchId, 'cara', 'sunday-team', message.id)).status).toBe(204)
+    expect((await nextOfType(anaSocket, 'updated')).message.clientId).toBe(FIRST_ID)
+    expect((await nextOfType(caraSocket, 'updated')).message).not.toHaveProperty('clientId')
+    expect((await deleteMessage(churchId, 'ana', 'sunday-team', message.id)).status).toBe(204)
+    expect((await nextOfType(anaSocket, 'updated')).message).toMatchObject({
+      deleted: { by: 'ana' },
+      clientId: FIRST_ID,
+    })
+    expect((await nextOfType(deeSocket, 'updated')).message).not.toHaveProperty('clientId')
+    for (const socket of [anaSocket, caraSocket, deeSocket]) socket.close()
   })
 
   it.each([

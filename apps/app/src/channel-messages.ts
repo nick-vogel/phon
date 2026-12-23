@@ -3,14 +3,24 @@ import type { Member, Message, Reaction, ServerFrame } from '@phon/api-types'
 
 /**
  * Adds messages to the ones a channel screen already holds, keyed by message ID, so a message that
- * arrives both live and in the history shows once. The result is in send order, oldest first.
+ * arrives both live and in the history shows once. An incoming copy with no client ID keeps the
+ * one the screen holds, so a pin or delete from a server that sends updates without it does not
+ * strip the ID the member's pending send is settled by. The result is in send order, oldest first.
  */
 export function mergeMessages(
   current: readonly Message[],
   incoming: readonly Message[],
 ): Message[] {
   const byId = new Map(current.map((message) => [message.id, message]))
-  for (const message of incoming) byId.set(message.id, message)
+  for (const message of incoming) {
+    const existing = byId.get(message.id)
+    byId.set(
+      message.id,
+      existing?.clientId !== undefined && message.clientId === undefined
+        ? { ...message, clientId: existing.clientId }
+        : message,
+    )
+  }
   // sentAt is the server's ISO 8601 timestamp, so comparing the strings compares the times.
   return [...byId.values()].sort((a, b) => (a.sentAt < b.sentAt ? -1 : a.sentAt > b.sentAt ? 1 : 0))
 }

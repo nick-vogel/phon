@@ -430,14 +430,24 @@ export class Channel extends DurableObject<Env> {
     return 'done'
   }
 
-  /** Sends a live message, as it now stands, to every open socket as an update. */
+  /**
+   * Sends a live message, as it now stands, to every open socket as an update, its author's with
+   * its client ID.
+   */
   private broadcastUpdate(row: MessageRow): void {
     const message = toMessage(
       row,
       this.reactionsByMessage(row.church_id, row.channel_id).get(row.id) ?? [],
       this.pinsByMessage(row.church_id, row.channel_id).get(row.id),
     )
-    for (const socket of this.ctx.getWebSockets()) send(socket, { type: 'updated', message })
+    const authorsCopy = withClientId(message, row.client_id)
+    for (const socket of this.ctx.getWebSockets()) {
+      const reader = (socket.deserializeAttachment() as SocketHolder).personId
+      send(socket, {
+        type: 'updated',
+        message: reader === row.author_id ? authorsCopy : message,
+      })
+    }
   }
 
   /** Every pinned message's pin in a channel, by message ID. */
@@ -552,11 +562,15 @@ export class Channel extends DurableObject<Env> {
           ),
     ])
     const overseers = new Set(overseerIds)
+    const markedForAuthor = withClientId(marked, row.client_id)
     for (const { socket, holder } of sockets) {
       send(
         socket,
         overseers.has(holder.personId)
-          ? { type: 'updated', message: marked }
+          ? {
+              type: 'updated',
+              message: holder.personId === row.author_id ? markedForAuthor : marked,
+            }
           : { type: 'removed', messageId: row.id },
       )
     }
