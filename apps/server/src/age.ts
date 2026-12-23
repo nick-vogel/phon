@@ -13,8 +13,8 @@ export const MINIMUM_AGE = 13
 export const ADULT_AGE = 18
 
 /**
- * The earliest birthdate there is: the earliest a person may enter, and the earliest the roster
- * sync keeps from Planning Center, which counts one before it as none on file.
+ * The earliest birthdate there is: the earliest a person may enter, and the earliest Phon keeps
+ * from Planning Center, which counts one before it as none on file.
  */
 export const EARLIEST_BIRTHDATE = '1900-01-01'
 
@@ -43,6 +43,15 @@ export function isCalendarDate(value: unknown): value is string {
  */
 export function isBirthdate(value: unknown, today = utcToday()): value is string {
   return isCalendarDate(value) && value >= EARLIEST_BIRTHDATE && value <= today
+}
+
+/**
+ * A birthdate read from Planning Center, or null for none, for one that is no calendar date, and
+ * for one before `EARLIEST_BIRTHDATE`. A date in the future is kept: the age rule counts it as
+ * under 13.
+ */
+export function planningCenterBirthdate(value: unknown): string | null {
+  return isCalendarDate(value) && value >= EARLIEST_BIRTHDATE ? value : null
 }
 
 /** How old a person born on `birthdate` is on `today`, both `YYYY-MM-DD`. */

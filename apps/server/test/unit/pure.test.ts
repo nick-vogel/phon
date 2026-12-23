@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { planningCenterBirthdate } from '../../src/age.ts'
 import {
   APP_VERSION_HEADER,
   compareAppVersions,
@@ -88,5 +89,19 @@ describe('app version parsing and refusal', () => {
     assert.equal(refuseOutdatedApp(req(undefined), min), null)
     assert.equal(refuseOutdatedApp(req('2.0'), min), null)
     assert.equal(refuseOutdatedApp(req('0.0.1'), null), null)
+  })
+})
+
+describe('planningCenterBirthdate', () => {
+  it('keeps calendar dates from 1900-01-01 onward, including future dates, and drops earlier or invalid values', () => {
+    assert.equal(planningCenterBirthdate('1900-01-01'), '1900-01-01')
+    assert.equal(planningCenterBirthdate('1980-05-02'), '1980-05-02')
+    assert.equal(planningCenterBirthdate('2099-12-31'), '2099-12-31')
+    assert.equal(planningCenterBirthdate('1899-12-31'), null)
+    assert.equal(planningCenterBirthdate('1015-06-12'), null)
+    assert.equal(planningCenterBirthdate('2010-02-30'), null)
+    assert.equal(planningCenterBirthdate(null), null)
+    assert.equal(planningCenterBirthdate(undefined), null)
+    assert.equal(planningCenterBirthdate(19800502), null)
   })
 })

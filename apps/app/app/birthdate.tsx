@@ -1,7 +1,13 @@
 import type { BirthdateStatus } from '@phon/api-types'
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native'
-import { getBirthdate, ServerError, setBirthdate } from '../src/api/client'
+import {
+  channelsChanged,
+  forgetMe,
+  getBirthdate,
+  ServerError,
+  setBirthdate,
+} from '../src/api/client'
 import { clearSession } from '../src/api/session'
 import type { ThemeTokens } from '../src/theme/theme'
 import { useTheme } from '../src/theme/use-theme'
@@ -65,6 +71,20 @@ export default function BirthdateScreen() {
       setLoad({ state: 'loaded', status: await setBirthdate(birthdate) })
     } catch (error) {
       setNotice(describeSave(error))
+      if (error instanceof ServerError && error.problem === 'conflict') {
+        forgetMe()
+        channelsChanged()
+        try {
+          setLoad({ state: 'loaded', status: await getBirthdate() })
+        } catch (reloadError) {
+          if (reloadError instanceof ServerError && reloadError.problem === 'not-found') {
+            setLoad({
+              state: 'loaded',
+              status: { birthdate: null, pendingBirthdate: null, ageGroup: 'under-13' },
+            })
+          }
+        }
+      }
     } finally {
       setSaving(false)
     }
@@ -104,6 +124,7 @@ export default function BirthdateScreen() {
           Phon is for people 13 and older, so you have been signed out. If your birthdate is wrong,
           ask an admin at your church to correct it in Planning Center.
         </Text>
+        {notice !== null && <SectionFooter live text={notice} />}
         <View style={styles.laterGroup}>
           <View style={styles.action}>
             <Button label="OK" onPress={() => void clearSession()} />
@@ -119,6 +140,7 @@ export default function BirthdateScreen() {
         <SectionFooter
           text={'If it is wrong, an admin at your church can change it in Planning Center.'}
         />
+        {notice !== null && <SectionFooter live text={notice} />}
       </View>,
     )
   }

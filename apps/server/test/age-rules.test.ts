@@ -13,7 +13,7 @@ import {
 } from './support/church.ts'
 import { runScheduled } from './support/deployed.ts'
 import { connectSyncAccount, pcoChurchId, signIn } from './support/flows.ts'
-import { birthdateFor } from './support/people.ts'
+import { birthdateFor, fakePeople } from './support/people.ts'
 import { fakePlanningCenter, newOrganizationId } from './support/planning-center.ts'
 import { type FakeTeam, fakeServices } from './support/services.ts'
 
@@ -217,9 +217,14 @@ describe('a Planning Center birthdate before 1900', () => {
   it('counts as none on file, which the person can then enter, while 1900-01-01 and a future date count as before', async () => {
     const floor = { id: 'floor', name: 'Flo Varga', birthdate: '1900-01-01' }
     const soon = { id: 'soon', name: 'Sol Abara', birthdate: birthdateFor(0, 1) }
-    const { churchId } = await connectedChurch([
+    const { planningCenter, churchId } = await connectedChurch([
       { id: '21', name: 'Worship', members: [ada, early, floor, soon], leaders: [ada, lead] },
     ])
+    fakePeople(planningCenter, {
+      syncPersonId: 'sync',
+      personIds: ['early'],
+      held: { early: '1899-12-31' },
+    })
 
     await runScheduled()
 

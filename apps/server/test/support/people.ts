@@ -97,6 +97,13 @@ export function fakeEmails(
   }
 }
 
+/** One birthdate read the fake People API answered. */
+export interface BirthdateRead {
+  personId: string
+  /** The request's `Authorization` header, as sent. */
+  authorization: string
+}
+
 /** One birthdate write the fake People API accepted. */
 export interface BirthdateWrite {
   personId: string
@@ -110,44 +117,79 @@ export interface FakePeopleOptions {
   syncPersonId: string
   /** The people whose profile the fake answers for, by Planning Center person ID. */
   personIds: string[]
+  /** Initial birthdates held on each profile (`null` when absent or null). */
+  held?: Record<string, string | null>
   /** Called for each accepted write, so a test can show it to the next sync. */
   onBirthdate?: (personId: string, birthdate: string) => void
 }
 
 /**
- * A fake Planning Center People API over the network recorder: `PATCH /people/v2/people/:id`,
- * which sets a person's birthdate. Like Planning Center, it answers 403 to a request with no
- * User-Agent and 401 to any token but the sync account's current one with the `people` scope, and
- * it takes only a JSON:API body, `{ data: { type: 'Person', id, attributes: { birthdate } } }`
- * (422 otherwise). Every accepted write is recorded.
+ * A fake Planning Center People API over the network recorder: `GET` and `PATCH` on
+ * `/people/v2/people/:id`, reading and setting a person's birthdate. Like Planning Center, it
+ * answers 403 to a request with no User-Agent and 401 to any token but the sync account's current
+ * one with the `people` scope, and `PATCH` takes only a JSON:API body,
+ * `{ data: { type: 'Person', id, attributes: { birthdate } } }` (422 otherwise). Every accepted
+ * read and write is recorded.
  */
 export function fakePeople(
   planningCenter: ReturnType<typeof fakePlanningCenter>,
   options: FakePeopleOptions,
 ) {
+  const birthdates = new Map<string, string | null>(
+    options.personIds.map((personId) => [personId, options.held?.[personId] ?? null]),
+  )
+  const reads: BirthdateRead[] = []
   const writes: BirthdateWrite[] = []
-  let refusals = 0
+  let writeRefusals = 0
+  const readRefusals: Array<() => Response> = []
+
+  function authorize(request: Request): Response | null {
+    if (!request.headers.get('user-agent')) {
+      return Response.json({ errors: [{ status: '403' }] }, { status: 403 })
+    }
+    const grant = planningCenter.grantFor(request)
+    if (
+      grant === undefined ||
+      grant.personId !== options.syncPersonId ||
+      request.headers.get('authorization') !==
+        `Bearer ${planningCenter.accessTokenOf(options.syncPersonId)}` ||
+      !grant.scope.split(' ').includes('people')
+    ) {
+      return Response.json({ errors: [{ status: '401' }] }, { status: 401 })
+    }
+    return null
+  }
 
   for (const personId of options.personIds) {
+    network.stubPath('GET', `${PLANNING_CENTER}/people/v2/people/${personId}`, (request) => {
+      const refused = authorize(request)
+      if (refused !== null) return refused
+      const nextRefusal = readRefusals.shift()
+      if (nextRefusal !== undefined) return nextRefusal()
+      reads.push({
+        personId,
+        authorization: request.headers.get('authorization') ?? '',
+      })
+      return Response.json({
+        data: {
+          type: 'Person',
+          id: personId,
+          attributes: {
+            birthdate: birthdates.get(personId) ?? null,
+            status: 'active',
+            inactivated_at: null,
+          },
+        },
+      })
+    })
     network.stubPath(
       'PATCH',
       `${PLANNING_CENTER}/people/v2/people/${personId}`,
       async (request) => {
-        if (!request.headers.get('user-agent')) {
-          return Response.json({ errors: [{ status: '403' }] }, { status: 403 })
-        }
-        const grant = planningCenter.grantFor(request)
-        if (
-          grant === undefined ||
-          grant.personId !== options.syncPersonId ||
-          request.headers.get('authorization') !==
-            `Bearer ${planningCenter.accessTokenOf(options.syncPersonId)}` ||
-          !grant.scope.split(' ').includes('people')
-        ) {
-          return Response.json({ errors: [{ status: '401' }] }, { status: 401 })
-        }
-        if (refusals > 0) {
-          refusals -= 1
+        const refused = authorize(request)
+        if (refused !== null) return refused
+        if (writeRefusals > 0) {
+          writeRefusals -= 1
           return Response.json({ errors: [{ status: '500' }] }, { status: 500 })
         }
         const body = (await request.json().catch(() => null)) as {
@@ -164,6 +206,7 @@ export function fakePeople(
         ) {
           return Response.json({ errors: [{ status: '422' }] }, { status: 422 })
         }
+        birthdates.set(personId, birthdate)
         writes.push({
           personId,
           birthdate,
@@ -176,14 +219,38 @@ export function fakePeople(
   }
 
   return {
+    /** Every read accepted so far, in order. */
+    reads(): BirthdateRead[] {
+      return [...reads]
+    },
+
     /** Every write accepted so far, in order. */
     writes(): BirthdateWrite[] {
       return [...writes]
     },
 
+    /** The birthdate currently held on this person's profile, or null. */
+    birthdateOf(personId: string): string | null {
+      return birthdates.get(personId) ?? null
+    },
+
+    /** Sets the birthdate on this person's profile, as office staff would in Planning Center. */
+    setBirthdate(personId: string, birthdate: string | null): void {
+      birthdates.set(personId, birthdate)
+    },
+
     /** Answers the next write with 500. */
     refuseNext(): void {
-      refusals += 1
+      writeRefusals += 1
+    },
+
+    /** Answers the next read with the given status (500 by default) or custom response. */
+    refuseNextRead(response: number | (() => Response) = 500): void {
+      readRefusals.push(
+        typeof response === 'function'
+          ? response
+          : () => Response.json({ errors: [{ status: String(response) }] }, { status: response }),
+      )
     },
   }
 }

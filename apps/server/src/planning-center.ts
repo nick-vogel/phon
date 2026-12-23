@@ -1,4 +1,4 @@
-import { EARLIEST_BIRTHDATE, isCalendarDate } from './age.ts'
+import { planningCenterBirthdate } from './age.ts'
 
 /**
  * Everything the Worker knows about Planning Center: its origin, its authorize URL, its token
@@ -202,12 +202,12 @@ export async function isOrganizationAdministrator(accessToken: string): Promise<
 }
 
 /**
- * A Planning Center person's birthdate on file, or null for none, for one that is no date, and for
- * one before `EARLIEST_BIRTHDATE`. A date in the future is kept: the age rule counts it as under 13.
+ * A Planning Center person's birthdate on file (`planningCenterBirthdate`): null for none, for one
+ * that is no date, and for one before `EARLIEST_BIRTHDATE`. A date in the future is kept: the age
+ * rule counts it as under 13.
  */
 export function personBirthdate(person: Resource): string | null {
-  const birthdate = person.attributes?.birthdate
-  return isCalendarDate(birthdate) && birthdate >= EARLIEST_BIRTHDATE ? birthdate : null
+  return planningCenterBirthdate(person.attributes?.birthdate)
 }
 
 /**
@@ -254,6 +254,51 @@ export async function findEmailOwners(address: string, accessToken: string): Pro
     }
   }
   return [...owners]
+}
+
+/**
+ * Reads a person's birthdate from their Planning Center People profile
+ * (`GET /people/v2/people/:id`, JSON:API), with the sync account's access token. Answers the
+ * birthdate on file (`planningCenterBirthdate`, so a date before `EARLIEST_BIRTHDATE` counts as
+ * none), or null when Planning Center holds none. Answers `'failed'` when Planning Center
+ * refuses, the call fails, or the answer is not that person's record.
+ */
+export async function readBirthdate(
+  personId: string,
+  accessToken: string,
+): Promise<string | null | 'failed'> {
+  let response: Response
+  try {
+    response = await planningCenterFetch(`/people/v2/people/${encodeURIComponent(personId)}`, {
+      headers: { authorization: `Bearer ${accessToken}` },
+    })
+  } catch {
+    return 'failed'
+  }
+  if (!response.ok) {
+    await response.body?.cancel()
+    return 'failed'
+  }
+  try {
+    const body = (await response.json()) as { data?: unknown }
+    const person = body?.data
+    if (
+      typeof person !== 'object' ||
+      person === null ||
+      Array.isArray(person) ||
+      (person as Resource).type !== 'Person' ||
+      (person as Resource).id !== personId
+    ) {
+      return 'failed'
+    }
+    const attributes = (person as Resource).attributes
+    if (typeof attributes !== 'object' || attributes === null || Array.isArray(attributes)) {
+      return 'failed'
+    }
+    return planningCenterBirthdate(attributes.birthdate)
+  } catch {
+    return 'failed'
+  }
 }
 
 /**

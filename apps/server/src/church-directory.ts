@@ -256,14 +256,16 @@ export class ChurchDirectory extends DurableObject<Env> {
   }
 
   /**
-   * Stores a birthdate Planning Center has accepted for a current person, and clears their pending
-   * request. A birthdate under 13 takes the person out of Phon in the same transaction: they are
+   * Stores a birthdate Planning Center holds or has accepted for a current person, and clears
+   * their pending request. Any stored photo is deleted when the birthdate does not make them an
+   * adult. A birthdate under 13 takes the person out of Phon in the same transaction: they are
    * marked as left, and each channel anyone of the church can no longer open the same way, theirs
    * and any left with too few members, is recorded as a pending eviction.
    */
   recordBirthdate(churchId: string, personId: string, birthdate: string): void {
     const person = this.currentPerson({ churchId, personId })
     if (person === null) return
+    const group = ageGroup(birthdate)
     const sql = this.ctx.storage.sql
     this.ctx.storage.transactionSync(() => {
       sql.exec(
@@ -278,7 +280,10 @@ export class ChurchDirectory extends DurableObject<Env> {
         churchId,
         personId,
       )
-      if (ageGroup(birthdate) !== 'under-13') return
+      if (group !== 'adult' && this.tableExists('avatars')) {
+        sql.exec('DELETE FROM avatars WHERE church_id = ? AND person_id = ?', churchId, personId)
+      }
+      if (group !== 'under-13') return
       const before = this.openable(churchId)
       sql.exec(
         "UPDATE people SET left_at = ?, role = 'member' WHERE church_id = ? AND person_id = ?",
