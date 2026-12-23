@@ -804,7 +804,29 @@ describe('when Planning Center already holds a birthdate before a write', () => 
     people.refuseNextRead(429)
     expect((await enterBirthdate(churchId, 'ned', birthdateFor(15))).status).toBe(502)
 
-    people.refuseNextRead(() => Response.json({ data: { type: 'Person', id: 'other' } }))
+    people.refuseNextRead(() =>
+      Response.json({
+        data: { type: 'Person', id: 'other', attributes: { birthdate: '1980-05-02' } },
+      }),
+    )
+    expect((await enterBirthdate(churchId, 'ned', birthdateFor(15))).status).toBe(502)
+
+    people.refuseNextRead(() =>
+      Response.json({
+        data: { type: 'Household', id: 'ned', attributes: { birthdate: '1980-05-02' } },
+      }),
+    )
+    expect((await enterBirthdate(churchId, 'ned', birthdateFor(15))).status).toBe(502)
+
+    people.refuseNextRead(() => Response.json({ data: { type: 'Person', id: 'ned' } }))
+    expect((await enterBirthdate(churchId, 'ned', birthdateFor(15))).status).toBe(502)
+
+    people.refuseNextRead(() => new Response('not json', { status: 200 }))
+    expect((await enterBirthdate(churchId, 'ned', birthdateFor(15))).status).toBe(502)
+
+    people.refuseNextRead(() => {
+      throw new TypeError('connection reset')
+    })
     expect((await enterBirthdate(churchId, 'ned', birthdateFor(15))).status).toBe(502)
 
     expect(await readBirthdate(churchId, 'ned')).toEqual({
