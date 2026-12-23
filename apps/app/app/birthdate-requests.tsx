@@ -141,6 +141,9 @@ function describeDecision(error: unknown, request: BirthdateRequest): string {
   if (error instanceof ServerError && error.problem === 'not-found') {
     return `${request.name}'s request is no longer waiting.`
   }
+  if (error instanceof ServerError && error.problem === 'conflict') {
+    return `Planning Center already has a birthdate for ${request.name}.`
+  }
   return `${request.name}'s birthdate could not be saved to Planning Center. Try again.`
 }
 
