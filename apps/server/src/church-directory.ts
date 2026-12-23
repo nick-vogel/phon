@@ -1611,6 +1611,7 @@ export class ChurchDirectory extends DurableObject<Env> {
         this.insertSession(identity, tokenHash)
         return { outcome: 'already-admin' }
       }
+      this.endSessionsOfReturning(identity.churchId, [identity.personId])
       sql.exec(
         `INSERT INTO people (church_id, person_id, name, role) VALUES (?, ?, ?, 'admin')
          ON CONFLICT (church_id, person_id) DO UPDATE SET role = 'admin', left_at = NULL`,
@@ -1762,6 +1763,29 @@ export class ChurchDirectory extends DurableObject<Env> {
   }
 
   /**
+   * Deletes every session and device of each of these people who left the church, as they return,
+   * so a token from before they left never signs them in again and a phone from before never
+   * alerts them. A session outlives its person's leaving, since a person who left can still sign
+   * out, so it is ended here rather than then. Anyone who is current is left alone.
+   */
+  private endSessionsOfReturning(churchId: string, personIds: string[]): void {
+    const sql = this.ctx.storage.sql
+    for (const personId of personIds) {
+      const left =
+        sql
+          .exec(
+            'SELECT 1 FROM people WHERE church_id = ? AND person_id = ? AND left_at IS NOT NULL',
+            churchId,
+            personId,
+          )
+          .toArray().length > 0
+      if (!left) continue
+      sql.exec('DELETE FROM sessions WHERE church_id = ? AND person_id = ?', churchId, personId)
+      sql.exec('DELETE FROM devices WHERE church_id = ? AND person_id = ?', churchId, personId)
+    }
+  }
+
+  /**
    * Deletes every device of each of these persons who holds no session any more, so a phone stops
    * alerting once the last session of its person is gone. A person who still holds a session keeps
    * every device, since a device is not linked to the session that registered it.
@@ -1897,6 +1921,10 @@ export class ChurchDirectory extends DurableObject<Env> {
     this.ctx.storage.transactionSync(() => {
       this.createTables()
       const before = this.openable(churchId)
+      this.endSessionsOfReturning(
+        churchId,
+        roster.people.map((person) => person.personId),
+      )
 
       const now = new Date().toISOString()
       for (const person of roster.people) {

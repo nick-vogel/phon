@@ -372,6 +372,63 @@ describe('the roster sync', () => {
     // Everyone still on Kids is unaffected.
     expect(await historyStatus(churchId, 'cy', 'team-12')).toBe(200)
   })
+
+  it('never brings back the session or the phone of a person who left and rejoins a team', async () => {
+    const expo = fakeExpoPush()
+    const { churchId, planningCenter, services, organizationId } = await connectedChurch()
+    await runScheduled()
+    const first = await signIn(planningCenter, { organizationId, personId: 'eli' })
+    const { token } = JSON.parse(first.sessionBody) as SignInSession
+    const registered = await asSession(token, '/devices', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token: tokenOf('eli') }),
+    })
+    expect(registered.status).toBe(204)
+    expect((await registerDevice(churchId, 'dee', tokenOf('dee'))).status).toBe(204)
+
+    services.removeMember('12', 'eli')
+    await runScheduled()
+    services.addMember('12', eli)
+    await runScheduled()
+
+    const forEli = await postFrame(churchId, 'cy', 'team-12', {
+      type: 'send',
+      body: 'Eli, are you on Sunday?',
+      mentions: ['eli'],
+    })
+    const forDee = await postFrame(churchId, 'cy', 'team-12', {
+      type: 'send',
+      body: 'Dee?',
+      mentions: ['dee'],
+    })
+    if (forEli.type !== 'message' || forDee.type !== 'message') throw new Error('Not posted')
+    expect(await expo.pushesFor(forEli.message.id, { after: forDee.message.id })).toEqual([])
+    expect((await asSession(token, '/me')).status).toBe(401)
+    expect((await asSession(token, '/channels/team-12/messages')).status).toBe(401)
+    const again = await signIn(planningCenter, { organizationId, personId: 'eli' })
+    expect(again.session.status).toBe(200)
+  })
+
+  it('never brings back the session of a person who left and returns by connecting the church', async () => {
+    const { planningCenter, services, organizationId } = await connectedChurch()
+    await runScheduled()
+    const first = await signIn(planningCenter, { organizationId, personId: 'eli' })
+    const { token } = JSON.parse(first.sessionBody) as SignInSession
+
+    services.removeMember('12', 'eli')
+    await runScheduled()
+    const connect = await connectChurch(planningCenter, {
+      organizationId,
+      personId: 'eli',
+      administrator: true,
+    })
+    expect(connect.session.status).toBe(200)
+
+    expect((await asSession(token, '/me')).status).toBe(401)
+    const { token: connected } = JSON.parse(connect.sessionBody) as SignInSession
+    expect((await asSession(connected, '/me')).status).toBe(200)
+  })
 })
 
 /**
