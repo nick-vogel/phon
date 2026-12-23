@@ -3,6 +3,7 @@ import type { PeopleList } from '@phon/api-types'
 import { describe, expect, it } from 'vitest'
 import {
   asMember,
+  enterBirthdate,
   openSocket,
   readBirthdate,
   readChannelPeople,
@@ -206,6 +207,77 @@ describe('the age group a birthdate gives a synced person', () => {
     expect((await asMember(churchId, 'kit', '/me/birthdate')).status).toBe(404)
     expect((await asMember(churchId, 'stranger', '/me/birthdate')).status).toBe(404)
     expect((await anonymous('/me/birthdate')).status).toBe(401)
+  })
+})
+
+describe('a Planning Center birthdate before 1900', () => {
+  const early = { id: 'early', name: 'Eda Lund', birthdate: '1899-12-31' }
+  const lead = { id: 'lead', name: 'Lev Sato', birthdate: '1015-06-12' }
+
+  it('counts as none on file, which the person can then enter, while 1900-01-01 and a future date count as before', async () => {
+    const floor = { id: 'floor', name: 'Flo Varga', birthdate: '1900-01-01' }
+    const soon = { id: 'soon', name: 'Sol Abara', birthdate: birthdateFor(0, 1) }
+    const { churchId } = await connectedChurch([
+      { id: '21', name: 'Worship', members: [ada, early, floor, soon], leaders: [ada, lead] },
+    ])
+
+    await runScheduled()
+
+    for (const personId of ['early', 'lead']) {
+      expect(await readBirthdate(churchId, personId), personId).toEqual({
+        birthdate: null,
+        pendingBirthdate: null,
+        ageGroup: 'minor',
+      })
+    }
+    expect(await readBirthdate(churchId, 'floor')).toEqual({
+      birthdate: '1900-01-01',
+      pendingBirthdate: null,
+      ageGroup: 'adult',
+    })
+    expect((await asMember(churchId, 'soon', '/me')).status).toBe(404)
+    expect(await readPeopleWithoutBirthdate(churchId, 'ada')).toEqual({
+      people: [
+        { personId: 'early', name: 'Eda Lund' },
+        { personId: 'lead', name: 'Lev Sato' },
+      ],
+    })
+    const entered = birthdateFor(30)
+    const entry = await enterBirthdate(churchId, 'early', entered)
+    expect({ status: entry.status, body: await entry.json() }).toEqual({
+      status: 200,
+      body: { birthdate: null, pendingBirthdate: entered, ageGroup: 'minor' },
+    })
+  })
+
+  it('is cleared from file by the next sync, for an admin on no team and in no Group too', async () => {
+    const { churchId } = await connectedChurch([
+      { id: '21', name: 'Worship', members: [ada, early], leaders: [ada] },
+    ])
+    await seedChurch({
+      churchId,
+      people: [
+        { personId: 'early', name: 'Eda Lund', birthdate: '1015-06-12' },
+        { personId: 'oli', name: 'Oli Nakamura', role: 'admin', birthdate: '1899-12-31' },
+      ],
+      channels: [],
+    })
+
+    await runScheduled()
+
+    for (const personId of ['early', 'oli']) {
+      expect(await readBirthdate(churchId, personId), personId).toEqual({
+        birthdate: null,
+        pendingBirthdate: null,
+        ageGroup: 'minor',
+      })
+    }
+    expect(await readPeopleWithoutBirthdate(churchId, 'ada')).toEqual({
+      people: [
+        { personId: 'early', name: 'Eda Lund' },
+        { personId: 'oli', name: 'Oli Nakamura' },
+      ],
+    })
   })
 })
 
