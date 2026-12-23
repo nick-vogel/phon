@@ -14,3 +14,10 @@ jest.mock('react-native-gesture-handler/lib/module/utils', () => ({
   ...jest.requireActual('react-native-gesture-handler/lib/module/utils'),
   isTestEnv: () => true,
 }))
+
+// expo-crypto's own Jest mock answers `randomUUID` with undefined. The channel screen makes each
+// message's client ID with it, so the tests get a real one.
+jest.mock('expo-crypto', () => ({
+  ...jest.requireActual('expo-crypto'),
+  randomUUID: () => jest.requireActual<typeof import('node:crypto')>('node:crypto').randomUUID(),
+}))

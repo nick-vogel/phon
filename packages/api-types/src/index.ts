@@ -38,6 +38,12 @@ export interface Message {
    * channel, even during quiet hours.
    */
   urgent?: true
+  /**
+   * The ID the author's app gave the send that stored it (`ClientFrame`). Present only on the
+   * author's own copies, live and in the history, and only when the app sent one: no one else ever
+   * receives another person's client ID.
+   */
+  clientId?: string
 }
 
 /**
@@ -144,6 +150,14 @@ export interface ChannelAuthor {
  * `teamAnnouncement` asks to post a team announcement, which only the team's leaders may, and
  * `urgent` an urgent message, which only admins and chat admins may. A send that asks for one its
  * sender may not post is refused with an `error` frame and stored nowhere.
+ *
+ * `clientId` is an ID the app makes for one message, 8 to 64 letters, digits, hyphens and
+ * underscores, such as a UUID, and sends again with the same message when it tries again. The
+ * server echoes it on the author's copies of the stored message, and on an `error` frame that
+ * refuses the send, so the app knows which message the answer is for. A second send with an ID its
+ * sender already used in the channel stores nothing: its sender is sent the stored message again,
+ * or a `removed` frame when it has been deleted since. The server refuses an ID of any other shape.
+ * An app that sends no ID has every send stored.
  */
 export type ClientFrame =
   | {
@@ -152,6 +166,7 @@ export type ClientFrame =
       mentions?: string[]
       teamAnnouncement?: boolean
       urgent?: boolean
+      clientId?: string
     }
   /** Adds the sender's reaction with this emoji to a message. A repeat changes nothing. */
   | { type: 'react'; messageId: string; emoji: string }
@@ -161,8 +176,11 @@ export type ClientFrame =
 /** A frame the server sends over a channel's WebSocket. */
 export type ServerFrame =
   | { type: 'message'; message: Message }
-  /** Take this message out of view: its author deleted it, or a moderator removed it. */
-  | { type: 'removed'; messageId: string }
+  /**
+   * Take this message out of view: its author deleted it, or a moderator removed it. `clientId` is
+   * set only on the answer to its author's repeated send (`ClientFrame`).
+   */
+  | { type: 'removed'; messageId: string; clientId?: string }
   /**
    * Replace the message with this ID by this one, such as an admin's copy marked as deleted, or a
    * message pinned or unpinned.
@@ -170,7 +188,11 @@ export type ServerFrame =
   | { type: 'updated'; message: Message }
   /** A message's reactions changed: replace them with these, its whole set after the change. */
   | { type: 'reactions'; messageId: string; reactions: Reaction[] }
-  | { type: 'error'; reason: string }
+  /**
+   * A frame was refused or failed. `clientId` is set when it answers a send that carried one, which
+   * was then stored nowhere.
+   */
+  | { type: 'error'; reason: string; clientId?: string }
 
 /**
  * How a channel is reached: `open` and `announcements` by everyone who serves, `team` and

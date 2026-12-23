@@ -9,6 +9,7 @@ import {
   historyReads,
   memberReads,
   mergeHistory,
+  mergeMessages,
   messageMarks,
   messageMenuActions,
   peopleReads,
@@ -378,6 +379,15 @@ describe('the authors the channel screen asks the people list again for', () => 
 function delivered(...frames: ServerFrame[]): FrameRecord {
   return frames.reduce(recordFrame, emptyFrameRecord())
 }
+
+describe('an update to a message the screen holds', () => {
+  it("keeps the author's client ID when the update carries none, and takes every other field from the update", () => {
+    const echoed = message('m1', 'ada', { clientId: 'client-id-1' })
+    const pinned = message('m1', 'ada', { body: 'Edited', pinned: pin, reactions: [] })
+
+    assert.deepEqual(mergeMessages([echoed], [pinned]), [{ ...pinned, clientId: 'client-id-1' }])
+  })
+})
 
 describe('the history arriving after live frames', () => {
   it('leaves off screen a message whose removed frame beat the history', () => {

@@ -20,6 +20,8 @@ export interface SendOptions {
   mentions?: readonly string[]
   teamAnnouncement?: boolean
   urgent?: boolean
+  /** The message's client ID, the same on every try (`ClientFrame`). */
+  clientId?: string
 }
 
 export interface ChannelSocket {
@@ -66,12 +68,13 @@ export function openChannelSocket(
     isOpen() {
       return socket.readyState === WebSocket.OPEN
     },
-    send(body, { mentions = [], teamAnnouncement = false, urgent = false } = {}) {
+    send(body, { mentions = [], teamAnnouncement = false, urgent = false, clientId } = {}) {
       // Each optional field goes on the frame only when it says something.
       const frame: ClientFrame = { type: 'send', body }
       if (mentions.length > 0) frame.mentions = [...mentions]
       if (teamAnnouncement) frame.teamAnnouncement = true
       if (urgent) frame.urgent = true
+      if (clientId !== undefined) frame.clientId = clientId
       return sendFrame(frame)
     },
     react(messageId, emoji) {

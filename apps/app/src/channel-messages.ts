@@ -3,14 +3,24 @@ import type { Member, Message, Reaction, ServerFrame } from '@phon/api-types'
 
 /**
  * Adds messages to the ones a channel screen already holds, keyed by message ID, so a message that
- * arrives both live and in the history shows once. The result is in send order, oldest first.
+ * arrives both live and in the history shows once. An incoming copy with no client ID keeps the
+ * one the screen holds, so a pin or delete from a server that sends updates without it does not
+ * strip the ID the member's pending send is settled by. The result is in send order, oldest first.
  */
 export function mergeMessages(
   current: readonly Message[],
   incoming: readonly Message[],
 ): Message[] {
   const byId = new Map(current.map((message) => [message.id, message]))
-  for (const message of incoming) byId.set(message.id, message)
+  for (const message of incoming) {
+    const existing = byId.get(message.id)
+    byId.set(
+      message.id,
+      existing?.clientId !== undefined && message.clientId === undefined
+        ? { ...message, clientId: existing.clientId }
+        : message,
+    )
+  }
   // sentAt is the server's ISO 8601 timestamp, so comparing the strings compares the times.
   return [...byId.values()].sort((a, b) => (a.sentAt < b.sentAt ? -1 : a.sentAt > b.sentAt ? 1 : 0))
 }
@@ -344,14 +354,24 @@ export interface ChannelChatMessage extends IMessage {
    * so the library never draws or loads it: the screen's `renderAvatar` does.
    */
   avatar: string | null
+  /**
+   * Set only on a message the member sent that the server has not stored yet (`pending-sends.ts`):
+   * still waiting for its answer, or not sent. A stored message has none.
+   */
+  delivery?: 'sending' | 'not-sent'
+  /** The client ID of a pending send, which its Send again and Discard actions name. */
+  clientId?: string
 }
 
 /**
- * The marks the channel screen shows under a message, in this order: Mentions you, Pinned, Urgent,
- * Team announcement, and Deleted, which the server sends to admins only.
+ * The marks the channel screen shows under a message, in this order: Sending or Not sent on a
+ * message the server has not stored, then Mentions you, Pinned, Urgent, Team announcement, and
+ * Deleted, which the server sends to admins only.
  */
 export function messageMarks(message: ChannelChatMessage): string[] {
   return [
+    message.delivery === 'sending' ? 'Sending' : null,
+    message.delivery === 'not-sent' ? 'Not sent' : null,
     message.mentionsMe ? 'Mentions you' : null,
     message.pinned ? 'Pinned' : null,
     message.urgent ? 'Urgent' : null,
@@ -496,15 +516,25 @@ export function hasReacted(message: Message, personId: string, emoji: string): b
 }
 
 /** An action the long-press menu offers on a message. */
-export type MessageMenuAction = 'delete' | 'report' | 'remove' | 'pin' | 'unpin'
+export type MessageMenuAction =
+  | 'delete'
+  | 'report'
+  | 'remove'
+  | 'pin'
+  | 'unpin'
+  | 'send-again'
+  | 'discard'
 
 /**
  * The actions the long-press menu offers a person on a message, from what the server said: Delete
  * on their own, Report on anyone else's, and, when `/me` says they moderate, Remove on anyone
  * else's and Pin or Unpin on any. A message marked as deleted offers nothing. The server decides
- * each action again when it arrives.
+ * each action again when it arrives. A message the server has not stored offers none of those:
+ * Send again and Discard once it is not sent, and nothing while it waits.
  */
 export function messageMenuActions(message: ChannelChatMessage, me: Member): MessageMenuAction[] {
+  if (message.delivery === 'not-sent') return ['send-again', 'discard']
+  if (message.delivery === 'sending') return []
   if (message.deleted) return []
   const own = message.user._id === me.personId
   const actions: MessageMenuAction[] = own ? ['delete'] : ['report']

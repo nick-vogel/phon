@@ -21,6 +21,8 @@ export interface ChannelSocketRecorder {
    * after it closes without connecting.
    */
   drop(): Promise<void>
+  /** The phone has its connection back: every socket the screen opens from now on opens. */
+  restore(): void
   /** The headers of each socket's upgrade, in the order the screen opened them. */
   readonly upgradeHeaders: Record<string, string>[]
   /**
@@ -103,6 +105,10 @@ export function installChannelSocket(): ChannelSocketRecorder {
       await act(async () => {
         socket.onmessage?.({ data: JSON.stringify(frame) })
       })
+    },
+    restore() {
+      behaviour = 'opens'
+      refusal = undefined
     },
     async drop() {
       const socket = open()
