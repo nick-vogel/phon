@@ -1,3 +1,4 @@
+import { runInDurableObject } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import type { ChannelList, ChannelSummary, Member, Role, SignInSession } from '@phon/api-types'
 import { describe, expect, it } from 'vitest'
@@ -11,9 +12,11 @@ import {
   openSocket,
   postFrame,
   readHistory,
+  registerDevice,
   seedChurch,
 } from './support/church.ts'
 import { runScheduled } from './support/deployed.ts'
+import { fakeExpoPush, tokenOf } from './support/expo-push.ts'
 import {
   asSession,
   connectChurch,
@@ -633,6 +636,206 @@ describe('the roster sync and the people who hold a role', () => {
       status: 403,
       role: undefined,
     })
+  })
+})
+
+describe("the roster sync and a role holder's Planning Center profile", () => {
+  it('reads the People profile of each admin and chat admin on no team and in no Group, and no one else', async () => {
+    const { planningCenter, services, ivyToken } = await churchWithOfficeAdmin()
+    await runScheduled()
+    await assignRole(ivyToken, 'bo', 'chat-admin')
+    await assignRole(ivyToken, 'ana', 'admin')
+    services.removeMember('11', 'bo')
+    services.removeMember('14', 'bo')
+    const before = planningCenter.profileReads().length
+
+    await runScheduled()
+
+    expect(planningCenter.profileReads().slice(before).sort()).toEqual(['bo', 'ivy'])
+  })
+
+  it('keeps an admin whose profile is active', async () => {
+    const { planningCenter, organizationId, ivyToken } = await churchWithOfficeAdmin()
+    planningCenter.holdProfile('ivy', 'active')
+
+    await runScheduled()
+
+    expect(planningCenter.profileReads()).toContain('ivy')
+    expect(await meOf(ivyToken)).toEqual({ status: 200, role: 'admin' })
+    expect(await signInAndMe(planningCenter, organizationId, 'ivy')).toEqual({
+      status: 200,
+      role: 'admin',
+    })
+  })
+
+  it.each(['missing', 'inactive'] as const)(
+    'takes out the only admin once her profile is %s, and lets another Planning Center administrator become the admin',
+    async (profile) => {
+      const expo = fakeExpoPush()
+      const { planningCenter, organizationId, churchId, ivyToken } = await churchWithOfficeAdmin()
+      expect((await registerDevice(churchId, 'ivy', tokenOf('ivy'))).status).toBe(204)
+      planningCenter.holdProfile('ivy', profile)
+
+      await runScheduled()
+
+      expect(await meOf(ivyToken)).toEqual({ status: 401, role: undefined })
+      expect(await signInAndMe(planningCenter, organizationId, 'ivy')).toEqual({
+        status: 403,
+        role: undefined,
+      })
+      const ana = await connectChurch(planningCenter, {
+        organizationId,
+        personId: 'ana',
+        administrator: true,
+      })
+      expect(ana.session.status).toBe(200)
+      expect(await signInAndMe(planningCenter, organizationId, 'ana')).toEqual({
+        status: 200,
+        role: 'admin',
+      })
+      // No one was an admin when Ana connected, so no one is alerted: Ivy has left.
+      expect(expo.pushes()).toEqual([])
+    },
+  )
+
+  it('takes out a chat admin on no team whose profile is gone', async () => {
+    const { planningCenter, services, organizationId, ivyToken } = await churchWithOfficeAdmin()
+    await runScheduled()
+    await assignRole(ivyToken, 'bo', 'chat-admin')
+    services.removeMember('11', 'bo')
+    services.removeMember('14', 'bo')
+    planningCenter.holdProfile('bo', 'missing')
+
+    await runScheduled()
+
+    expect(await signInAndMe(planningCenter, organizationId, 'bo')).toEqual({
+      status: 403,
+      role: undefined,
+    })
+    expect(await meOf(ivyToken)).toEqual({ status: 200, role: 'admin' })
+  })
+
+  it('brings back a departed admin who rejoins a team as a member, with no oversight of private channels', async () => {
+    const { planningCenter, services, organizationId, ivyToken } = await churchWithOfficeAdmin()
+    await runScheduled()
+    const created = await asSession(ivyToken, '/channels', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Staff', kind: 'private', memberIds: ['ana', 'bo', 'cy'] }),
+    })
+    expect(created.status).toBe(201)
+    const staffId = ((await created.json()) as ChannelSummary).id
+    planningCenter.holdProfile('ivy', 'inactive')
+    await runScheduled()
+    expect(await meOf(ivyToken)).toEqual({ status: 401, role: undefined })
+    const ana = await connectChurch(planningCenter, {
+      organizationId,
+      personId: 'ana',
+      administrator: true,
+    })
+    expect(ana.session.status).toBe(200)
+
+    planningCenter.holdProfile('ivy', 'active')
+    services.addMember('12', { id: 'ivy', name: 'Ivy Chen' })
+    await runScheduled()
+
+    const ivy = await signIn(planningCenter, { organizationId, personId: 'ivy' })
+    expect(ivy.session.status).toBe(200)
+    const { token } = JSON.parse(ivy.sessionBody) as SignInSession
+    const me = (await (await asSession(token, '/me')).json()) as Member
+    expect({ role: me.role, canReadOversight: me.canReadOversight }).toEqual({
+      role: 'member',
+      canReadOversight: false,
+    })
+    expect((await asSession(token, `/channels/${staffId}/messages`)).status).toBe(404)
+  })
+
+  it('brings back a departed chat admin who rejoins a team as a member', async () => {
+    const { planningCenter, services, organizationId, ivyToken } = await churchWithOfficeAdmin()
+    await runScheduled()
+    await assignRole(ivyToken, 'bo', 'chat-admin')
+    services.removeMember('11', 'bo')
+    services.removeMember('14', 'bo')
+    planningCenter.holdProfile('bo', 'inactive')
+    await runScheduled()
+    expect(await signInAndMe(planningCenter, organizationId, 'bo')).toEqual({
+      status: 403,
+      role: undefined,
+    })
+
+    planningCenter.holdProfile('bo', 'active')
+    services.addMember('11', bo)
+    await runScheduled()
+
+    expect(await signInAndMe(planningCenter, organizationId, 'bo')).toEqual({
+      status: 200,
+      role: 'member',
+    })
+  })
+
+  it.each(['admin', 'chat-admin'] as const)(
+    'brings back a departed %s whose row an earlier version left holding the role as a member, with no oversight of private channels',
+    async (oldRole) => {
+      const { planningCenter, services, organizationId, churchId, ivyToken } =
+        await churchWithOfficeAdmin()
+      await runScheduled()
+      const created = await asSession(ivyToken, '/channels', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'Staff', kind: 'private', memberIds: ['ana', 'bo', 'cy'] }),
+      })
+      expect(created.status).toBe(201)
+      const staffId = ((await created.json()) as ChannelSummary).id
+      await runInDurableObject(env.CHURCH_DIRECTORY.getByName(churchId), (_directory, state) => {
+        state.storage.sql.exec(
+          `INSERT INTO people (church_id, person_id, name, role, serves, left_at)
+           VALUES (?, 'kai', 'Kai Novak', ?, 1, '2026-12-20T00:00:00.000Z')`,
+          churchId,
+          oldRole,
+        )
+      })
+
+      services.addMember('12', { id: 'kai', name: 'Kai Novak' })
+      await runScheduled()
+
+      const kai = await signIn(planningCenter, { organizationId, personId: 'kai' })
+      expect(kai.session.status).toBe(200)
+      const { token } = JSON.parse(kai.sessionBody) as SignInSession
+      const me = (await (await asSession(token, '/me')).json()) as Member
+      expect({ role: me.role, canReadOversight: me.canReadOversight }).toEqual({
+        role: 'member',
+        canReadOversight: false,
+      })
+      expect((await asSession(token, `/channels/${staffId}/messages`)).status).toBe(404)
+    },
+  )
+
+  it.each(['refused', 'server-error', 'rate-limited', 'timeout', 'unparseable'] as const)(
+    'keeps an admin exactly as she is when the read of her profile fails (%s)',
+    async (failure) => {
+      const { planningCenter, organizationId, ivyToken } = await churchWithOfficeAdmin()
+      planningCenter.holdProfile('ivy', failure)
+
+      await runScheduled()
+
+      expect(planningCenter.profileReads()).toContain('ivy')
+      expect(await meOf(ivyToken)).toEqual({ status: 200, role: 'admin' })
+      expect(await signInAndMe(planningCenter, organizationId, 'ivy')).toEqual({
+        status: 200,
+        role: 'admin',
+      })
+    },
+  )
+
+  it('keeps an admin whose profile reads as missing once the sync account is no longer an organization administrator', async () => {
+    const { planningCenter, ivyToken } = await churchWithOfficeAdmin()
+    planningCenter.holdProfile('ivy', 'missing')
+    planningCenter.setAdministrator('sync', false)
+
+    await runScheduled()
+
+    expect(planningCenter.profileReads()).toContain('ivy')
+    expect(await meOf(ivyToken)).toEqual({ status: 200, role: 'admin' })
   })
 })
 
