@@ -175,6 +175,9 @@ test('a send the server stored, whose echo the dropped socket lost, never shows 
   const frame = await send(socket)
 
   await socket.drop()
+  await layOutChat()
+  expect(frame.clientId).toBeDefined()
+  expect(screen.getByText('Not sent')).toBeOnTheScreen()
   answerServer('GET', '/channels/channel-1/messages', {
     status: 200,
     body: { messages: [storedCopy({ clientId: frame.clientId })], authors: [] },
@@ -245,6 +248,7 @@ test('a send no answer comes for shows as not sent once the wait is over', async
 test('an echo from a server that sends no client ID back still settles the send', async () => {
   const socket = await openChannel()
   await send(socket)
+  expect(screen.getByText('Sending')).toBeOnTheScreen()
 
   await socket.deliver({ type: 'message', message: storedCopy() })
   await layOutChat()
@@ -258,6 +262,8 @@ test('a repeated send the author deleted from another phone is settled, not show
   const frame = await send(socket)
   await socket.deliver({ type: 'error', reason: 'Refused', clientId: frame.clientId })
   await layOutChat()
+  expect(screen.getByText(BODY)).toBeOnTheScreen()
+  expect(screen.getByText('Not sent')).toBeOnTheScreen()
 
   await socket.deliver({ type: 'removed', messageId: 'message-1', clientId: frame.clientId })
   await layOutChat()
