@@ -291,3 +291,17 @@ Tests added or modified: 15 (9 new and 2 modified Miniflare tests in `birthdate-
 ## Verdict
 
 **Not ready.** Gate before the PR opens: findings 1, 2 and 3 (MEDIUM). Finding 4 and the comment hygiene batch are LOW and can land in the same remediation or as follow-ups. If Nick accepts the README's narrower scope for the 18+ entry, finding 1 moves to Dismissed and the gate is findings 2 and 3.
+
+## Remediation — 2026-12-23
+
+| Finding    | Commit                                                                                                  | Proof                                                                                | Comments added                                        | Verify verdict                         |
+| ---------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ----------------------------------------------------- | -------------------------------------- |
+| 1 (MEDIUM) | `64bad5b` phon#74 pre-PR review 1 finding 1: read Planning Center on 18+ self-entry too                 | red->green: `bash docs/reviews/phon-74/repro/pending-entry-reads-planning-center.sh` | 8 (updated `enterBirthdate` JSDoc requested by brief) | proved by execution                    |
+| 2 (MEDIUM) | `f25ebe6` phon#74 pre-PR review 1 finding 2: refresh member and channel caches on every 409 and test it | red->green: `bash docs/reviews/phon-74/repro/mutations.sh` (finding 2: red (caught)) | 0                                                     | proved by execution                    |
+| 3 (MEDIUM) | `d19f0fb` phon#74 pre-PR review 1 finding 3: strengthen readBirthdate validation and fallback tests     | red->green: `bash docs/reviews/phon-74/repro/mutations.sh` (finding 3: red (caught)) | 0                                                     | proved by execution                    |
+| 4 (LOW)    | deferred                                                                                                | n/a                                                                                  | n/a                                                   | deferred (below MEDIUM, in end report) |
+| 5 (LOW)    | deferred (entries 2 and 3 superseded by finding 1)                                                      | n/a                                                                                  | n/a                                                   | deferred (below MEDIUM, in end report) |
+
+### Known regressions, deferred
+
+None.
