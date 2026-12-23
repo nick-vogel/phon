@@ -433,7 +433,106 @@ describe('a token from another Expo project', () => {
     expect(lines.filter((line) => line.includes('PushToken['))).toEqual([])
     logged.mockRestore()
   })
+
+  it('sends each project once more and no further, when a resent request is refused too', async () => {
+    const foreign = 'ExponentPushToken[from-another-project]'
+    const expo = scriptedExpo((tokens) =>
+      tokens.includes(tokenOf('cy')) && tokens.length === 1
+        ? 'ok'
+        : mixedRefusal(
+            tokens.includes(tokenOf('cy'))
+              ? { '@someone/another-app': [foreign], [PHON_EXPERIENCE]: [tokenOf('cy')] }
+              : { '@someone/another-app': [foreign], '@someone/third-app': [foreign] },
+          ),
+    )
+    const lines = await loggedWhile(async () => {
+      const { churchId } = await seedChurch({ people: [ana, ben, cy], channels: [staff] })
+      await registerAll(churchId, ['cy'])
+      expect((await registerDevice(churchId, 'ben', foreign)).status).toBe(204)
+      await postMessage(churchId, 'ana', 'staff', 'Budget meeting at noon')
+      await alertsSent(churchId, 'staff')
+    })
+
+    expect(expo.requests.map((tokens) => tokens.sort())).toEqual([
+      [foreign, tokenOf('cy')].sort(),
+      [foreign],
+      [tokenOf('cy')],
+    ])
+    expect(expo.delivered()).toEqual([tokenOf('cy')])
+    expect(lines.some((line) => line.includes('refused 1 messages with 400'))).toBe(true)
+    expect(lines.filter((line) => line.includes('PushToken['))).toEqual([])
+  })
+
+  it('sends the tokens Expo names under no project as one more request', async () => {
+    const foreign = 'ExponentPushToken[from-another-project]'
+    const expo = scriptedExpo((tokens) =>
+      tokens.length > 1 ? mixedRefusal({ '@someone/another-app': [foreign] }) : 'ok',
+    )
+    await loggedWhile(async () => {
+      const { churchId } = await seedChurch({ people: [ana, ben, cy], channels: [staff] })
+      await registerAll(churchId, ['cy'])
+      expect((await registerDevice(churchId, 'ben', foreign)).status).toBe(204)
+      await postMessage(churchId, 'ana', 'staff', 'Budget meeting at noon')
+      await alertsSent(churchId, 'staff')
+    })
+
+    expect(expo.requests.slice(1)).toEqual([[foreign], [tokenOf('cy')]])
+    expect(expo.delivered().sort()).toEqual([foreign, tokenOf('cy')].sort())
+  })
+
+  it('sends nothing again when the refusal does not say which project each token is in', async () => {
+    const foreign = 'ExponentPushToken[from-another-project]'
+    const expo = scriptedExpo(() => mixedRefusal('two projects'))
+    const lines = await loggedWhile(async () => {
+      const { churchId } = await seedChurch({ people: [ana, ben, cy], channels: [staff] })
+      await registerAll(churchId, ['cy'])
+      expect((await registerDevice(churchId, 'ben', foreign)).status).toBe(204)
+      await postMessage(churchId, 'ana', 'staff', 'Budget meeting at noon')
+      await alertsSent(churchId, 'staff')
+    })
+
+    expect(expo.requests).toHaveLength(1)
+    expect(lines.some((line) => line.includes('refused 2 messages with 400'))).toBe(true)
+  })
 })
+
+/**
+ * A stand-in for Expo's push endpoint that answers each request as `answer` says from its tokens:
+ * `'ok'` delivers it, and a `Response` refuses it whole. Records each request's tokens.
+ */
+function scriptedExpo(answer: (tokens: string[]) => 'ok' | Response) {
+  const requests: string[][] = []
+  const delivered: string[] = []
+  network.stub('POST', EXPO_PUSH_ENDPOINT, async (request) => {
+    const batch = (await request.json()) as ExpoPushMessage[]
+    const tokens = batch.map((message) => message.to)
+    requests.push([...tokens])
+    const answered = answer(tokens)
+    if (answered !== 'ok') return answered
+    delivered.push(...tokens)
+    return Response.json({ data: batch.map(() => ({ status: 'ok', id: crypto.randomUUID() })) })
+  })
+  return { requests, delivered: () => [...delivered] }
+}
+
+/** Expo's 400 for a request that mixes projects, carrying `details` as given. */
+function mixedRefusal(details: unknown): Response {
+  return Response.json(
+    { errors: [{ code: 'PUSH_TOO_MANY_EXPERIENCE_IDS', message: 'Mixed projects', details }] },
+    { status: 400 },
+  )
+}
+
+/** Runs `work` with `console.error` quiet, and answers every line it logged. */
+async function loggedWhile(work: () => Promise<void>): Promise<string[]> {
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    await work()
+    return logged.mock.calls.map((call) => call.map(String).join(' '))
+  } finally {
+    logged.mockRestore()
+  }
+}
 
 describe('who stops getting pushes', () => {
   it('a person who left the church, on no team any more', async () => {
