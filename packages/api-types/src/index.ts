@@ -431,7 +431,10 @@ export interface ChannelPeople {
   people: Array<{ personId: string; name: string }>
 }
 
-/** One time an admin opened a private channel they are not a member of. */
+/**
+ * One time an admin opened a private channel they are not a member of, or was added to one as a
+ * member, which gives them its whole history.
+ */
 export interface OversightView {
   viewId: string
   adminId: string

@@ -572,6 +572,10 @@ export class ChurchDirectory extends DurableObject<Env> {
    * private channel they are not in does not exist for them, and one they are in refuses them.
    * Each person taken out is recorded as a pending eviction in the same transaction, so their live
    * sockets get closed even when the caller's eviction fails.
+   *
+   * An admin may add themselves, or another admin. Each current admin added is recorded in the
+   * oversight log in the same transaction, as an oversight look at the channel: as a member they
+   * read its whole history unrecorded, so without it an admin could join, read and leave unseen.
    */
   setChannelMembers(identity: Identity, channelId: string, personIds: unknown): 'set' | Refusal {
     const refusal = this.memberChange(identity, channelId)
@@ -581,7 +585,15 @@ export class ChurchDirectory extends DurableObject<Env> {
     const sql = this.ctx.storage.sql
     this.ctx.storage.transactionSync(() => {
       const kept = new Set(members)
-      for (const personId of this.memberIdsOf(identity.churchId, channelId)) {
+      const before = new Set(this.memberIdsOf(identity.churchId, channelId))
+      for (const personId of members) {
+        if (before.has(personId)) continue
+        const added = this.currentPerson({ churchId: identity.churchId, personId })
+        if (added !== null && readsEveryChannel(added.role)) {
+          this.recordOversight({ churchId: identity.churchId, personId }, channelId)
+        }
+      }
+      for (const personId of before) {
         if (kept.has(personId)) continue
         sql.exec(
           `INSERT OR IGNORE INTO pending_evictions (church_id, channel_id, person_id)
@@ -1290,8 +1302,8 @@ export class ChurchDirectory extends DurableObject<Env> {
   }
 
   /**
-   * Every time an admin opened a private channel they are not a member of, newest first: admins
-   * only.
+   * Every time an admin opened a private channel they are not a member of, or was added to one as
+   * a member, newest first: admins only.
    */
   oversightLog(identity: Identity): OversightLog | Refusal {
     const caller = this.currentPerson(identity)

@@ -75,7 +75,10 @@ export function countsAsServing(role: Role, onTeam: boolean): boolean {
   return onTeam || role === 'admin' || role === 'chat-admin'
 }
 
-/** Whether a role may set who is in a private channel: admins only, so no one adds themselves. */
+/**
+ * Whether a role may set who is in a private channel: admins only, so no chat admin or member adds
+ * themselves. An admin who adds an admin, themselves included, is recorded in the oversight log.
+ */
 export function maySetMembers(role: Role): boolean {
   return role === 'admin'
 }
