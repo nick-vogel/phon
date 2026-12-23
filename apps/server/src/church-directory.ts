@@ -1844,10 +1844,10 @@ export class ChurchDirectory extends DurableObject<Env> {
    * return), except that an admin or chat admin on no team and in no Group stays, and anyone the
    * age rule dropped leaves whatever their role. Every admin and chat admin counts as serving
    * whether or not they are on a team or in a Group (`countsAsServing`); each roster person's
-   * birthdate and photo made exactly the roster's, any birthdate on file before 1900-01-01 cleared,
-   * and a dropped person's photo deleted; the Group types Planning Center listed (when they were
-   * read); the synced channels created or renamed; and the memberships of every synced channel made
-   * exactly the roster's.
+   * birthdate and photo made exactly the roster's, any birthdate on file before 1900-01-01 cleared
+   * with that person's photo, and a dropped person's photo deleted; the Group types Planning Center
+   * listed (when they were read); the synced channels created or renamed; and the memberships of
+   * every synced channel made exactly the roster's.
    * Each channel a person could open before and cannot now is recorded as a pending eviction in
    * the same transaction, so their live sockets get closed even when this sync's eviction fails.
    */
@@ -1905,7 +1905,15 @@ export class ChurchDirectory extends DurableObject<Env> {
         sql.exec('DELETE FROM avatars WHERE church_id = ? AND person_id = ?', churchId, personId)
       }
       // A birthdate before the earliest there is, stored by an earlier sync, is none on file: this
-      // clears it for a person the roster does not carry too, such as an admin on no team.
+      // clears it for a person the roster does not carry too, such as an admin on no team, and
+      // their photo with it, first, since the sync keeps a photo only for an adult.
+      sql.exec(
+        `DELETE FROM avatars WHERE church_id = ? AND person_id IN (
+           SELECT person_id FROM birthdates WHERE church_id = ? AND birthdate < ?)`,
+        churchId,
+        churchId,
+        EARLIEST_BIRTHDATE,
+      )
       sql.exec(
         'DELETE FROM birthdates WHERE church_id = ? AND birthdate < ?',
         churchId,

@@ -250,6 +250,43 @@ describe('an avatar after the next roster sync', () => {
     expect((await readMe(churchId, 'nobi')).avatar).toBe(photo('nobi'))
   })
 
+  it('is cleared with a birthdate before 1900 a sync clears for an admin on no team, and stays for one with a later date', async () => {
+    const oli = {
+      id: 'oli',
+      name: 'Oli Nakamura',
+      birthdate: birthdateFor(30),
+      photoUrl: photo('oli'),
+    }
+    const pia = { id: 'pia', name: 'Pia Lund', birthdate: birthdateFor(40), photoUrl: photo('pia') }
+    const { planningCenter, services, churchId } = await connectedChurch(teams([oli, pia]))
+    fakePeople(planningCenter, { syncPersonId: 'sync', personIds: ['oli'] })
+    await seedChurch({
+      churchId,
+      people: [
+        { personId: 'oli', name: 'Oli Nakamura', role: 'admin' },
+        { personId: 'pia', name: 'Pia Lund', role: 'admin' },
+      ],
+      channels: [],
+    })
+    await runScheduled()
+    services.removeMember('21', 'oli')
+    services.removeMember('21', 'pia')
+    await runScheduled()
+    // A birthdate before 1900 on file, as a sync from before the floor stored one.
+    await seedChurch({
+      churchId,
+      people: [{ personId: 'oli', name: 'Oli Nakamura', role: 'admin', birthdate: '1899-12-31' }],
+      channels: [],
+    })
+
+    await runScheduled()
+    expect((await enterBirthdate(churchId, 'oli', birthdateFor(32))).status).toBe(200)
+    expect((await approveBirthdate(churchId, 'ada', 'oli')).status).toBe(204)
+
+    expect((await readMe(churchId, 'oli')).avatar).toBeNull()
+    expect((await readMe(churchId, 'pia')).avatar).toBe(photo('pia'))
+  })
+
   it('is taken away when Planning Center removes the photo outright', async () => {
     const { services, churchId } = await connectedChurch()
     await runScheduled()
