@@ -330,6 +330,37 @@ describe('the roster sync', () => {
     })
   })
 
+  it("closes a failed eviction's socket once the person returns after leaving the church", async () => {
+    const { churchId, services } = await connectedChurch()
+    await runScheduled()
+    const junsSocket = await openSocket(churchId, 'jun', 'team-11')
+
+    services.removeMember('11', 'jun')
+    await syncAllChurches(envWithFailingEvict(channelObjectName(churchId, 'team-11')))
+    services.addMember('11', jun)
+    await runScheduled()
+
+    expect(await junsSocket.closed()).toEqual({ code: 4403, reason: 'No longer a member' })
+    expect(junsSocket.received()).toEqual([])
+  })
+
+  it("closes a failed eviction's socket once the person returns by connecting the church", async () => {
+    const { churchId, planningCenter, services, organizationId } = await connectedChurch()
+    await runScheduled()
+    const junsSocket = await openSocket(churchId, 'jun', 'team-11')
+
+    services.removeMember('11', 'jun')
+    await syncAllChurches(envWithFailingEvict(channelObjectName(churchId, 'team-11')))
+    const connect = await connectChurch(planningCenter, {
+      organizationId,
+      personId: 'jun',
+      administrator: true,
+    })
+    expect(connect.session.status).toBe(200)
+
+    expect(await junsSocket.closed()).toEqual({ code: 4403, reason: 'No longer a member' })
+  })
+
   it('refuses a socket the Worker let through just before the person lost the channel', async () => {
     const { churchId, services } = await connectedChurch()
     await runScheduled()

@@ -1915,6 +1915,19 @@ export class ChurchDirectory extends DurableObject<Env> {
           )
           .toArray().length > 0
       if (!left) continue
+      // A socket still waiting for its eviction from before they left was opened on a session
+      // this ends, so it closes even on a channel they open again.
+      sql.exec(PENDING_SESSION_EVICTIONS_TABLE)
+      for (const table of ['pending_evictions', 'pending_oversight_evictions']) {
+        if (!this.tableExists(table)) continue
+        sql.exec(
+          `INSERT OR IGNORE INTO pending_session_evictions (church_id, channel_id, person_id)
+           SELECT church_id, channel_id, person_id FROM ${table}
+           WHERE church_id = ? AND person_id = ?`,
+          churchId,
+          personId,
+        )
+      }
       sql.exec('DELETE FROM sessions WHERE church_id = ? AND person_id = ?', churchId, personId)
       sql.exec('DELETE FROM devices WHERE church_id = ? AND person_id = ?', churchId, personId)
     }
@@ -2252,8 +2265,10 @@ export class ChurchDirectory extends DurableObject<Env> {
 
   /**
    * Every person and channel whose live sockets are still to be closed. A pair the person may open
-   * again as a member, because a later sync gave the channel back, is dropped instead. Oversight
-   * alone never drops one, so an admin taken out of a channel still has the socket closed.
+   * again as a member, because a later sync gave the channel back, is dropped instead, unless the
+   * person left the church in between: their sessions ended when they returned, so the socket
+   * still closes. Oversight alone never drops one, so an admin taken out of a channel still has the
+   * socket closed.
    */
   pendingEvictions(
     churchId: string,
@@ -2261,27 +2276,37 @@ export class ChurchDirectory extends DurableObject<Env> {
     if (!this.tablesExist()) return []
     const sql = this.ctx.storage.sql
     const openable = this.openable(churchId)
-    const oversightOnly = this.tableExists('pending_oversight_evictions')
-      ? `UNION SELECT channel_id, person_id, 0 AS take_mentions FROM pending_oversight_evictions
-         WHERE church_id = ?`
-      : ''
+    const others = [
+      ['pending_oversight_evictions', 0],
+      ['pending_session_evictions', 1],
+    ].filter(([table]) => this.tableExists(String(table)))
     const rows = sql
-      .exec<{ channel_id: string; person_id: string; take_mentions: number }>(
-        `SELECT channel_id, person_id, MAX(take_mentions) AS take_mentions
-         FROM (SELECT channel_id, person_id, 1 AS take_mentions FROM pending_evictions
-               WHERE church_id = ? ${oversightOnly})
+      .exec<{ channel_id: string; person_id: string; take_mentions: number; ended: number }>(
+        `SELECT channel_id, person_id, MAX(take_mentions) AS take_mentions, MAX(ended) AS ended
+         FROM (SELECT channel_id, person_id, 1 AS take_mentions, 0 AS ended FROM pending_evictions
+               WHERE church_id = ?
+               ${others
+                 .map(
+                   ([table, ended]) =>
+                     `UNION SELECT channel_id, person_id, 0, ${ended} FROM ${table} WHERE church_id = ?`,
+                 )
+                 .join(' ')})
          GROUP BY channel_id, person_id
          ORDER BY channel_id, person_id`,
-        ...(oversightOnly === '' ? [churchId] : [churchId, churchId]),
+        churchId,
+        ...others.map(() => churchId),
       )
       .toArray()
     const pending: Array<{ personId: string; channelId: string; takeMentions: boolean }> = []
     for (const row of rows) {
       const eviction = { personId: row.person_id, channelId: row.channel_id }
-      if (openable.get(`${row.channel_id}\n${row.person_id}`) === 'member') {
+      const member = openable.get(`${row.channel_id}\n${row.person_id}`) === 'member'
+      if (member && row.ended === 0) {
         this.evicted(churchId, eviction)
       } else {
-        pending.push({ ...eviction, takeMentions: row.take_mentions === 1 })
+        // A socket whose session ended closes even on a channel its person opens again, and then
+        // takes none of the unread mentions they have there now.
+        pending.push({ ...eviction, takeMentions: row.take_mentions === 1 && !member })
       }
     }
     return pending
@@ -2310,10 +2335,10 @@ export class ChurchDirectory extends DurableObject<Env> {
               eviction.channelId,
               eviction.personId,
             ).rowsWritten
-      if (this.tableExists('pending_oversight_evictions')) {
+      for (const table of ['pending_oversight_evictions', 'pending_session_evictions']) {
+        if (!this.tableExists(table)) continue
         sql.exec(
-          `DELETE FROM pending_oversight_evictions
-           WHERE church_id = ? AND channel_id = ? AND person_id = ?`,
+          `DELETE FROM ${table} WHERE church_id = ? AND channel_id = ? AND person_id = ?`,
           churchId,
           eviction.channelId,
           eviction.personId,
@@ -3136,6 +3161,19 @@ export class ChurchDirectory extends DurableObject<Env> {
     `)
   }
 }
+
+/**
+ * A person's sockets on a channel from before they left the church, kept until they are closed:
+ * their sessions ended when they returned, so the sockets close even on a channel they open again.
+ * Created by the return that fills it.
+ */
+const PENDING_SESSION_EVICTIONS_TABLE = `
+  CREATE TABLE IF NOT EXISTS pending_session_evictions (
+    church_id TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    person_id TEXT NOT NULL,
+    PRIMARY KEY (church_id, channel_id, person_id)
+  );`
 
 /** A person's sockets on a channel they could open only by oversight, kept until they are closed. */
 const PENDING_OVERSIGHT_EVICTIONS_TABLE = `

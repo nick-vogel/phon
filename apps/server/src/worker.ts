@@ -99,7 +99,9 @@ export function createWorker(deps: WorkerDeps): ExportedHandler<Env> {
       const callerLimited = await refuseLimitedCaller(request, env)
       if (callerLimited !== null) return callerLimited
       const signIn =
-        (await signInRoute(request, env)) ??
+        (await signInRoute(request, env, (churchId) =>
+          closeLostSockets(env, env.CHURCH_DIRECTORY.getByName(churchId), churchId),
+        )) ??
         (await connectRoute(request, env)) ??
         (await churchListRoute(request, env, deps.churchList)) ??
         (await emailSignInRoute(request, env, deps.mailer, ctx)) ??
