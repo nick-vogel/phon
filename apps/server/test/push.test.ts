@@ -4,7 +4,13 @@ import { describe, expect, it, vi } from 'vitest'
 import { type Channel, channelObjectName } from '../src/channel.ts'
 import { REGISTRY_NAME } from '../src/church-registry.ts'
 import type { ExpoPushMessage } from '../src/expo-push.ts'
-import { envWithFailingClaim, envWithHeldClaim, registerDeviceWith } from './support/bindings.ts'
+import {
+  envWithFailingClaim,
+  envWithHeldClaim,
+  envWithRegistry,
+  passThrough,
+  registerDeviceWith,
+} from './support/bindings.ts'
 import {
   asMember,
   deleteMessage,
@@ -359,6 +365,47 @@ describe('the devices of one person', () => {
     ).toEqual(tokens.slice(2))
     const listed = await env.CHURCH_REGISTRY.getByName(REGISTRY_NAME).ownedBy(churchId, tokens)
     expect(listed).toEqual(tokens.slice(2))
+  })
+})
+
+describe('a device dropped while the registry cannot take it off its list', () => {
+  it('keeps the new registration, logs no token, and still gets no push', async () => {
+    const expo = fakeExpoPush()
+    const { churchId } = await seedChurch({ people: [ana, ben, cy], channels: [staff] })
+    const tokens = Array.from({ length: 11 }, (_, i) => tokenOf(`cy-${String(i).padStart(2, '0')}`))
+    for (const token of tokens.slice(0, 10)) {
+      expect((await registerDevice(churchId, 'cy', token)).status).toBe(204)
+    }
+    const failingRelease = envWithRegistry(
+      passThrough(env.CHURCH_REGISTRY.getByName(REGISTRY_NAME), {
+        releaseDevices: async () => {
+          throw new Error('Durable Object reset')
+        },
+      }),
+    )
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let lines: string[]
+    let registered: Response
+    try {
+      registered = await registerDeviceWith(failingRelease, churchId, 'cy', tokens[10] ?? '')
+      lines = logged.mock.calls.map((call) => call.map(String).join(' '))
+    } finally {
+      logged.mockRestore()
+    }
+
+    expect(registered.status).toBe(204)
+    expect(lines.some((line) => line.includes('1 dropped devices'))).toBe(true)
+    expect(lines.filter((line) => line.includes('PushToken['))).toEqual([])
+    const listed = await env.CHURCH_REGISTRY.getByName(REGISTRY_NAME).ownedBy(churchId, tokens)
+    expect(listed).toEqual(tokens)
+    const message = await postMessage(churchId, 'ana', 'staff', 'Budget meeting at noon')
+    const pushed = await expo.waitForPushes(10)
+    expect(
+      pushed
+        .filter((push) => push.data.messageId === message.id)
+        .map((p) => p.to)
+        .sort(),
+    ).toEqual(tokens.slice(1))
   })
 })
 
