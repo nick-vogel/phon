@@ -625,7 +625,8 @@ function imageRefused(refusal: ImageRefusal): Response {
  * a church keeps for a token listed elsewhere reaches no one, and so does a listing whose row a
  * sign-out deleted, since a church pushes only to its own rows.
  *
- * The directory keeps a person's newest devices only (`MAX_DEVICES_PER_PERSON`). The tokens it drops are
+ * The directory refuses the write when the session that authenticated the request has ended since,
+ * and keeps a person's newest devices only (`MAX_DEVICES_PER_PERSON`). The tokens it drops are
  * taken off the registry's list for the church after the claim; a failure there is logged, since a
  * church pushes to no token it holds no row for.
  */

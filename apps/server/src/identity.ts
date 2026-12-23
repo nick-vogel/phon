@@ -2,6 +2,11 @@
 export interface Identity {
   churchId: string
   personId: string
+  /**
+   * The hash of the session token the request carried, when a Phon session authenticated it, so a
+   * write that must not outlive the session can check it is still live. A test identity has none.
+   */
+  sessionHash?: string
 }
 
 /**

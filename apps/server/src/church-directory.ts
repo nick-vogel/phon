@@ -670,12 +670,20 @@ export class ChurchDirectory extends DurableObject<Env> {
    * registered by someone else of the church moves to the caller: a handed-down phone stops
    * alerting its last person.
    *
-   * A person keeps their newest
+   * An identity a Phon session authenticated is refused (`not-known`) once that session has ended,
+   * signed out or past its lifetime: the Worker checked it before this call, and a sign-out that
+   * landed in between deleted the row this would write back. A person keeps their newest
    * `MAX_DEVICES_PER_PERSON` devices, by when each was last registered, and the tokens of the rows
    * dropped are answered, for the registry.
    */
   registerDevice(identity: Identity, token: string): { dropped: string[] } | Refusal {
     if (this.currentPerson(identity) === null) return 'not-known'
+    if (
+      identity.sessionHash !== undefined &&
+      this.liveSession(identity.churchId, identity.sessionHash) !== identity.personId
+    ) {
+      return 'not-known'
+    }
     const sql = this.ctx.storage.sql
     return this.ctx.storage.transactionSync(() => {
       sql.exec(

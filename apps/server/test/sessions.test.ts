@@ -3,7 +3,8 @@ import { env } from 'cloudflare:workers'
 import type { SignInSession } from '@phon/api-types'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { channelObjectName } from '../src/channel.ts'
-import { envWithFailingEvict } from './support/bindings.ts'
+import type { Identity } from '../src/identity.ts'
+import { envWithDirectory, envWithFailingEvict } from './support/bindings.ts'
 import { postMessage, seedChurch } from './support/church.ts'
 import { fetchDeployed, runScheduled } from './support/deployed.ts'
 import { fakeExpoPush, tokenOf } from './support/expo-push.ts'
@@ -262,6 +263,26 @@ async function staffPushedTo(
   return (await expo.pushesFor(message.id, { after: marker.id })).map((p) => p.to).sort()
 }
 
+/**
+ * A church directory stub that answers the given calls itself and passes every other call through
+ * to the real directory.
+ */
+function passThrough(
+  real: object,
+  overrides: Record<string, (...args: never[]) => Promise<unknown>>,
+): object {
+  return new Proxy(real, {
+    get: (target, property) => {
+      if (typeof property === 'string' && property in overrides) return overrides[property]
+      const value = Reflect.get(target, property)
+      // `Reflect.apply`: an RPC method is not a plain function, and has no `apply` of its own.
+      return typeof value === 'function'
+        ? (...args: unknown[]) => Reflect.apply(value, target, args)
+        : value
+    },
+  })
+}
+
 /** `POST /me/sign-out` with a session and a raw body, or none. */
 function signOut(token: string, body?: string): Promise<Response> {
   return asSession(token, '/me/sign-out', {
@@ -308,6 +329,34 @@ describe('signing out', () => {
     const pushed = await staffPushedTo(expo, churchId, 'ben')
     expect(pushed).toContain(tokenOf('ana-b'))
     expect(pushed).not.toContain(tokenOf('ana-a'))
+  })
+
+  it('refuses a device registration that passed its session check just before the sign-out', async () => {
+    const { churchId, signIn } = await seededChurch()
+    const phone = await signIn('ana')
+    await registerWith(phone, tokenOf('ana'))
+    const real = env.CHURCH_DIRECTORY.getByName(churchId)
+    // The sign-out lands after the Worker checked the session, before it writes the device.
+    const signedOutMeanwhile = envWithDirectory(
+      churchId,
+      passThrough(real, {
+        knows: async (identity: Identity) => {
+          const ended = await signOut(phone, JSON.stringify({ deviceToken: tokenOf('ana') }))
+          expect(ended.status).toBe(204)
+          return real.knows(identity)
+        },
+      }),
+    )
+
+    const response = await asSession(
+      phone,
+      '/devices',
+      post({ token: tokenOf('ana') }),
+      signedOutMeanwhile,
+    )
+
+    expect(response.status).toBe(404)
+    expect(await deviceRows(churchId, 'ana')).toBe(0)
   })
 
   it('answers 401 to a session already signed out', async () => {
