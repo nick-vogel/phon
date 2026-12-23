@@ -62,7 +62,7 @@ export const sessions: Authenticate = async (request, env) => {
     churchId,
     tokenHash,
   )
-  return personId === null ? null : { churchId, personId }
+  return personId === null ? null : { churchId, personId, sessionHash: tokenHash }
 }
 
 /**

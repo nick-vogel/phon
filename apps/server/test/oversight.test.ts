@@ -263,6 +263,54 @@ describe('the oversight record', () => {
   })
 })
 
+/** Replaces Staff's members as the caller, through `PUT /channels/staff/members`. */
+function setStaff(churchId: string, callerId: string, personIds: string[]) {
+  return asMember(churchId, callerId, '/channels/staff/members', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ personIds }),
+  })
+}
+
+/** Who the oversight log says opened which channel, oldest first. */
+async function looks(churchId: string, readerId: string): Promise<string[][]> {
+  const { views } = await readOversightLog(churchId, readerId)
+  return views.map((view) => [view.adminId, view.channelId]).reverse()
+}
+
+describe('an admin added to a private channel', () => {
+  it('is recorded when they add themself, so joining, reading and leaving is never unseen', async () => {
+    const { churchId } = await seedChurch({
+      people: [ana, ben, cy, dee, gus],
+      channels: [staff],
+    })
+    const members = await asMember(churchId, 'gus', '/channels/staff/members')
+    expect(await members.json()).toEqual({ personIds: ['ben', 'cy', 'dee'] })
+
+    expect((await setStaff(churchId, 'gus', ['ben', 'cy', 'dee', 'gus'])).status).toBe(204)
+    await readHistory(churchId, 'gus', 'staff')
+    const socket = await openSocket(churchId, 'gus', 'staff')
+    socket.close()
+    expect((await setStaff(churchId, 'gus', ['ben', 'cy', 'dee'])).status).toBe(204)
+
+    expect(await looks(churchId, 'ana')).toEqual([['gus', 'staff']])
+  })
+
+  it('is recorded when another admin adds them, once, and no member or chat admin added is', async () => {
+    const { churchId } = await seedChurch({
+      people: [ana, ben, cy, dee, eli, fay, gus],
+      channels: [staff],
+    })
+
+    expect(
+      (await setStaff(churchId, 'ana', ['ben', 'cy', 'dee', 'gus', 'eli', 'fay'])).status,
+    ).toBe(204)
+    expect((await setStaff(churchId, 'ana', ['ben', 'cy', 'dee', 'gus'])).status).toBe(204)
+
+    expect(await looks(churchId, 'ana')).toEqual([['gus', 'staff']])
+  })
+})
+
 describe('an admin who loses oversight', () => {
   it('has their oversight socket closed when demoted, and finds the channel gone', async () => {
     const { churchId } = await seedChurch({ people: [ana, gus, ben, cy, dee], channels: [staff] })

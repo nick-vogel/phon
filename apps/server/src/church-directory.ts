@@ -10,6 +10,7 @@ import type {
   ChannelMembers,
   ChannelPeople,
   ChannelSummary,
+  ClosedReport,
   CreatableChannelKind,
   GroupTypeList,
   Member,
@@ -45,6 +46,7 @@ import {
   mayMarkUrgent,
   mayModerate,
   mayPost,
+  mayReadClosedReports,
   mayReadOversight,
   maySetMembers,
   PRIVATE_CHANNEL_MINIMUM,
@@ -52,6 +54,7 @@ import {
   SMALL_GROUP_MINIMUM,
   seesDeleted,
   staysWithoutRoster,
+  TEAM_CHANNEL_MINIMUM,
 } from './permissions.ts'
 import { type PlanningCenterTokens, refreshTokens } from './planning-center.ts'
 
@@ -445,11 +448,12 @@ export class ChurchDirectory extends DurableObject<Env> {
         is_member: number
         is_leader: number
         member_count: number
+        people_count: number
         level: string | null
       }>(
         `SELECT c.channel_id, c.name, c.kind, (m.person_id IS NOT NULL) AS is_member,
                 (l.person_id IS NOT NULL) AS is_leader, ${MEMBER_COUNT} AS member_count,
-                a.level
+                ${PEOPLE_COUNT} AS people_count, a.level
          FROM channels c
          LEFT JOIN memberships m
            ON m.church_id = c.church_id AND m.channel_id = c.channel_id AND m.person_id = ?
@@ -474,6 +478,7 @@ export class ChurchDirectory extends DurableObject<Env> {
             serves: person.serves,
             minor: person.minor,
             memberCount: row.member_count,
+            peopleCount: row.people_count,
           },
         }))
         .filter(({ row, standing }) => mayOpen(person.role, row.kind, standing))
@@ -546,6 +551,7 @@ export class ChurchDirectory extends DurableObject<Env> {
         serves: caller.serves,
         minor: caller.minor,
         memberCount: memberIds.length,
+        peopleCount: memberIds.length,
       }),
       false,
     )
@@ -566,6 +572,10 @@ export class ChurchDirectory extends DurableObject<Env> {
    * private channel they are not in does not exist for them, and one they are in refuses them.
    * Each person taken out is recorded as a pending eviction in the same transaction, so their live
    * sockets get closed even when the caller's eviction fails.
+   *
+   * An admin may add themselves, or another admin. Each current admin added is recorded in the
+   * oversight log in the same transaction, as an oversight look at the channel: as a member they
+   * read its whole history unrecorded, so without it an admin could join, read and leave unseen.
    */
   setChannelMembers(identity: Identity, channelId: string, personIds: unknown): 'set' | Refusal {
     const refusal = this.memberChange(identity, channelId)
@@ -575,7 +585,15 @@ export class ChurchDirectory extends DurableObject<Env> {
     const sql = this.ctx.storage.sql
     this.ctx.storage.transactionSync(() => {
       const kept = new Set(members)
-      for (const personId of this.memberIdsOf(identity.churchId, channelId)) {
+      const before = new Set(this.memberIdsOf(identity.churchId, channelId))
+      for (const personId of members) {
+        if (before.has(personId)) continue
+        const added = this.currentPerson({ churchId: identity.churchId, personId })
+        if (added !== null && readsEveryChannel(added.role)) {
+          this.recordOversight({ churchId: identity.churchId, personId }, channelId)
+        }
+      }
+      for (const personId of before) {
         if (kept.has(personId)) continue
         sql.exec(
           `INSERT OR IGNORE INTO pending_evictions (church_id, channel_id, person_id)
@@ -651,19 +669,51 @@ export class ChurchDirectory extends DurableObject<Env> {
    * Registers a device's Expo push token for a current person. A token is one device, so one
    * registered by someone else of the church moves to the caller: a handed-down phone stops
    * alerting its last person.
+   *
+   * An identity a Phon session authenticated is refused (`not-known`) once that session has ended,
+   * signed out or past its lifetime: the Worker checked it before this call, and a sign-out that
+   * landed in between deleted the row this would write back. A person keeps their newest
+   * `MAX_DEVICES_PER_PERSON` devices, by when each was last registered, and the tokens of the rows
+   * dropped are answered, for the registry.
    */
-  registerDevice(identity: Identity, token: string): 'registered' | Refusal {
+  registerDevice(identity: Identity, token: string): { dropped: string[] } | Refusal {
     if (this.currentPerson(identity) === null) return 'not-known'
-    this.ctx.storage.sql.exec(
-      `INSERT INTO devices (church_id, token, person_id, registered_at) VALUES (?, ?, ?, ?)
-       ON CONFLICT (church_id, token) DO UPDATE
-         SET person_id = excluded.person_id, registered_at = excluded.registered_at`,
-      identity.churchId,
-      token,
-      identity.personId,
-      new Date().toISOString(),
-    )
-    return 'registered'
+    if (
+      identity.sessionHash !== undefined &&
+      this.liveSession(identity.churchId, identity.sessionHash) !== identity.personId
+    ) {
+      return 'not-known'
+    }
+    const sql = this.ctx.storage.sql
+    return this.ctx.storage.transactionSync(() => {
+      sql.exec(
+        `INSERT INTO devices (church_id, token, person_id, registered_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (church_id, token) DO UPDATE
+           SET person_id = excluded.person_id, registered_at = excluded.registered_at`,
+        identity.churchId,
+        token,
+        identity.personId,
+        new Date().toISOString(),
+      )
+      const dropped = sql
+        .exec<{ token: string }>(
+          `SELECT token FROM devices WHERE church_id = ? AND person_id = ?
+           ORDER BY registered_at DESC, rowid DESC LIMIT -1 OFFSET ?`,
+          identity.churchId,
+          identity.personId,
+          MAX_DEVICES_PER_PERSON,
+        )
+        .toArray()
+        .map((row) => row.token)
+      for (const droppedToken of dropped) {
+        sql.exec(
+          'DELETE FROM devices WHERE church_id = ? AND token = ?',
+          identity.churchId,
+          droppedToken,
+        )
+      }
+      return { dropped }
+    })
   }
 
   /**
@@ -875,6 +925,37 @@ export class ChurchDirectory extends DurableObject<Env> {
   }
 
   /**
+   * The people among these who may open a channel right now, each with whether they open it as a
+   * member or only by oversight: whom the channel's live frames may reach. Anyone else holding a
+   * socket there lost the channel and is still waiting for their eviction. An unknown channel has
+   * no one.
+   */
+  openersOf(
+    churchId: string,
+    channelId: string,
+    personIds: string[],
+  ): Array<{ personId: string; asMember: boolean }> {
+    const kind = this.kindOf(churchId, channelId)
+    if (kind === null) return []
+    const memberCount = this.memberCountOf(churchId, channelId)
+    const peopleCount = this.peopleCountOf(churchId, channelId)
+    return [...new Set(personIds)].flatMap((personId) => {
+      const identity = { churchId, personId }
+      const person = this.currentPerson(identity)
+      if (person === null) return []
+      const standing = {
+        isMember: this.isMember(identity, channelId),
+        serves: person.serves,
+        minor: person.minor,
+        memberCount,
+        peopleCount,
+      }
+      if (!mayOpen(person.role, kind, standing)) return []
+      return [{ personId, asMember: mayOpenAsMember(kind, standing) }]
+    })
+  }
+
+  /**
    * Whether a person may open a channel of their own church. An unknown person or channel is
    * denied.
    */
@@ -1044,73 +1125,48 @@ export class ChurchDirectory extends DurableObject<Env> {
     const caller = this.currentPerson(identity)
     if (caller === null) return 'not-known'
     if (!mayModerate(caller.role)) return 'forbidden'
-    const rows = this.ctx.storage.sql
-      .exec<{
-        report_id: string
-        channel_id: string
-        channel_name: string
-        kind: string
-        is_member: number
-        member_count: number
-        message_id: string
-        author_id: string
-        author_name: string | null
-        reporter_id: string
-        reporter_name: string | null
-        reported_at: string
-      }>(
-        `SELECT r.report_id, r.channel_id, c.name AS channel_name, c.kind,
-                (m.person_id IS NOT NULL) AS is_member, ${MEMBER_COUNT} AS member_count,
-                r.message_id,
-                r.author_id, a.name AS author_name, r.reporter_id, p.name AS reporter_name,
-                r.reported_at
-         FROM reports r
-         JOIN channels c ON c.church_id = r.church_id AND c.channel_id = r.channel_id
-         LEFT JOIN memberships m
-           ON m.church_id = r.church_id AND m.channel_id = r.channel_id AND m.person_id = ?
-         LEFT JOIN people a ON a.church_id = r.church_id AND a.person_id = r.author_id
-         LEFT JOIN people p ON p.church_id = r.church_id AND p.person_id = r.reporter_id
-         WHERE r.church_id = ? AND r.closed_at IS NULL
-         ORDER BY r.reported_at DESC, r.rowid DESC`,
-        adultCutoff(),
-        identity.personId,
-        identity.churchId,
-      )
-      .toArray()
     return {
       seesDeleted: seesDeleted(caller.role),
-      reports: rows
-        .filter((row) =>
-          mayOpen(caller.role, row.kind, {
-            isMember: row.is_member === 1,
-            serves: caller.serves,
-            minor: caller.minor,
-            memberCount: row.member_count,
-          }),
-        )
-        .map((row) => ({
-          reportId: row.report_id,
-          channelId: row.channel_id,
-          channelName: row.channel_name,
-          messageId: row.message_id,
-          reporterId: row.reporter_id,
-          reporterName: row.reporter_name ?? row.reporter_id,
-          reportedAt: row.reported_at,
-          authorId: row.author_id,
-          authorName: row.author_name ?? row.author_id,
-        })),
+      reports: this.reportsFor(identity, caller, 'open').map(
+        ({ closedAt: _at, closedById: _by, closedByName: _name, ...report }) => report,
+      ),
+    }
+  }
+
+  /**
+   * The closed reports, newest closed first, each with when it was closed and who closed it, for an
+   * admin, from every channel they may open (`forbidden` for anyone else). Also answers whether the
+   * admin sees deleted messages, for reading the reported messages from their channels.
+   */
+  closedReports(identity: Identity): ClosedReports | Refusal {
+    const caller = this.currentPerson(identity)
+    if (caller === null) return 'not-known'
+    if (!mayReadClosedReports(caller.role)) return 'forbidden'
+    return {
+      seesDeleted: seesDeleted(caller.role),
+      reports: this.reportsFor(identity, caller, 'closed').map(
+        ({ closedAt, closedById, closedByName, ...report }) => ({
+          ...report,
+          closedAt: closedAt ?? '',
+          closedById: closedById ?? '',
+          closedByName: closedByName ?? closedById ?? '',
+        }),
+      ),
     }
   }
 
   /**
    * Closes an open report, as a moderator who may see it: `forbidden` for anyone who does not
-   * moderate, `not-found` for a report that is unknown, already closed, or from a channel the
+   * moderate, and for the person who wrote the reported message, so no one closes a report about
+   * themselves; `not-found` for a report that is unknown, already closed, or from a channel the
    * caller may not open.
    */
   closeReport(identity: Identity, reportId: string): 'closed' | Refusal {
     const open = this.openReports(identity)
     if (typeof open === 'string') return open
-    if (!open.reports.some((report) => report.reportId === reportId)) return 'not-found'
+    const report = open.reports.find((candidate) => candidate.reportId === reportId)
+    if (report === undefined) return 'not-found'
+    if (report.authorId === identity.personId) return 'forbidden'
     this.ctx.storage.sql.exec(
       'UPDATE reports SET closed_at = ?, closed_by = ? WHERE church_id = ? AND report_id = ?',
       new Date().toISOString(),
@@ -1122,16 +1178,101 @@ export class ChurchDirectory extends DurableObject<Env> {
   }
 
   /**
+   * The open or the closed reports of every channel a caller may open, newest first: the open ones
+   * by when they were filed, and the closed ones by when they were closed.
+   */
+  private reportsFor(
+    identity: Identity,
+    caller: { role: Role; serves: boolean; minor: boolean },
+    state: 'open' | 'closed',
+  ): Array<
+    OpenReports['reports'][number] & {
+      closedAt: string | null
+      closedById: string | null
+      closedByName: string | null
+    }
+  > {
+    const rows = this.ctx.storage.sql
+      .exec<{
+        report_id: string
+        channel_id: string
+        channel_name: string
+        kind: string
+        is_member: number
+        member_count: number
+        people_count: number
+        message_id: string
+        author_id: string
+        author_name: string | null
+        reporter_id: string
+        reporter_name: string | null
+        reported_at: string
+        closed_at: string | null
+        closed_by: string | null
+        closer_name: string | null
+      }>(
+        `SELECT r.report_id, r.channel_id, c.name AS channel_name, c.kind,
+                (m.person_id IS NOT NULL) AS is_member, ${MEMBER_COUNT} AS member_count,
+                ${PEOPLE_COUNT} AS people_count, r.message_id,
+                r.author_id, a.name AS author_name, r.reporter_id, p.name AS reporter_name,
+                r.reported_at, r.closed_at, r.closed_by, k.name AS closer_name
+         FROM reports r
+         JOIN channels c ON c.church_id = r.church_id AND c.channel_id = r.channel_id
+         LEFT JOIN memberships m
+           ON m.church_id = r.church_id AND m.channel_id = r.channel_id AND m.person_id = ?
+         LEFT JOIN people a ON a.church_id = r.church_id AND a.person_id = r.author_id
+         LEFT JOIN people p ON p.church_id = r.church_id AND p.person_id = r.reporter_id
+         LEFT JOIN people k ON k.church_id = r.church_id AND k.person_id = r.closed_by
+         WHERE r.church_id = ? AND ${
+           state === 'open'
+             ? 'r.closed_at IS NULL ORDER BY r.reported_at DESC, r.rowid DESC'
+             : 'r.closed_at IS NOT NULL ORDER BY r.closed_at DESC, r.rowid DESC'
+         }`,
+        adultCutoff(),
+        identity.personId,
+        identity.churchId,
+      )
+      .toArray()
+    return rows
+      .filter((row) =>
+        mayOpen(caller.role, row.kind, {
+          isMember: row.is_member === 1,
+          serves: caller.serves,
+          minor: caller.minor,
+          memberCount: row.member_count,
+          peopleCount: row.people_count,
+        }),
+      )
+      .map((row) => ({
+        reportId: row.report_id,
+        channelId: row.channel_id,
+        channelName: row.channel_name,
+        messageId: row.message_id,
+        reporterId: row.reporter_id,
+        reporterName: row.reporter_name ?? row.reporter_id,
+        reportedAt: row.reported_at,
+        authorId: row.author_id,
+        authorName: row.author_name ?? row.author_id,
+        closedAt: row.closed_at,
+        closedById: row.closed_by,
+        closedByName: row.closer_name,
+      }))
+  }
+
+  /**
    * The read gate behind a channel's history and socket: whether a person may open a channel, and
    * whether they see its deleted messages. When an admin opens a private channel they read only by
    * oversight, as a non-member or as one of its last two members, the look is recorded in this same
    * call, so no such read happens without its record.
    */
-  openChannel(identity: Identity, channelId: string): { seesDeleted: boolean } | 'denied' {
+  openChannel(
+    identity: Identity,
+    channelId: string,
+  ): { seesDeleted: boolean; overseeing: boolean } | 'denied' {
     const read = this.readAccess(identity, channelId)
     if (read === 'denied') return 'denied'
     if (read.kind === 'private' && read.overseeing) this.recordOversight(identity, channelId)
-    return { seesDeleted: read.seesDeleted }
+    return { seesDeleted: read.seesDeleted, overseeing: read.overseeing }
   }
 
   /** Records that an admin opened a private channel they read only by oversight, now. */
@@ -1201,8 +1342,8 @@ export class ChurchDirectory extends DurableObject<Env> {
   }
 
   /**
-   * Every time an admin opened a private channel they are not a member of, newest first: admins
-   * only.
+   * Every time an admin opened a private channel they are not a member of, or was added to one as
+   * a member, newest first: admins only.
    */
   oversightLog(identity: Identity): OversightLog | Refusal {
     const caller = this.currentPerson(identity)
@@ -1605,6 +1746,7 @@ export class ChurchDirectory extends DurableObject<Env> {
         this.insertSession(identity, tokenHash)
         return { outcome: 'already-admin' }
       }
+      this.endSessionsOfReturning(identity.churchId, [identity.personId])
       sql.exec(
         `INSERT INTO people (church_id, person_id, name, role) VALUES (?, ?, ?, 'admin')
          ON CONFLICT (church_id, person_id) DO UPDATE SET role = 'admin', left_at = NULL`,
@@ -1756,6 +1898,42 @@ export class ChurchDirectory extends DurableObject<Env> {
   }
 
   /**
+   * Deletes every session and device of each of these people who left the church, as they return,
+   * so a token from before they left never signs them in again and a phone from before never
+   * alerts them. A session outlives its person's leaving, since a person who left can still sign
+   * out, so it is ended here rather than then. Anyone who is current is left alone.
+   */
+  private endSessionsOfReturning(churchId: string, personIds: string[]): void {
+    const sql = this.ctx.storage.sql
+    for (const personId of personIds) {
+      const left =
+        sql
+          .exec(
+            'SELECT 1 FROM people WHERE church_id = ? AND person_id = ? AND left_at IS NOT NULL',
+            churchId,
+            personId,
+          )
+          .toArray().length > 0
+      if (!left) continue
+      // A socket still waiting for its eviction from before they left was opened on a session
+      // this ends, so it closes even on a channel they open again.
+      sql.exec(PENDING_SESSION_EVICTIONS_TABLE)
+      for (const table of ['pending_evictions', 'pending_oversight_evictions']) {
+        if (!this.tableExists(table)) continue
+        sql.exec(
+          `INSERT OR IGNORE INTO pending_session_evictions (church_id, channel_id, person_id)
+           SELECT church_id, channel_id, person_id FROM ${table}
+           WHERE church_id = ? AND person_id = ?`,
+          churchId,
+          personId,
+        )
+      }
+      sql.exec('DELETE FROM sessions WHERE church_id = ? AND person_id = ?', churchId, personId)
+      sql.exec('DELETE FROM devices WHERE church_id = ? AND person_id = ?', churchId, personId)
+    }
+  }
+
+  /**
    * Deletes every device of each of these persons who holds no session any more, so a phone stops
    * alerting once the last session of its person is gone. A person who still holds a session keeps
    * every device, since a device is not linked to the session that registered it.
@@ -1891,6 +2069,10 @@ export class ChurchDirectory extends DurableObject<Env> {
     this.ctx.storage.transactionSync(() => {
       this.createTables()
       const before = this.openable(churchId)
+      this.endSessionsOfReturning(
+        churchId,
+        roster.people.map((person) => person.personId),
+      )
 
       const now = new Date().toISOString()
       for (const person of roster.people) {
@@ -2083,8 +2265,10 @@ export class ChurchDirectory extends DurableObject<Env> {
 
   /**
    * Every person and channel whose live sockets are still to be closed. A pair the person may open
-   * again as a member, because a later sync gave the channel back, is dropped instead. Oversight
-   * alone never drops one, so an admin taken out of a channel still has the socket closed.
+   * again as a member, because a later sync gave the channel back, is dropped instead, unless the
+   * person left the church in between: their sessions ended when they returned, so the socket
+   * still closes. Oversight alone never drops one, so an admin taken out of a channel still has the
+   * socket closed.
    */
   pendingEvictions(
     churchId: string,
@@ -2092,27 +2276,37 @@ export class ChurchDirectory extends DurableObject<Env> {
     if (!this.tablesExist()) return []
     const sql = this.ctx.storage.sql
     const openable = this.openable(churchId)
-    const oversightOnly = this.tableExists('pending_oversight_evictions')
-      ? `UNION SELECT channel_id, person_id, 0 AS take_mentions FROM pending_oversight_evictions
-         WHERE church_id = ?`
-      : ''
+    const others = [
+      ['pending_oversight_evictions', 0],
+      ['pending_session_evictions', 1],
+    ].filter(([table]) => this.tableExists(String(table)))
     const rows = sql
-      .exec<{ channel_id: string; person_id: string; take_mentions: number }>(
-        `SELECT channel_id, person_id, MAX(take_mentions) AS take_mentions
-         FROM (SELECT channel_id, person_id, 1 AS take_mentions FROM pending_evictions
-               WHERE church_id = ? ${oversightOnly})
+      .exec<{ channel_id: string; person_id: string; take_mentions: number; ended: number }>(
+        `SELECT channel_id, person_id, MAX(take_mentions) AS take_mentions, MAX(ended) AS ended
+         FROM (SELECT channel_id, person_id, 1 AS take_mentions, 0 AS ended FROM pending_evictions
+               WHERE church_id = ?
+               ${others
+                 .map(
+                   ([table, ended]) =>
+                     `UNION SELECT channel_id, person_id, 0, ${ended} FROM ${table} WHERE church_id = ?`,
+                 )
+                 .join(' ')})
          GROUP BY channel_id, person_id
          ORDER BY channel_id, person_id`,
-        ...(oversightOnly === '' ? [churchId] : [churchId, churchId]),
+        churchId,
+        ...others.map(() => churchId),
       )
       .toArray()
     const pending: Array<{ personId: string; channelId: string; takeMentions: boolean }> = []
     for (const row of rows) {
       const eviction = { personId: row.person_id, channelId: row.channel_id }
-      if (openable.get(`${row.channel_id}\n${row.person_id}`) === 'member') {
+      const member = openable.get(`${row.channel_id}\n${row.person_id}`) === 'member'
+      if (member && row.ended === 0) {
         this.evicted(churchId, eviction)
       } else {
-        pending.push({ ...eviction, takeMentions: row.take_mentions === 1 })
+        // A socket whose session ended closes even on a channel its person opens again, and then
+        // takes none of the unread mentions they have there now.
+        pending.push({ ...eviction, takeMentions: row.take_mentions === 1 && !member })
       }
     }
     return pending
@@ -2141,10 +2335,10 @@ export class ChurchDirectory extends DurableObject<Env> {
               eviction.channelId,
               eviction.personId,
             ).rowsWritten
-      if (this.tableExists('pending_oversight_evictions')) {
+      for (const table of ['pending_oversight_evictions', 'pending_session_evictions']) {
+        if (!this.tableExists(table)) continue
         sql.exec(
-          `DELETE FROM pending_oversight_evictions
-           WHERE church_id = ? AND channel_id = ? AND person_id = ?`,
+          `DELETE FROM ${table} WHERE church_id = ? AND channel_id = ? AND person_id = ?`,
           churchId,
           eviction.channelId,
           eviction.personId,
@@ -2170,9 +2364,11 @@ export class ChurchDirectory extends DurableObject<Env> {
         serves: number
         birthdate: string | null
         member_count: number
+        people_count: number
       }>(
         `SELECT c.channel_id, p.person_id, p.role, c.kind, (m.person_id IS NOT NULL) AS is_member,
-                p.serves, b.birthdate, ${MEMBER_COUNT} AS member_count
+                p.serves, b.birthdate, ${MEMBER_COUNT} AS member_count,
+                ${PEOPLE_COUNT} AS people_count
          FROM people p
          JOIN channels c ON c.church_id = p.church_id
          LEFT JOIN memberships m ON m.church_id = c.church_id AND m.channel_id = c.channel_id
@@ -2192,6 +2388,7 @@ export class ChurchDirectory extends DurableObject<Env> {
         serves: countsAsServing(role, row.serves === 1),
         minor: isMinor(row.birthdate),
         memberCount: row.member_count,
+        peopleCount: row.people_count,
       }
       if (mayOpenAsMember(row.kind, standing)) openable.set(pair, 'member')
       else if (mayOpen(role, row.kind, standing)) openable.set(pair, 'oversight')
@@ -2211,9 +2408,15 @@ export class ChurchDirectory extends DurableObject<Env> {
     minor: boolean,
   ): Map<string, 'member' | 'oversight'> {
     const rows = this.ctx.storage.sql
-      .exec<{ channel_id: string; kind: string; is_member: number; member_count: number }>(
+      .exec<{
+        channel_id: string
+        kind: string
+        is_member: number
+        member_count: number
+        people_count: number
+      }>(
         `SELECT c.channel_id, c.kind, (m.person_id IS NOT NULL) AS is_member,
-                ${MEMBER_COUNT} AS member_count
+                ${MEMBER_COUNT} AS member_count, ${PEOPLE_COUNT} AS people_count
          FROM channels c
          LEFT JOIN memberships m
            ON m.church_id = c.church_id AND m.channel_id = c.channel_id AND m.person_id = ?
@@ -2230,6 +2433,7 @@ export class ChurchDirectory extends DurableObject<Env> {
         serves,
         minor,
         memberCount: row.member_count,
+        peopleCount: row.people_count,
       }
       if (mayOpenAsMember(row.kind, standing)) openable.set(row.channel_id, 'member')
       else if (mayOpen(role, row.kind, standing)) openable.set(row.channel_id, 'oversight')
@@ -2313,6 +2517,7 @@ export class ChurchDirectory extends DurableObject<Env> {
     quietHours: QuietHours | null
   }> {
     const memberCount = this.memberCountOf(churchId, channelId)
+    const peopleCount = this.peopleCountOf(churchId, channelId)
     return this.ctx.storage.sql
       .exec<{
         person_id: string
@@ -2348,6 +2553,7 @@ export class ChurchDirectory extends DurableObject<Env> {
           serves: countsAsServing(toRole(row.role), row.serves === 1),
           minor: isMinor(row.birthdate),
           memberCount,
+          peopleCount,
         }),
       )
       .map((row) => ({
@@ -2524,6 +2730,7 @@ export class ChurchDirectory extends DurableObject<Env> {
       serves: person.serves,
       minor: person.minor,
       memberCount: this.memberCountOf(identity.churchId, channelId),
+      peopleCount: this.peopleCountOf(identity.churchId, channelId),
     }
   }
 
@@ -2539,6 +2746,20 @@ export class ChurchDirectory extends DurableObject<Env> {
           channelId,
         )
         .toArray()[0]?.member_count ?? 0
+    )
+  }
+
+  /** How many current people, minors included, are members of a channel (`PEOPLE_COUNT`). */
+  private peopleCountOf(churchId: string, channelId: string): number {
+    return (
+      this.ctx.storage.sql
+        .exec<{ people_count: number }>(
+          `SELECT ${PEOPLE_COUNT} AS people_count FROM channels c
+           WHERE c.church_id = ? AND c.channel_id = ?`,
+          churchId,
+          channelId,
+        )
+        .toArray()[0]?.people_count ?? 0
     )
   }
 
@@ -2665,6 +2886,7 @@ export class ChurchDirectory extends DurableObject<Env> {
   /** Every current admin and chat admin who may open a channel, by the full grant rule. */
   private moderatorsOf(churchId: string, channelId: string, kind: ChannelKind): string[] {
     const memberCount = this.memberCountOf(churchId, channelId)
+    const peopleCount = this.peopleCountOf(churchId, channelId)
     return this.ctx.storage.sql
       .exec<{
         person_id: string
@@ -2690,6 +2912,7 @@ export class ChurchDirectory extends DurableObject<Env> {
           serves: countsAsServing(role, row.serves === 1),
           minor: isMinor(row.birthdate),
           memberCount,
+          peopleCount,
         }
         return mayModerate(role) && mayOpen(role, kind, standing)
       })
@@ -2939,6 +3162,19 @@ export class ChurchDirectory extends DurableObject<Env> {
   }
 }
 
+/**
+ * A person's sockets on a channel from before they left the church, kept until they are closed:
+ * their sessions ended when they returned, so the sockets close even on a channel they open again.
+ * Created by the return that fills it.
+ */
+const PENDING_SESSION_EVICTIONS_TABLE = `
+  CREATE TABLE IF NOT EXISTS pending_session_evictions (
+    church_id TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    person_id TEXT NOT NULL,
+    PRIMARY KEY (church_id, channel_id, person_id)
+  );`
+
 /** A person's sockets on a channel they could open only by oversight, kept until they are closed. */
 const PENDING_OVERSIGHT_EVICTIONS_TABLE = `
   CREATE TABLE IF NOT EXISTS pending_oversight_evictions (
@@ -2977,6 +3213,8 @@ interface Standing {
   minor: boolean
   /** How many current adults are the channel's members (`MEMBER_COUNT`). */
   memberCount: number
+  /** How many current people, minors included, are the channel's members (`PEOPLE_COUNT`). */
+  peopleCount: number
 }
 
 /**
@@ -2995,15 +3233,18 @@ function mayOpen(role: Role, kind: string, standing: Standing): boolean {
 /**
  * The member rule, which tells the roster sync's eviction bookkeeping a member's access from an
  * admin's oversight: an open channel and announcements are open to every current person of the
- * church who serves; a team or team leads channel only to its members; and a private or small
- * group channel only to its members, once it has at least three.
+ * church who serves; a team or team leads channel only to its members, once at least three people
+ * belong to it, minors included; and a private or small group channel only to its members, once
+ * it has at least three adults.
  *
  * The youth rule (phon#17) caps a minor: they open announcements while they serve and the team and
  * team leads channels they are members of, and no open, small group or private channel.
  */
 function mayOpenAsMember(kind: string, standing: Standing): boolean {
   if (kind === 'announcements') return standing.serves
-  if (kind === 'team' || kind === 'team-leads') return standing.isMember
+  if (kind === 'team' || kind === 'team-leads') {
+    return standing.isMember && standing.peopleCount >= TEAM_CHANNEL_MINIMUM
+  }
   if (standing.minor) return false
   if (kind === 'open') return standing.serves
   if (kind === 'private') {
@@ -3034,6 +3275,7 @@ function creatableFor(person: {
         serves: person.serves,
         minor: person.minor,
         memberCount: 0,
+        peopleCount: 0,
       }),
   )
 }
@@ -3050,6 +3292,17 @@ const MEMBER_COUNT = `(SELECT COUNT(*) FROM memberships mc
   JOIN birthdates bc ON bc.church_id = mc.church_id AND bc.person_id = mc.person_id
     AND bc.birthdate <= ?
   WHERE mc.church_id = c.church_id AND mc.channel_id = c.channel_id)`
+
+/**
+ * How many current people of any age are members of the channel `c`, as a SQL expression over a
+ * `channels c` row: the count a team or team leads channel needs. A minor counts, since a minor
+ * opens the team channels they are members of. A person the age rule drops does not, since the sync
+ * takes them out of every channel. It takes no parameter.
+ */
+const PEOPLE_COUNT = `(SELECT COUNT(*) FROM memberships mp
+  JOIN people pp ON pp.church_id = mp.church_id AND pp.person_id = mp.person_id
+    AND pp.left_at IS NULL
+  WHERE mp.church_id = c.church_id AND mp.channel_id = c.channel_id)`
 
 const KNOWN_KINDS: ReadonlySet<string> = new Set<ChannelKind>([
   'announcements',
@@ -3103,6 +3356,14 @@ const EMAIL_LOOKUP_PERIOD_MS = 20 * 1000
 const EMAIL_CODE_MISSES_PER_HOUR = 100
 
 const MAX_MENTIONS = 50
+
+/**
+ * The most devices one person keeps. Every device a person signs in on registers its own token,
+ * and a phone that reinstalls Phon gets a new one, so a person with a phone, a tablet, an old phone
+ * and a work phone has four or five; ten leaves room for that and for a few reinstalls, while one
+ * person can no longer multiply every message's pushes without end.
+ */
+const MAX_DEVICES_PER_PERSON = 10
 
 /** What a post asks to be beyond a plain message. */
 export interface PostFlags {
@@ -3189,6 +3450,15 @@ export interface FiledReport {
 export interface OpenReports {
   seesDeleted: boolean
   reports: Array<Omit<Report, 'message'> & { messageId: string }>
+}
+
+/**
+ * The closed reports an admin may see, as `closedReports` answers them, without the reported
+ * messages, which live in their channels.
+ */
+export interface ClosedReports {
+  seesDeleted: boolean
+  reports: Array<Omit<ClosedReport, 'message'> & { messageId: string }>
 }
 
 /**

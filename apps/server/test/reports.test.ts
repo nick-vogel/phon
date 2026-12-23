@@ -381,6 +381,108 @@ describe('the open reports list', () => {
   })
 })
 
+/** Reads the closed reports as the caller, through `GET /reports/closed`. */
+function closedReports(churchId: string, callerId: string) {
+  return asMember(churchId, callerId, '/reports/closed')
+}
+
+describe('closing a report about your own message', () => {
+  it.each([
+    ['a chat admin', 'fay'],
+    ['an admin', 'hal'],
+  ])('is refused to %s, and the report stays open for everyone', async (_label, authorId) => {
+    const churchId = await churchWithDevices([general])
+    const message = await postAs(churchId, authorId, 'general', 'Something unkind')
+    fakeExpoPush()
+    expect((await reportMessage(churchId, 'cy', 'general', message.id)).status).toBe(204)
+    const [report] = (await readReports(churchId, authorId)).reports
+
+    expect((await closeReport(churchId, authorId, report?.reportId ?? '')).status).toBe(403)
+
+    for (const moderator of ['ana', 'fay', 'gus', 'hal']) {
+      expect((await readReports(churchId, moderator)).reports, moderator).toEqual([report])
+    }
+  })
+})
+
+describe('the closed reports list', () => {
+  it('lets an admin read each closed report and who closed it, newest closed first', async () => {
+    const churchId = await churchWithDevices([general])
+    const first = await postAs(churchId, 'ben', 'general', 'First unkind thing')
+    const second = await postAs(churchId, 'dee', 'general', 'Second unkind thing')
+    fakeExpoPush()
+    expect((await reportMessage(churchId, 'cy', 'general', first.id)).status).toBe(204)
+    expect((await reportMessage(churchId, 'cy', 'general', second.id)).status).toBe(204)
+    const [newest, oldest] = (await readReports(churchId, 'ana')).reports
+    // Closed in the other order from how they were filed, so the list's order is the closes'.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const start = Date.now()
+      vi.setSystemTime(start)
+      expect((await closeReport(churchId, 'fay', newest?.reportId ?? '')).status).toBe(204)
+      vi.setSystemTime(start + 1000)
+      expect((await closeReport(churchId, 'gus', oldest?.reportId ?? '')).status).toBe(204)
+    } finally {
+      vi.useRealTimers()
+    }
+
+    const response = await closedReports(churchId, 'hal')
+
+    expect(response.status).toBe(200)
+    const { reports } = (await response.json()) as {
+      reports: Array<{ reportId: string; closedById: string; closedByName: string }>
+    }
+    expect(reports).toEqual([
+      {
+        ...oldest,
+        closedAt: expect.any(String),
+        closedById: 'gus',
+        closedByName: 'Gus Lindqvist',
+      },
+      {
+        ...newest,
+        closedAt: expect.any(String),
+        closedById: 'fay',
+        closedByName: 'Fay Okafor',
+      },
+    ])
+  })
+
+  it("shows an admin a private channel's message removed since, marked, and records the look", async () => {
+    const churchId = await churchWithDevices([staff, general])
+    const expo = fakeExpoPush()
+    const message = await postAs(churchId, 'ben', 'staff', 'Staff only, and unkind')
+    await expo.waitForPushes(3)
+    expect((await reportMessage(churchId, 'cy', 'staff', message.id)).status).toBe(204)
+    const [report] = (await readReports(churchId, 'fay')).reports
+    expect((await removeMessage(churchId, 'fay', 'staff', message.id)).status).toBe(204)
+    expect((await closeReport(churchId, 'fay', report?.reportId ?? '')).status).toBe(204)
+    expect((await readOversightLog(churchId, 'hal')).views).toEqual([])
+
+    const { reports } = (await (await closedReports(churchId, 'hal')).json()) as {
+      reports: unknown[]
+    }
+
+    expect(reports).toMatchObject([
+      { channelId: 'staff', message: { ...message, deleted: { by: 'fay' } }, closedById: 'fay' },
+    ])
+    expect((await readOversightLog(churchId, 'hal')).views).toMatchObject([
+      { adminId: 'hal', channelId: 'staff' },
+    ])
+  })
+
+  it('answers 403 to a chat admin and a member, and lists no open report', async () => {
+    const churchId = await churchWithDevices([general])
+    const message = await postAs(churchId, 'ben', 'general', 'Something unkind')
+    fakeExpoPush()
+    expect((await reportMessage(churchId, 'cy', 'general', message.id)).status).toBe(204)
+
+    expect((await closedReports(churchId, 'fay')).status).toBe(403)
+    expect((await closedReports(churchId, 'cy')).status).toBe(403)
+    expect(await (await closedReports(churchId, 'ana')).json()).toEqual({ reports: [] })
+  })
+})
+
 describe('closing a report', () => {
   it('takes it off the list for every moderator', async () => {
     const churchId = await churchWithDevices([general])

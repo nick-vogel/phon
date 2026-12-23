@@ -196,8 +196,9 @@ export type ServerFrame =
 
 /**
  * How a channel is reached: `open` and `announcements` by everyone who serves, `team` and
- * `team-leads` by their synced members only, `small-group` by the synced members of a Planning
- * Center Group once it has three or more, and `private` by the members an admin sets.
+ * `team-leads` by their synced members only, once three or more people belong to it, `small-group`
+ * by the synced members of a Planning Center Group once it has three or more adults, and `private`
+ * by the members an admin sets.
  *
  * There is no direct message kind, and there never will be: no request can create a channel for
  * one or two people.
@@ -430,7 +431,10 @@ export interface ChannelPeople {
   people: Array<{ personId: string; name: string }>
 }
 
-/** One time an admin opened a private channel they are not a member of. */
+/**
+ * One time an admin opened a private channel they are not a member of, or was added to one as a
+ * member, which gives them its whole history.
+ */
 export interface OversightView {
   viewId: string
   adminId: string
@@ -692,4 +696,18 @@ export interface Report {
  */
 export interface ReportList {
   reports: Report[]
+}
+
+/** One closed report: the report as an admin sees it, with when it was closed and by whom. */
+export interface ClosedReport extends Report {
+  /** ISO 8601. */
+  closedAt: string
+  closedById: string
+  /** The closer's name, or their ID once they are no longer a person of the church. */
+  closedByName: string
+}
+
+/** Every closed report, newest closed first (`GET /reports/closed`, admins only). */
+export interface ClosedReportList {
+  reports: ClosedReport[]
 }

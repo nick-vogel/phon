@@ -91,6 +91,22 @@ export class ChurchRegistry extends DurableObject<Env> {
     )
   }
 
+  /**
+   * Takes these tokens off a church's list, once the church dropped their rows: a token listed for
+   * another church stays with it.
+   */
+  releaseDevices(tokens: string[], churchId: string): void {
+    for (let start = 0; start < tokens.length; start += TOKENS_PER_QUERY) {
+      const chunk = tokens.slice(start, start + TOKENS_PER_QUERY)
+      this.ctx.storage.sql.exec(
+        `DELETE FROM device_churches
+         WHERE church_id = ? AND token IN (${chunk.map(() => '?').join(', ')})`,
+        churchId,
+        ...chunk,
+      )
+    }
+  }
+
   /** The tokens of `tokens` listed for a church, in the order given. */
   ownedBy(churchId: string, tokens: string[]): string[] {
     const owned = new Set<string>()

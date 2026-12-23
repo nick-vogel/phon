@@ -75,7 +75,10 @@ export function countsAsServing(role: Role, onTeam: boolean): boolean {
   return onTeam || role === 'admin' || role === 'chat-admin'
 }
 
-/** Whether a role may set who is in a private channel: admins only, so no one adds themselves. */
+/**
+ * Whether a role may set who is in a private channel: admins only, so no chat admin or member adds
+ * themselves. An admin who adds an admin, themselves included, is recorded in the oversight log.
+ */
 export function maySetMembers(role: Role): boolean {
   return role === 'admin'
 }
@@ -99,6 +102,12 @@ export const PRIVATE_CHANNEL_MINIMUM = 3
 export const SMALL_GROUP_MINIMUM = 3
 
 /**
+ * The fewest people, minors included, a team or team leads channel needs before its members may
+ * open it, so a Services team of two never becomes a room for two.
+ */
+export const TEAM_CHANNEL_MINIMUM = 3
+
+/**
  * Whether a role reads every channel of its church, including private channels it is not in:
  * admins only. Reading a channel this way is oversight, and it never lets the reader post.
  */
@@ -113,6 +122,14 @@ export function seesDeleted(role: Role): boolean {
 
 /** Whether a role may read the oversight log of who opened which private channel: admins only. */
 export function mayReadOversight(role: Role): boolean {
+  return role === 'admin'
+}
+
+/**
+ * Whether a role may read the closed reports and who closed each: admins only, so a moderator who
+ * closes a report is accountable to the admins for it.
+ */
+export function mayReadClosedReports(role: Role): boolean {
   return role === 'admin'
 }
 

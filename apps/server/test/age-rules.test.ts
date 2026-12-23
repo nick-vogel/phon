@@ -22,15 +22,18 @@ const tess = { id: 'tess', name: 'Tess Okafor', birthdate: birthdateFor(15) }
 const kit = { id: 'kit', name: 'Kit Mensah', birthdate: birthdateFor(10) }
 const nobi = { id: 'nobi', name: 'Nobi Park', birthdate: null }
 const max = { id: 'max', name: 'Max Ferreira', birthdate: birthdateFor(41) }
+const lou = { id: 'lou', name: 'Lou Varga', birthdate: birthdateFor(35) }
+const pia = { id: 'pia', name: 'Pia Lund', birthdate: birthdateFor(52) }
 
 /**
- * Two Services teams. Worship has an adult (Ada, who leads it), a 15-year-old, a 10-year-old and
- * a person with no birthdate. Kit, the 10-year-old, also leads Kids.
+ * Two Services teams. Worship has two adults (Ada, who leads it, and Lou), a 15-year-old, a
+ * 10-year-old and a person with no birthdate. Kit, the 10-year-old, also leads Kids, beside Max
+ * and Lou. Each team channel and team leads keeps the three people it needs without Kit.
  */
 function teams(): FakeTeam[] {
   return [
-    { id: '21', name: 'Worship', members: [ada, tess, kit, nobi], leaders: [ada] },
-    { id: '22', name: 'Kids', members: [max], leaders: [kit] },
+    { id: '21', name: 'Worship', members: [ada, tess, kit, nobi, lou], leaders: [ada] },
+    { id: '22', name: 'Kids', members: [max, lou, pia], leaders: [kit, max, lou] },
   ]
 }
 
@@ -75,17 +78,28 @@ describe('a person under 13 in Planning Center', () => {
     const people = await asMember(churchId, 'ada', '/people')
     expect(idsOf(((await people.json()) as PeopleList).people)).toEqual([
       'ada',
+      'lou',
       'max',
       'nobi',
+      'pia',
       'tess',
     ])
     expect(idsOf((await readChannelPeople(churchId, 'ada', 'team-21')).people)).toEqual([
       'ada',
+      'lou',
       'nobi',
       'tess',
     ])
-    expect(idsOf((await readChannelPeople(churchId, 'ada', 'team-22')).people)).toEqual(['max'])
-    expect(idsOf((await readChannelPeople(churchId, 'ada', 'team-leads')).people)).toEqual(['ada'])
+    expect(idsOf((await readChannelPeople(churchId, 'ada', 'team-22')).people)).toEqual([
+      'lou',
+      'max',
+      'pia',
+    ])
+    expect(idsOf((await readChannelPeople(churchId, 'ada', 'team-leads')).people)).toEqual([
+      'ada',
+      'lou',
+      'max',
+    ])
     expect((await asMember(churchId, 'kit', '/me')).status).toBe(404)
     expect((await asMember(churchId, 'kit', '/channels')).status).toBe(404)
     const run = await signIn(planningCenter, { organizationId, personId: 'kit' })
@@ -106,6 +120,7 @@ describe('a person under 13 in Planning Center', () => {
     expect((await asMember(churchId, 'tess', '/channels/general/messages')).status).toBe(404)
     expect(idsOf((await readChannelPeople(churchId, 'ada', 'team-21')).people)).toEqual([
       'ada',
+      'lou',
       'nobi',
     ])
   })

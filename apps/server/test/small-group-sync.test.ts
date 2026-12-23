@@ -42,9 +42,13 @@ const hal = { id: 'hal', name: 'Hal Nakamura' }
 const ivy = { id: 'ivy', name: 'Ivy Chen' }
 const jo = { id: 'jo', name: 'Jo Adeyemi' }
 const kit = { id: 'kit', name: 'Kit Moreau' }
+const lou = { id: 'lou', name: 'Lou Varga' }
 
-/** One Services team: Ana, the church's admin, and Bo serve on it. */
-const TEAMS: FakeTeam[] = [{ id: '11', name: 'Worship', members: [ana, bo], leaders: [ana] }]
+/**
+ * One Services team: Ana, the church's admin, Bo and Lou serve on it, the three people a team
+ * channel needs to open.
+ */
+const TEAMS: FakeTeam[] = [{ id: '11', name: 'Worship', members: [ana, bo, lou], leaders: [ana] }]
 
 /**
  * Two Group types. Tuesday Night has five members (Bo serves, the rest do not), so its members

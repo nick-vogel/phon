@@ -220,24 +220,93 @@ export async function sendPushes(
 /**
  * Sends pushes to Expo, at most 100 to a request. A refused request or a ticket Expo answers with
  * an error is logged and dropped: no retry and no receipts yet.
+ *
+ * Expo refuses a whole request whose tokens belong to more than one Expo project
+ * (`PUSH_TOO_MANY_EXPERIENCE_IDS`), and its `details` map each project to its tokens from the
+ * request. A token of another app registered by anyone in a church would then stop every push in its
+ * batch, so the batch is sent again as one request per project, and the tokens `details` leaves out
+ * as one more. Those requests are not split again. The log names counts only, never a token.
  */
 async function sendToExpo(messages: ExpoPushMessage<object>[]): Promise<void> {
   for (let start = 0; start < messages.length; start += EXPO_BATCH_LIMIT) {
     const batch = messages.slice(start, start + EXPO_BATCH_LIMIT)
-    const response = await fetch(EXPO_PUSH_URL, {
-      method: 'POST',
-      headers: { accept: 'application/json', 'content-type': 'application/json' },
-      body: JSON.stringify(batch),
-    })
-    if (!response.ok) {
-      console.error(`Expo push refused ${batch.length} messages with ${response.status}`)
+    const refusal = await postToExpo(batch)
+    if (refusal === null) continue
+    const groups = projectGroups(batch, refusal)
+    if (groups === null) {
+      console.error(`Expo push refused ${batch.length} messages with ${refusal.status}`)
       continue
     }
-    const answer = (await response.json().catch(() => null)) as {
-      data?: Array<{ status?: string; message?: string }>
-    } | null
-    for (const ticket of answer?.data ?? []) {
-      if (ticket.status === 'error') console.error(`Expo push ticket error: ${ticket.message}`)
+    console.error(
+      `Expo push refused ${batch.length} messages for holding tokens of ${groups.length} Expo projects; sending each apart`,
+    )
+    for (const group of groups) {
+      const again = await postToExpo(group)
+      if (again !== null) {
+        console.error(`Expo push refused ${group.length} messages with ${again.status}`)
+      }
     }
   }
+}
+
+/** What Expo answered a request it refused whole. */
+interface ExpoRefusal {
+  status: number
+  errors: Array<{ code?: unknown; details?: unknown }>
+}
+
+/**
+ * Posts one request to Expo and logs each ticket it answers with an error. Answers `null` when
+ * Expo took the request, and what it said when it refused it whole.
+ */
+async function postToExpo(batch: ExpoPushMessage<object>[]): Promise<ExpoRefusal | null> {
+  const response = await fetch(EXPO_PUSH_URL, {
+    method: 'POST',
+    headers: { accept: 'application/json', 'content-type': 'application/json' },
+    body: JSON.stringify(batch),
+  })
+  const answer = (await response.json().catch(() => null)) as {
+    data?: Array<{ status?: string; message?: string }>
+    errors?: unknown
+  } | null
+  if (!response.ok) {
+    return { status: response.status, errors: Array.isArray(answer?.errors) ? answer.errors : [] }
+  }
+  for (const ticket of Array.isArray(answer?.data) ? answer.data : []) {
+    if (ticket.status === 'error') console.error(`Expo push ticket error: ${ticket.message}`)
+  }
+  return null
+}
+
+/**
+ * The batch's messages grouped by Expo project, when Expo refused it for mixing projects: one group
+ * per project its `details` name, in the batch's order, then one of the messages it names under no
+ * project. `null` for any other refusal, or `details` not shaped as Expo documents them.
+ */
+function projectGroups(
+  batch: ExpoPushMessage<object>[],
+  refusal: ExpoRefusal,
+): ExpoPushMessage<object>[][] | null {
+  const mixed = refusal.errors.find((error) => error.code === 'PUSH_TOO_MANY_EXPERIENCE_IDS')
+  const details = mixed?.details
+  if (typeof details !== 'object' || details === null || Array.isArray(details)) return null
+  const projectOf = new Map<string, string>()
+  for (const [project, tokens] of Object.entries(details)) {
+    if (!Array.isArray(tokens)) return null
+    for (const token of tokens) {
+      if (typeof token === 'string' && !projectOf.has(token)) projectOf.set(token, project)
+    }
+  }
+  const groups = new Map<string | null, ExpoPushMessage<object>[]>()
+  for (const message of batch) {
+    const project = projectOf.get(message.to) ?? null
+    const group = groups.get(project) ?? []
+    group.push(message)
+    groups.set(project, group)
+  }
+  const unnamed = groups.get(null)
+  groups.delete(null)
+  const split = [...groups.values()]
+  if (unnamed !== undefined) split.push(unnamed)
+  return split.length > 1 ? split : null
 }

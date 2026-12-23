@@ -43,20 +43,24 @@ const eli = { id: 'eli', name: 'Eli Brandt' }
 const fay = { id: 'fay', name: 'Fay Okafor' }
 const gus = { id: 'gus', name: 'Gus Ferreira' }
 const hal = { id: 'hal', name: 'Hal Nakamura', archived: true }
+const ivo = { id: 'ivo', name: 'Ivo Petrov' }
+const jun = { id: 'jun', name: 'Jun Sato' }
 
 /**
  * Four Services teams. Kids has three members, so its people span two of the fake's pages, and
  * its leader Fay is not listed among its people. Old is archived, and Hal's Services profile is.
+ * Every live team has at least three people, the fewest a team channel opens with, and Worship
+ * keeps three when one leaves.
  */
 const TEAMS: FakeTeam[] = [
-  { id: '11', name: 'Worship', members: [ana, bo], leaders: [ana] },
+  { id: '11', name: 'Worship', members: [ana, bo, ivo, jun], leaders: [ana] },
   { id: '12', name: 'Kids', members: [cy, dee, eli], leaders: [fay] },
   { id: '13', name: 'Old', members: [gus], leaders: [], archived: true },
-  { id: '14', name: 'Parking', members: [ana, bo, hal], leaders: [] },
+  { id: '14', name: 'Parking', members: [ana, bo, hal, ivo], leaders: [ivo] },
 ]
 
 /** Everyone on a live team, as person IDs. */
-const SERVING = ['ana', 'bo', 'cy', 'dee', 'eli', 'fay']
+const SERVING = ['ana', 'bo', 'cy', 'dee', 'eli', 'fay', 'ivo', 'jun']
 
 /** A fresh Planning Center organization whose sync account an administrator has connected. */
 async function connectedChurch(
@@ -121,6 +125,8 @@ describe('the roster sync', () => {
       dee: ['team-12'],
       eli: ['team-12'],
       fay: ['team-12'],
+      ivo: ['team-11', 'team-14'],
+      jun: ['team-11'],
     }
     for (const personId of SERVING) {
       expect(await listedOfKind(churchId, personId, 'team'), personId).toEqual(expected[personId])
@@ -162,7 +168,7 @@ describe('the roster sync', () => {
     await runScheduled()
 
     for (const personId of SERVING) {
-      const leader = personId === 'ana' || personId === 'fay'
+      const leader = ['ana', 'fay', 'ivo'].includes(personId)
       expect(await listedOfKind(churchId, personId, 'team-leads'), personId).toEqual(
         leader ? ['team-leads'] : [],
       )
@@ -324,6 +330,37 @@ describe('the roster sync', () => {
     })
   })
 
+  it("closes a failed eviction's socket once the person returns after leaving the church", async () => {
+    const { churchId, services } = await connectedChurch()
+    await runScheduled()
+    const junsSocket = await openSocket(churchId, 'jun', 'team-11')
+
+    services.removeMember('11', 'jun')
+    await syncAllChurches(envWithFailingEvict(channelObjectName(churchId, 'team-11')))
+    services.addMember('11', jun)
+    await runScheduled()
+
+    expect(await junsSocket.closed()).toEqual({ code: 4403, reason: 'No longer a member' })
+    expect(junsSocket.received()).toEqual([])
+  })
+
+  it("closes a failed eviction's socket once the person returns by connecting the church", async () => {
+    const { churchId, planningCenter, services, organizationId } = await connectedChurch()
+    await runScheduled()
+    const junsSocket = await openSocket(churchId, 'jun', 'team-11')
+
+    services.removeMember('11', 'jun')
+    await syncAllChurches(envWithFailingEvict(channelObjectName(churchId, 'team-11')))
+    const connect = await connectChurch(planningCenter, {
+      organizationId,
+      personId: 'jun',
+      administrator: true,
+    })
+    expect(connect.session.status).toBe(200)
+
+    expect(await junsSocket.closed()).toEqual({ code: 4403, reason: 'No longer a member' })
+  })
+
   it('refuses a socket the Worker let through just before the person lost the channel', async () => {
     const { churchId, services } = await connectedChurch()
     await runScheduled()
@@ -365,6 +402,63 @@ describe('the roster sync', () => {
     expect(JSON.parse(again.sessionBody)).toEqual({ problem: 'not-known' })
     // Everyone still on Kids is unaffected.
     expect(await historyStatus(churchId, 'cy', 'team-12')).toBe(200)
+  })
+
+  it('never brings back the session or the phone of a person who left and rejoins a team', async () => {
+    const expo = fakeExpoPush()
+    const { churchId, planningCenter, services, organizationId } = await connectedChurch()
+    await runScheduled()
+    const first = await signIn(planningCenter, { organizationId, personId: 'eli' })
+    const { token } = JSON.parse(first.sessionBody) as SignInSession
+    const registered = await asSession(token, '/devices', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token: tokenOf('eli') }),
+    })
+    expect(registered.status).toBe(204)
+    expect((await registerDevice(churchId, 'dee', tokenOf('dee'))).status).toBe(204)
+
+    services.removeMember('12', 'eli')
+    await runScheduled()
+    services.addMember('12', eli)
+    await runScheduled()
+
+    const forEli = await postFrame(churchId, 'cy', 'team-12', {
+      type: 'send',
+      body: 'Eli, are you on Sunday?',
+      mentions: ['eli'],
+    })
+    const forDee = await postFrame(churchId, 'cy', 'team-12', {
+      type: 'send',
+      body: 'Dee?',
+      mentions: ['dee'],
+    })
+    if (forEli.type !== 'message' || forDee.type !== 'message') throw new Error('Not posted')
+    expect(await expo.pushesFor(forEli.message.id, { after: forDee.message.id })).toEqual([])
+    expect((await asSession(token, '/me')).status).toBe(401)
+    expect((await asSession(token, '/channels/team-12/messages')).status).toBe(401)
+    const again = await signIn(planningCenter, { organizationId, personId: 'eli' })
+    expect(again.session.status).toBe(200)
+  })
+
+  it('never brings back the session of a person who left and returns by connecting the church', async () => {
+    const { planningCenter, services, organizationId } = await connectedChurch()
+    await runScheduled()
+    const first = await signIn(planningCenter, { organizationId, personId: 'eli' })
+    const { token } = JSON.parse(first.sessionBody) as SignInSession
+
+    services.removeMember('12', 'eli')
+    await runScheduled()
+    const connect = await connectChurch(planningCenter, {
+      organizationId,
+      personId: 'eli',
+      administrator: true,
+    })
+    expect(connect.session.status).toBe(200)
+
+    expect((await asSession(token, '/me')).status).toBe(401)
+    const { token: connected } = JSON.parse(connect.sessionBody) as SignInSession
+    expect((await asSession(connected, '/me')).status).toBe(200)
   })
 })
 
@@ -898,7 +992,9 @@ describe("the roster sync and Planning Center's rate limit", () => {
   it('waits the rate period once an answer says the limit is reached, before its next call', async () => {
     const waits = fastForwardSecondWaits()
     try {
-      const { churchId } = await connectedChurch([TEAMS[0] as FakeTeam], {
+      // Two people on one page of the fake, and a leader not listed among them: three in all.
+      const worship = { id: '11', name: 'Worship', members: [ana, bo], leaders: [ivo] }
+      const { churchId } = await connectedChurch([worship], {
         rateLimit: { limit: 2, periodSeconds: 1 },
       })
 

@@ -3,7 +3,8 @@ import { env } from 'cloudflare:workers'
 import type { SignInSession } from '@phon/api-types'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { channelObjectName } from '../src/channel.ts'
-import { envWithFailingEvict } from './support/bindings.ts'
+import type { Identity } from '../src/identity.ts'
+import { envWithDirectory, envWithFailingEvict, passThrough } from './support/bindings.ts'
 import { postMessage, seedChurch } from './support/church.ts'
 import { fetchDeployed, runScheduled } from './support/deployed.ts'
 import { fakeExpoPush, tokenOf } from './support/expo-push.ts'
@@ -308,6 +309,34 @@ describe('signing out', () => {
     const pushed = await staffPushedTo(expo, churchId, 'ben')
     expect(pushed).toContain(tokenOf('ana-b'))
     expect(pushed).not.toContain(tokenOf('ana-a'))
+  })
+
+  it('refuses a device registration that passed its session check just before the sign-out', async () => {
+    const { churchId, signIn } = await seededChurch()
+    const phone = await signIn('ana')
+    await registerWith(phone, tokenOf('ana'))
+    const real = env.CHURCH_DIRECTORY.getByName(churchId)
+    // The sign-out lands after the Worker checked the session, before it writes the device.
+    const signedOutMeanwhile = envWithDirectory(
+      churchId,
+      passThrough(real, {
+        knows: async (identity: Identity) => {
+          const ended = await signOut(phone, JSON.stringify({ deviceToken: tokenOf('ana') }))
+          expect(ended.status).toBe(204)
+          return real.knows(identity)
+        },
+      }),
+    )
+
+    const response = await asSession(
+      phone,
+      '/devices',
+      post({ token: tokenOf('ana') }),
+      signedOutMeanwhile,
+    )
+
+    expect(response.status).toBe(404)
+    expect(await deviceRows(churchId, 'ana')).toBe(0)
   })
 
   it('answers 401 to a session already signed out', async () => {

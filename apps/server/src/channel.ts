@@ -22,6 +22,12 @@ export interface SocketHolder {
   churchId: string
   channelId: string
   personId: string
+  /**
+   * Whether the Worker opened the socket for an admin reading by oversight, a look the directory
+   * recorded. A socket opened as a member, or before this was kept, is closed to open again once
+   * its holder may open the channel only by oversight, so that look is recorded too.
+   */
+  overseeing?: boolean
 }
 
 interface MessageRow extends Record<string, SqlStorageValue> {
@@ -47,6 +53,7 @@ export const HOLDER_HEADERS = {
   churchId: 'x-phon-church-id',
   channelId: 'x-phon-channel-id',
   personId: 'x-phon-person-id',
+  overseeing: 'x-phon-overseeing',
 } as const
 
 /** Two churches' channels never share an object, even when their channel IDs match. */
@@ -56,6 +63,13 @@ export function channelObjectName(churchId: string, channelId: string): string {
 
 /** The close code a socket gets when its holder may no longer open the channel. */
 export const NO_LONGER_A_MEMBER = 4403
+
+/**
+ * The close code a socket opened as a member gets when its holder may now open the channel only by
+ * oversight. The app opens a socket again after any close but `NO_LONGER_A_MEMBER`, through the
+ * Worker's read gate, which records the look.
+ */
+export const OPEN_AGAIN = 4409
 
 /**
  * One church channel: its stored messages and its open sockets. One object per church channel,
@@ -160,6 +174,7 @@ export class Channel extends DurableObject<Env> {
       churchId: request.headers.get(HOLDER_HEADERS.churchId) ?? '',
       channelId: request.headers.get(HOLDER_HEADERS.channelId) ?? '',
       personId: request.headers.get(HOLDER_HEADERS.personId) ?? '',
+      overseeing: request.headers.get(HOLDER_HEADERS.overseeing) === '1',
     }
     if (request.headers.get('upgrade') !== 'websocket' || Object.values(holder).includes('')) {
       return new Response('Expected a WebSocket upgrade from the Worker', { status: 400 })
@@ -167,12 +182,16 @@ export class Channel extends DurableObject<Env> {
     const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket]
     this.ctx.acceptWebSocket(server)
     server.serializeAttachment(holder)
-    const access = await this.env.CHURCH_DIRECTORY.getByName(holder.churchId).channelAccess(
+    const access = await this.env.CHURCH_DIRECTORY.getByName(holder.churchId).readAccess(
       { churchId: holder.churchId, personId: holder.personId },
       holder.channelId,
     )
-    if (access !== 'granted') {
+    if (access === 'denied') {
       server.close(NO_LONGER_A_MEMBER, 'No longer a member')
+      return new Response('Not found', { status: 404 })
+    }
+    if (access.overseeing && holder.overseeing !== true) {
+      closeToOpenAgain(server)
       return new Response('Not found', { status: 404 })
     }
     return new Response(null, { status: 101, webSocket: client })
@@ -396,12 +415,12 @@ export class Channel extends DurableObject<Env> {
    * socket as an update. A message already pinned keeps its first pin. An unknown or deleted message
    * is `not-found`.
    */
-  pin(
+  async pin(
     churchId: string,
     channelId: string,
     messageId: string,
     personId: string,
-  ): 'done' | 'not-found' {
+  ): Promise<'done' | 'not-found'> {
     const row = this.liveRow(churchId, channelId, messageId)
     if (row === null) return 'not-found'
     this.ctx.storage.sql.exec(
@@ -413,7 +432,7 @@ export class Channel extends DurableObject<Env> {
       new Date().toISOString(),
       personId,
     )
-    this.broadcastUpdate(row)
+    await this.broadcastUpdate(row)
     return 'done'
   }
 
@@ -422,32 +441,84 @@ export class Channel extends DurableObject<Env> {
    * socket as an update. Unpinning a message that is not pinned changes nothing and is `done`. An
    * unknown or deleted message is `not-found`.
    */
-  unpin(churchId: string, channelId: string, messageId: string): 'done' | 'not-found' {
+  async unpin(
+    churchId: string,
+    channelId: string,
+    messageId: string,
+  ): Promise<'done' | 'not-found'> {
     const row = this.liveRow(churchId, channelId, messageId)
     if (row === null) return 'not-found'
     this.ctx.storage.sql.exec('DELETE FROM pins WHERE message_id = ?', messageId)
-    this.broadcastUpdate(row)
+    await this.broadcastUpdate(row)
     return 'done'
   }
 
   /**
-   * Sends a live message, as it now stands, to every open socket as an update, its author's with
-   * its client ID.
+   * Sends a live message, as it now stands, to every socket the church directory lets it reach as
+   * an update, its author's with its client ID. When the directory cannot answer it is logged and
+   * sent to no one: the change is stored, and the next history read shows it.
    */
-  private broadcastUpdate(row: MessageRow): void {
+  private async broadcastUpdate(row: MessageRow): Promise<void> {
+    let reachable: () => Reader[]
+    try {
+      reachable = await this.audience(row.church_id, row.channel_id)
+    } catch (error) {
+      console.error(`Sending an update in ${row.channel_id} of ${row.church_id} failed`, error)
+      return
+    }
     const message = toMessage(
       row,
       this.reactionsByMessage(row.church_id, row.channel_id).get(row.id) ?? [],
       this.pinsByMessage(row.church_id, row.channel_id).get(row.id),
     )
     const authorsCopy = withClientId(message, row.client_id)
-    for (const socket of this.ctx.getWebSockets()) {
-      const reader = (socket.deserializeAttachment() as SocketHolder).personId
+    for (const { socket, holder } of reachable()) {
       send(socket, {
         type: 'updated',
-        message: reader === row.author_id ? authorsCopy : message,
+        message: holder.personId === row.author_id ? authorsCopy : message,
       })
     }
+  }
+
+  /**
+   * Asks the church directory who among the holders of this channel's open sockets may still open
+   * it, and answers the function that picks the sockets to send to, called once the frame is ready.
+   * It answers each socket whose holder may, and each one accepted since the directory was asked,
+   * which its own access check covers. It closes every other socket with 4403, so a person whose
+   * eviction failed gets nothing more here, and closes a socket opened as a member whose holder may
+   * now open the channel only by oversight to open again (`OPEN_AGAIN`), so that look is recorded.
+   * Throws when the directory cannot answer.
+   */
+  private async audience(churchId: string, channelId: string): Promise<() => Reader[]> {
+    const asked = new Set(
+      this.ctx
+        .getWebSockets()
+        .map((socket) => (socket.deserializeAttachment() as SocketHolder).personId),
+    )
+    const openers = new Map(
+      asked.size === 0
+        ? []
+        : (
+            await this.env.CHURCH_DIRECTORY.getByName(churchId).openersOf(churchId, channelId, [
+              ...asked,
+            ])
+          ).map(({ personId, asMember }) => [personId, asMember]),
+    )
+    return () =>
+      this.ctx.getWebSockets().flatMap((socket) => {
+        const holder = socket.deserializeAttachment() as SocketHolder
+        if (!asked.has(holder.personId)) return [{ socket, holder }]
+        const asMember = openers.get(holder.personId)
+        if (asMember === undefined) {
+          closeLost(socket)
+          return []
+        }
+        if (!asMember && holder.overseeing !== true) {
+          closeToOpenAgain(socket)
+          return []
+        }
+        return [{ socket, holder }]
+      })
   }
 
   /** Every pinned message's pin in a channel, by message ID. */
@@ -543,16 +614,13 @@ export class Channel extends DurableObject<Env> {
       this.reactionsByMessage(row.church_id, row.channel_id).get(row.id) ?? [],
     )
 
-    const sockets = this.ctx.getWebSockets().map((socket) => ({
-      socket,
-      holder: socket.deserializeAttachment() as SocketHolder,
-    }))
+    const holders = this.ctx
+      .getWebSockets()
+      .map((socket) => (socket.deserializeAttachment() as SocketHolder).personId)
     // Asked once per delete, so a role changed while a socket was open is the current one.
-    const [overseerIds] = await Promise.all([
-      this.env.CHURCH_DIRECTORY.getByName(row.church_id).overseers(
-        row.church_id,
-        sockets.map(({ holder }) => holder.personId),
-      ),
+    const [reachable, overseerIds] = await Promise.all([
+      this.audience(row.church_id, row.channel_id),
+      this.env.CHURCH_DIRECTORY.getByName(row.church_id).overseers(row.church_id, holders),
       unreadBy.length === 0
         ? undefined
         : this.takeMentions(
@@ -563,7 +631,7 @@ export class Channel extends DurableObject<Env> {
     ])
     const overseers = new Set(overseerIds)
     const markedForAuthor = withClientId(marked, row.client_id)
-    for (const { socket, holder } of sockets) {
+    for (const { socket, holder } of reachable()) {
       send(
         socket,
         overseers.has(holder.personId)
@@ -581,11 +649,7 @@ export class Channel extends DurableObject<Env> {
     for (const socket of this.ctx.getWebSockets()) {
       const holder = socket.deserializeAttachment() as SocketHolder
       if (holder.personId !== personId) continue
-      try {
-        socket.close(NO_LONGER_A_MEMBER, 'No longer a member')
-      } catch {
-        // Already closed.
-      }
+      closeLost(socket)
     }
   }
 
@@ -671,10 +735,17 @@ export class Channel extends DurableObject<Env> {
         frame.emoji,
       )
     }
+    let reachable: () => Reader[]
+    try {
+      reachable = await this.audience(holder.churchId, holder.channelId)
+    } catch (error) {
+      console.error(`Sending a reaction in ${holder.channelId} of ${holder.churchId} failed`, error)
+      return
+    }
     const reactions = this.reactionsByMessage(holder.churchId, holder.channelId).get(
       frame.messageId,
     )
-    for (const socket of this.ctx.getWebSockets()) {
+    for (const { socket } of reachable()) {
       send(socket, { type: 'reactions', messageId: frame.messageId, reactions: reactions ?? [] })
     }
   }
@@ -728,6 +799,17 @@ export class Channel extends DurableObject<Env> {
     if (frame.clientId !== null) {
       const sent = this.sentBefore(holder, frame.clientId)
       if (sent !== null) {
+        // The stored copy carries its pins and reactions since, so it goes only to a socket that
+        // may still read the channel, as every other frame does.
+        let reachable: () => Reader[]
+        try {
+          reachable = await this.audience(holder.churchId, holder.channelId)
+        } catch (error) {
+          console.error(`A send in ${holder.channelId} of ${holder.churchId} failed`, error)
+          answer('The message was not sent. Try again.')
+          return
+        }
+        if (!reachable().some((reader) => reader.socket === ws)) return
         send(
           ws,
           sent.deleted_at === null
@@ -828,6 +910,9 @@ export class Channel extends DurableObject<Env> {
       clientId: string | null
     },
   ): Promise<{ access: 'granted'; message: Message } | { access: PostRefusal }> {
+    // Asked before the post gate, which counts the @mentions, so a directory that cannot answer
+    // fails the send before anything is counted or stored.
+    const reachable = await this.audience(holder.churchId, holder.channelId)
     const post = await this.env.CHURCH_DIRECTORY.getByName(holder.churchId).postAccess(
       { churchId: holder.churchId, personId: holder.personId },
       holder.channelId,
@@ -870,11 +955,10 @@ export class Channel extends DurableObject<Env> {
     )
 
     const authorsCopy = withClientId(message, content.clientId)
-    for (const socket of this.ctx.getWebSockets()) {
-      const reader = (socket.deserializeAttachment() as SocketHolder).personId
+    for (const { socket, holder: reader } of reachable()) {
       send(socket, {
         type: 'message',
-        message: reader === message.authorId ? authorsCopy : message,
+        message: reader.personId === message.authorId ? authorsCopy : message,
       })
     }
 
@@ -1016,6 +1100,29 @@ function readClientFrame(data: string | ArrayBuffer): ClientFrameRead {
     return { type, messageId, emoji }
   }
   return null
+}
+
+/** An open socket the church directory lets a frame reach, with who holds it. */
+interface Reader {
+  socket: WebSocket
+  holder: SocketHolder
+}
+
+/** Closes a socket whose holder may no longer open the channel. */
+function closeLost(socket: WebSocket): void {
+  try {
+    socket.close(NO_LONGER_A_MEMBER, 'No longer a member')
+  } catch {
+    // Already closed.
+  }
+}
+
+function closeToOpenAgain(socket: WebSocket): void {
+  try {
+    socket.close(OPEN_AGAIN, 'Open the channel again')
+  } catch {
+    // Already closed.
+  }
 }
 
 function send(ws: WebSocket, frame: ServerFrame): void {

@@ -1,9 +1,16 @@
 import { runInDurableObject } from 'cloudflare:test'
 import { env, exports } from 'cloudflare:workers'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { type Channel, channelObjectName } from '../src/channel.ts'
+import { REGISTRY_NAME } from '../src/church-registry.ts'
 import type { ExpoPushMessage } from '../src/expo-push.ts'
-import { envWithFailingClaim, envWithHeldClaim, registerDeviceWith } from './support/bindings.ts'
+import {
+  envWithFailingClaim,
+  envWithHeldClaim,
+  envWithRegistry,
+  passThrough,
+  registerDeviceWith,
+} from './support/bindings.ts'
 import {
   asMember,
   deleteMessage,
@@ -14,7 +21,7 @@ import {
   removeMessage,
   seedChurch,
 } from './support/church.ts'
-import { EXPO_PUSH_ENDPOINT, fakeExpoPush, tokenOf } from './support/expo-push.ts'
+import { EXPO_PUSH_ENDPOINT, fakeExpoPush, PHON_EXPERIENCE, tokenOf } from './support/expo-push.ts'
 import { network } from './support/network.ts'
 import { ADULT_BIRTHDATE } from './support/people.ts'
 
@@ -284,6 +291,10 @@ describe('registering a device', () => {
     ['a token that is not a string', JSON.stringify({ token: 42 })],
     ['a token Expo did not issue', JSON.stringify({ token: 'apns-device-token' })],
     ['an empty Expo token', JSON.stringify({ token: 'ExponentPushToken[]' })],
+    [
+      'an Expo token far longer than any Expo issues',
+      JSON.stringify({ token: `ExponentPushToken[${'x'.repeat(300)}]` }),
+    ],
   ])('refuses %s with 400', async (_label, body) => {
     const { churchId } = await seedChurch({ people: [cy], channels: [] })
 
@@ -333,6 +344,195 @@ describe('registering a device', () => {
     expect((await asMember(churchId, 'cy', '/devices', { method })).status).toBe(405)
   })
 })
+
+describe('the devices of one person', () => {
+  it('are at most the ten registered last, and an older one is pushed nothing and listed nowhere', async () => {
+    const expo = fakeExpoPush()
+    const { churchId } = await seedChurch({ people: [ana, ben, cy], channels: [staff] })
+    const tokens = Array.from({ length: 12 }, (_, i) => tokenOf(`cy-${String(i).padStart(2, '0')}`))
+    for (const token of tokens) {
+      expect((await registerDevice(churchId, 'cy', token)).status).toBe(204)
+    }
+
+    const message = await postMessage(churchId, 'ana', 'staff', 'Budget meeting at noon')
+    const pushed = await expo.waitForPushes(10)
+
+    expect(
+      pushed
+        .filter((push) => push.data.messageId === message.id)
+        .map((p) => p.to)
+        .sort(),
+    ).toEqual(tokens.slice(2))
+    const listed = await env.CHURCH_REGISTRY.getByName(REGISTRY_NAME).ownedBy(churchId, tokens)
+    expect(listed).toEqual(tokens.slice(2))
+  })
+})
+
+describe('a device dropped while the registry cannot take it off its list', () => {
+  it('keeps the new registration, logs no token, and still gets no push', async () => {
+    const expo = fakeExpoPush()
+    const { churchId } = await seedChurch({ people: [ana, ben, cy], channels: [staff] })
+    const tokens = Array.from({ length: 11 }, (_, i) => tokenOf(`cy-${String(i).padStart(2, '0')}`))
+    for (const token of tokens.slice(0, 10)) {
+      expect((await registerDevice(churchId, 'cy', token)).status).toBe(204)
+    }
+    const failingRelease = envWithRegistry(
+      passThrough(env.CHURCH_REGISTRY.getByName(REGISTRY_NAME), {
+        releaseDevices: async () => {
+          throw new Error('Durable Object reset')
+        },
+      }),
+    )
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let lines: string[]
+    let registered: Response
+    try {
+      registered = await registerDeviceWith(failingRelease, churchId, 'cy', tokens[10] ?? '')
+      lines = logged.mock.calls.map((call) => call.map(String).join(' '))
+    } finally {
+      logged.mockRestore()
+    }
+
+    expect(registered.status).toBe(204)
+    expect(lines.some((line) => line.includes('1 dropped devices'))).toBe(true)
+    expect(lines.filter((line) => line.includes('PushToken['))).toEqual([])
+    const listed = await env.CHURCH_REGISTRY.getByName(REGISTRY_NAME).ownedBy(churchId, tokens)
+    expect(listed).toEqual(tokens)
+    const message = await postMessage(churchId, 'ana', 'staff', 'Budget meeting at noon')
+    const pushed = await expo.waitForPushes(10)
+    expect(
+      pushed
+        .filter((push) => push.data.messageId === message.id)
+        .map((p) => p.to)
+        .sort(),
+    ).toEqual(tokens.slice(1))
+  })
+})
+
+describe('a token from another Expo project', () => {
+  it("never stops the church's other pushes, and its tokens are never logged", async () => {
+    const foreign = 'ExponentPushToken[from-another-project]'
+    const expo = fakeExpoPush({
+      experienceOf: (token) => (token === foreign ? '@someone/another-app' : PHON_EXPERIENCE),
+    })
+    const logged = vi.spyOn(console, 'error')
+    const { churchId } = await seedChurch({ people: [ana, ben, cy], channels: [staff] })
+    await registerAll(churchId, ['cy'])
+    expect((await registerDevice(churchId, 'ben', foreign)).status).toBe(204)
+
+    const message = await postMessage(churchId, 'ana', 'staff', 'Budget meeting at noon')
+    const pushed = await expo.waitForPushes(2)
+
+    expect(
+      pushed
+        .filter((push) => push.data.messageId === message.id)
+        .map((p) => p.to)
+        .sort(),
+    ).toEqual([foreign, tokenOf('cy')].sort())
+    const lines = logged.mock.calls.map((call) => call.map(String).join(' '))
+    expect(lines.filter((line) => line.includes('PushToken['))).toEqual([])
+    logged.mockRestore()
+  })
+
+  it('sends each project once more and no further, when a resent request is refused too', async () => {
+    const foreign = 'ExponentPushToken[from-another-project]'
+    const expo = scriptedExpo((tokens) =>
+      tokens.includes(tokenOf('cy')) && tokens.length === 1
+        ? 'ok'
+        : mixedRefusal(
+            tokens.includes(tokenOf('cy'))
+              ? { '@someone/another-app': [foreign], [PHON_EXPERIENCE]: [tokenOf('cy')] }
+              : { '@someone/another-app': [foreign], '@someone/third-app': [foreign] },
+          ),
+    )
+    const lines = await loggedWhile(async () => {
+      const { churchId } = await seedChurch({ people: [ana, ben, cy], channels: [staff] })
+      await registerAll(churchId, ['cy'])
+      expect((await registerDevice(churchId, 'ben', foreign)).status).toBe(204)
+      await postMessage(churchId, 'ana', 'staff', 'Budget meeting at noon')
+      await alertsSent(churchId, 'staff')
+    })
+
+    expect(expo.requests.map((tokens) => tokens.sort())).toEqual([
+      [foreign, tokenOf('cy')].sort(),
+      [foreign],
+      [tokenOf('cy')],
+    ])
+    expect(expo.delivered()).toEqual([tokenOf('cy')])
+    expect(lines.some((line) => line.includes('refused 1 messages with 400'))).toBe(true)
+    expect(lines.filter((line) => line.includes('PushToken['))).toEqual([])
+  })
+
+  it('sends the tokens Expo names under no project as one more request', async () => {
+    const foreign = 'ExponentPushToken[from-another-project]'
+    const expo = scriptedExpo((tokens) =>
+      tokens.length > 1 ? mixedRefusal({ '@someone/another-app': [foreign] }) : 'ok',
+    )
+    await loggedWhile(async () => {
+      const { churchId } = await seedChurch({ people: [ana, ben, cy], channels: [staff] })
+      await registerAll(churchId, ['cy'])
+      expect((await registerDevice(churchId, 'ben', foreign)).status).toBe(204)
+      await postMessage(churchId, 'ana', 'staff', 'Budget meeting at noon')
+      await alertsSent(churchId, 'staff')
+    })
+
+    expect(expo.requests.slice(1)).toEqual([[foreign], [tokenOf('cy')]])
+    expect(expo.delivered().sort()).toEqual([foreign, tokenOf('cy')].sort())
+  })
+
+  it('sends nothing again when the refusal does not say which project each token is in', async () => {
+    const foreign = 'ExponentPushToken[from-another-project]'
+    const expo = scriptedExpo(() => mixedRefusal('two projects'))
+    const lines = await loggedWhile(async () => {
+      const { churchId } = await seedChurch({ people: [ana, ben, cy], channels: [staff] })
+      await registerAll(churchId, ['cy'])
+      expect((await registerDevice(churchId, 'ben', foreign)).status).toBe(204)
+      await postMessage(churchId, 'ana', 'staff', 'Budget meeting at noon')
+      await alertsSent(churchId, 'staff')
+    })
+
+    expect(expo.requests).toHaveLength(1)
+    expect(lines.some((line) => line.includes('refused 2 messages with 400'))).toBe(true)
+  })
+})
+
+/**
+ * A stand-in for Expo's push endpoint that answers each request as `answer` says from its tokens:
+ * `'ok'` delivers it, and a `Response` refuses it whole. Records each request's tokens.
+ */
+function scriptedExpo(answer: (tokens: string[]) => 'ok' | Response) {
+  const requests: string[][] = []
+  const delivered: string[] = []
+  network.stub('POST', EXPO_PUSH_ENDPOINT, async (request) => {
+    const batch = (await request.json()) as ExpoPushMessage[]
+    const tokens = batch.map((message) => message.to)
+    requests.push([...tokens])
+    const answered = answer(tokens)
+    if (answered !== 'ok') return answered
+    delivered.push(...tokens)
+    return Response.json({ data: batch.map(() => ({ status: 'ok', id: crypto.randomUUID() })) })
+  })
+  return { requests, delivered: () => [...delivered] }
+}
+
+/** Expo's 400 for a request that mixes projects, carrying `details` as given. */
+function mixedRefusal(details: unknown): Response {
+  return Response.json(
+    { errors: [{ code: 'PUSH_TOO_MANY_EXPERIENCE_IDS', message: 'Mixed projects', details }] },
+    { status: 400 },
+  )
+}
+
+/** Runs `work` with `console.error` quiet, and answers every line it logged. */
+async function loggedWhile(work: () => Promise<void>): Promise<string[]> {
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    await work()
+    return logged.mock.calls.map((call) => call.map(String).join(' '))
+  } finally {
+    logged.mockRestore()
+  }
+}
 
 describe('who stops getting pushes', () => {
   it('a person who left the church, on no team any more', async () => {

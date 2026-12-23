@@ -40,8 +40,19 @@ const CODE_CHALLENGE = /^[A-Za-z0-9_-]{43}$/
 /** A state or a nonce: 16 to 128 unreserved URL characters. */
 const OPAQUE_VALUE = /^[A-Za-z0-9._~-]{16,128}$/
 
+/**
+ * Closes the sockets of a church's pending evictions, never throwing: `closeLostSockets` in
+ * `roster-sync.ts`, handed in by the Worker, since this module loads under Node too, for the app's
+ * tests and the test config, where the channel object's module does not.
+ */
+export type CloseLostSockets = (churchId: string) => Promise<void>
+
 /** Answers a sign-in route, or null when the request is for no sign-in route. */
-export async function signInRoute(request: Request, env: Env): Promise<Response | null> {
+export async function signInRoute(
+  request: Request,
+  env: Env,
+  closeLost: CloseLostSockets,
+): Promise<Response | null> {
   const url = new URL(request.url)
   switch (url.pathname) {
     case '/auth/start':
@@ -53,7 +64,9 @@ export async function signInRoute(request: Request, env: Env): Promise<Response 
     case '/auth/connect/start':
       return request.method === 'GET' ? start(url, env, CHURCH_CONNECT_SCOPE) : methodNotAllowed()
     case '/auth/connect':
-      return request.method === 'POST' ? connectChurch(request, url, env) : methodNotAllowed()
+      return request.method === 'POST'
+        ? connectChurch(request, url, env, closeLost)
+        : methodNotAllowed()
     default:
       return null
   }
@@ -160,7 +173,12 @@ async function session(request: Request, url: URL, env: Env): Promise<Response> 
  * Planning Center tokens are dropped here, once the administrator check has read with the access
  * token. A failed alert keeps the new admin, and is logged without who anyone is.
  */
-async function connectChurch(request: Request, url: URL, env: Env): Promise<Response> {
+async function connectChurch(
+  request: Request,
+  url: URL,
+  env: Env,
+  closeLost: CloseLostSockets,
+): Promise<Response> {
   const body = await readCodeRequest(request)
   if (body === null) return refuseConnect('sign-in-failed', 400)
 
@@ -184,6 +202,9 @@ async function connectChurch(request: Request, url: URL, env: Env): Promise<Resp
     tokenHash,
   )
   if (connected.outcome === 'not-eligible') return refuseConnect('not-eligible', 403)
+  // A person who left and returns by connecting had their sessions ended, and any socket of theirs
+  // still waiting for its eviction closes now.
+  await closeLost(churchId)
   if (connected.outcome === 'added') {
     try {
       await sendPushes(
