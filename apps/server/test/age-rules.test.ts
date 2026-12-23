@@ -256,7 +256,7 @@ describe('a Planning Center birthdate before 1900', () => {
   })
 
   it('is cleared from file by the next sync, for an admin on no team and in no Group too', async () => {
-    const { churchId } = await connectedChurch([
+    const { planningCenter, churchId } = await connectedChurch([
       { id: '21', name: 'Worship', members: [ada, early], leaders: [ada] },
     ])
     await seedChurch({
@@ -267,6 +267,7 @@ describe('a Planning Center birthdate before 1900', () => {
       ],
       channels: [],
     })
+    planningCenter.holdProfile('oli', 'active')
 
     await runScheduled()
 

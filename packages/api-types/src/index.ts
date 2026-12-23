@@ -637,12 +637,14 @@ export interface EmailSignInRefusal {
 }
 
 /**
- * Why connecting a church (`POST /auth/connect`, which names its first admin) was refused: the
- * person is not a Planning Center organization administrator, the church already has an admin,
- * or the sign-in itself failed and can be tried again.
+ * Why connecting a church (`POST /auth/connect`, which adds the person as an admin) was refused:
+ * the person is not a Planning Center organization administrator (`not-administrator`), the age
+ * rule keeps them out of Phon (`not-eligible`), or the sign-in itself failed and can be tried
+ * again. `already-connected` is what a server from before admin recovery answered once the church
+ * had an admin; the app still reads it, and no server sends it now.
  */
 export interface ChurchConnectRefusal {
-  problem: 'not-administrator' | 'already-connected' | 'sign-in-failed'
+  problem: 'not-administrator' | 'not-eligible' | 'already-connected' | 'sign-in-failed'
 }
 
 /**

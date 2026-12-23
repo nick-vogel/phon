@@ -49,6 +49,12 @@ export interface BirthdateRequestPushData {
   birthdateRequestFor: string
 }
 
+/** What a new admin's push carries for the app: the person who became an admin. */
+export interface NewAdminPushData {
+  type: 'new-admin'
+  personId: string
+}
+
 /** What a report's push carries for the app: the report, and the message it is about. */
 export interface ReportPushData {
   type: 'report'
@@ -157,6 +163,30 @@ export function reportPushMessages(
       channelId: report.channelId,
       messageId: report.messageId,
     },
+    sound: 'default',
+    priority: 'high',
+    interruptionLevel: 'active',
+    channelId: ANDROID_MESSAGES_CHANNEL,
+    badge: device.badge,
+  }))
+}
+
+/**
+ * One Expo push message per device of an admin from before, telling them a Planning Center
+ * administrator connected the church and so became an admin beside them. It names the new admin,
+ * so every admin can see who can now read the church's chats. It is not a channel message, so it
+ * alerts as an ordinary message alert does.
+ */
+export function newAdminPushes(
+  name: string,
+  personId: string,
+  devices: BadgedDevice[],
+): ExpoPushMessage<NewAdminPushData>[] {
+  return devices.map((device) => ({
+    to: device.token,
+    title: 'New admin',
+    body: `${name} is now an admin. They connected your church to Phon as a Planning Center administrator.`,
+    data: { type: 'new-admin', personId },
     sound: 'default',
     priority: 'high',
     interruptionLevel: 'active',

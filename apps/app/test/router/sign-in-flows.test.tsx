@@ -91,6 +91,17 @@ test('a connect for a church that already has an admin says to ask one of its ad
   ).toBeOnTheScreen()
 })
 
+test('a connect the age rule refuses says Phon cannot add the person, not to try again', async () => {
+  answerServer('POST', '/auth/connect', { status: 403, body: { problem: 'not-eligible' } })
+  planningCenterAnswers('approve')
+  await startApp({ initialUrl: '/sign-in' })
+
+  await fireEvent.press(await screen.findByRole('button', { name: 'Connect your church' }))
+
+  expect(await screen.findByText(/Phon cannot add you/)).toBeOnTheScreen()
+  expect(screen.queryByText(/Please try again/)).not.toBeOnTheScreen()
+})
+
 test('the screen reader is handed the sign-in screen outcome when it appears', async () => {
   planningCenterAnswers('approve')
   answerServer('POST', '/auth/connect', { status: 403, body: { problem: 'not-administrator' } })

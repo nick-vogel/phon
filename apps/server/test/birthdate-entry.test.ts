@@ -1,4 +1,5 @@
 import { exports } from 'cloudflare:workers'
+import type { Member } from '@phon/api-types'
 import { describe, expect, it } from 'vitest'
 import {
   approveBirthdate,
@@ -274,6 +275,20 @@ describe('a birthdate a person enters that makes them under 13', () => {
     await runScheduled()
 
     expect((await asMember(churchId, 'ned', '/me')).status).toBe(404)
+  })
+
+  it('takes away a chat admin role with the person, so a corrected adult birthdate brings them back as a member', async () => {
+    const { services, churchId } = await syncedChurch()
+    expect((await setRole(churchId, 'ada', 'ned', 'chat-admin')).status).toBe(204)
+    expect((await enterBirthdate(churchId, 'ned', birthdateFor(10))).status).toBe(200)
+    expect((await asMember(churchId, 'ned', '/me')).status).toBe(404)
+
+    services.setBirthdate('ned', birthdateFor(30))
+    await runScheduled()
+
+    const me = await asMember(churchId, 'ned', '/me')
+    expect(me.status).toBe(200)
+    expect(((await me.json()) as Member).role).toBe('member')
   })
 
   it('leaves each small group as it was for its adults: a minor never counted toward its three', async () => {
@@ -571,6 +586,7 @@ describe('when Planning Center already holds a birthdate before a write', () => 
       extra: [{ personId: 'oli', name: 'Oli Reyes', role: 'chat-admin' }],
       held: { oli: '1980-05-02' },
     })
+    const syncReads = people.reads().length
     expect((await listChannels(churchId, 'oli')).channels.some((c) => c.id === 'general')).toBe(
       false,
     )
@@ -578,7 +594,7 @@ describe('when Planning Center already holds a birthdate before a write', () => 
     const response = await enterBirthdate(churchId, 'oli', birthdateFor(16))
 
     expect(response.status).toBe(409)
-    expect(people.reads()).toEqual([
+    expect(people.reads().slice(syncReads)).toEqual([
       { personId: 'oli', authorization: `Bearer ${planningCenter.accessTokenOf('sync')}` },
     ])
     expect(people.writes()).toEqual([])
@@ -638,12 +654,13 @@ describe('when Planning Center already holds a birthdate before a write', () => 
       extra: [{ personId: 'oli', name: 'Oli Reyes', role: 'chat-admin' }],
       held: { oli: '1980-05-02', ned: birthdateFor(10) },
     })
+    const syncReads = people.reads().length
     const nedSocket = await openSocket(churchId, 'ned', 'team-31')
 
     expect((await enterBirthdate(churchId, 'oli', birthdateFor(30))).status).toBe(409)
     expect((await enterBirthdate(churchId, 'ned', birthdateFor(30))).status).toBe(409)
 
-    expect(people.reads()).toEqual([
+    expect(people.reads().slice(syncReads)).toEqual([
       { personId: 'oli', authorization: `Bearer ${planningCenter.accessTokenOf('sync')}` },
       { personId: 'ned', authorization: `Bearer ${planningCenter.accessTokenOf('sync')}` },
     ])
@@ -773,6 +790,7 @@ describe('when Planning Center already holds a birthdate before a write', () => 
       extra: [{ personId: 'oli', name: 'Oli Reyes', role: 'chat-admin' }],
       held: { ned: '1899-12-31', oli: '1015-06-12' },
     })
+    const syncReads = people.reads().length
     const minorDate = birthdateFor(16)
     const adultDate = birthdateFor(32)
 
@@ -780,7 +798,12 @@ describe('when Planning Center already holds a birthdate before a write', () => 
     expect((await enterBirthdate(churchId, 'oli', adultDate)).status).toBe(200)
     expect((await approveBirthdate(churchId, 'ada', 'oli')).status).toBe(204)
 
-    expect(people.reads().map((read) => read.personId)).toEqual(['ned', 'oli', 'oli'])
+    expect(
+      people
+        .reads()
+        .slice(syncReads)
+        .map((read) => read.personId),
+    ).toEqual(['ned', 'oli', 'oli'])
     expect(people.writes().map((write) => [write.personId, write.birthdate])).toEqual([
       ['ned', minorDate],
       ['oli', adultDate],

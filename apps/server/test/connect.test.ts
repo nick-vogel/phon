@@ -1,9 +1,10 @@
 import { env } from 'cloudflare:workers'
 import type { ChurchList, Member, SignInSession } from '@phon/api-types'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { REGISTRY_NAME } from '../src/church-registry.ts'
-import { seedChurch } from './support/church.ts'
+import { enterBirthdate, registerDevice, seedChurch } from './support/church.ts'
 import { fetchDeployed, runScheduled } from './support/deployed.ts'
+import { EXPO_PUSH_ENDPOINT, fakeExpoPush, tokenOf } from './support/expo-push.ts'
 import {
   asSession,
   connectChurch,
@@ -13,6 +14,7 @@ import {
   signIn,
 } from './support/flows.ts'
 import { network } from './support/network.ts'
+import { birthdateFor, fakePeople } from './support/people.ts'
 import {
   fakePlanningCenter,
   newOrganizationId,
@@ -517,37 +519,6 @@ describe('connecting a church, which names its first admin', () => {
     expect(JSON.parse(later.sessionBody)).toEqual({ problem: 'not-known' })
   })
 
-  it('refuses a second administrator once the church has an admin, and changes no role', async () => {
-    const planningCenter = fakePlanningCenter()
-    const organizationId = newOrganizationId()
-    await seedChurch({
-      churchId: pcoChurchId(organizationId),
-      people: [{ personId: 'ben', name: 'Ben Okafor' }],
-      channels: [],
-    })
-    await connectChurch(planningCenter, { organizationId, personId: 'ana', administrator: true })
-
-    const second = await connectChurch(planningCenter, {
-      organizationId,
-      personId: 'ben',
-      administrator: true,
-    })
-    const stranger = await connectChurch(planningCenter, {
-      organizationId,
-      personId: 'eve',
-      administrator: true,
-    })
-
-    expect(second.session.status).toBe(409)
-    expect(JSON.parse(second.sessionBody)).toEqual({ problem: 'already-connected' })
-    expect(stranger.session.status).toBe(409)
-    const benSignIn = await signIn(planningCenter, { organizationId, personId: 'ben' })
-    const { token } = JSON.parse(benSignIn.sessionBody) as SignInSession
-    expect((await meWith(token)).role).toBe('member')
-    const eveSignIn = await signIn(planningCenter, { organizationId, personId: 'eve' })
-    expect(eveSignIn.session.status).toBe(403)
-  })
-
   it('never makes anyone an admin of another church', async () => {
     const planningCenter = fakePlanningCenter()
     const a = newOrganizationId()
@@ -614,5 +585,255 @@ describe('connecting a church, which names its first admin', () => {
 
   it('answers 405 for a method other than POST', async () => {
     expect((await fetchDeployed('/auth/connect')).status).toBe(405)
+  })
+})
+
+/**
+ * A church whose first admin is Ana, connected through "Connect your church", with Ben and Cy known
+ * to it as members and everyone's device registered: Ana's, Ben's and Cy's.
+ */
+async function churchWithAdmin() {
+  const planningCenter = fakePlanningCenter()
+  const organizationId = newOrganizationId()
+  const churchId = pcoChurchId(organizationId)
+  await seedChurch({
+    churchId,
+    people: [
+      { personId: 'ben', name: 'Ben Okafor' },
+      { personId: 'cy', name: 'Cy Park' },
+    ],
+    channels: [],
+  })
+  const ana = await connectChurch(planningCenter, {
+    organizationId,
+    personId: 'ana',
+    administrator: true,
+    claims: { name: 'Ana Ortiz' },
+  })
+  expect(ana.session.status).toBe(200)
+  const anaToken = (JSON.parse(ana.sessionBody) as SignInSession).token
+  for (const personId of ['ana', 'ben', 'cy']) {
+    expect((await registerDevice(churchId, personId, tokenOf(personId))).status).toBe(204)
+  }
+  return { planningCenter, organizationId, churchId, anaToken }
+}
+
+/** A person's role, through a fresh Planning Center sign-in, or the sign-in's status when refused. */
+async function roleOf(
+  planningCenter: ReturnType<typeof fakePlanningCenter>,
+  organizationId: number,
+  personId: string,
+): Promise<Member['role'] | number> {
+  const run = await signIn(planningCenter, { organizationId, personId })
+  if (run.session.status !== 200) return run.session.status
+  return (await meWith((JSON.parse(run.sessionBody) as SignInSession).token)).role
+}
+
+describe('connecting a church that already has an admin', () => {
+  it('adds a Planning Center administrator as another admin, keeps the admin there, and alerts her by name', async () => {
+    const expo = fakeExpoPush()
+    const { planningCenter, organizationId, anaToken } = await churchWithAdmin()
+
+    const ben = await connectChurch(planningCenter, {
+      organizationId,
+      personId: 'ben',
+      administrator: true,
+      claims: { name: 'B. Okafor' },
+    })
+
+    expect(ben.session.status).toBe(200)
+    const benToken = (JSON.parse(ben.sessionBody) as SignInSession).token
+    expect(await meWith(benToken)).toMatchObject({ name: 'Ben Okafor', role: 'admin' })
+    expect(await meWith(anaToken)).toMatchObject({ role: 'admin' })
+    const pushes = expo.pushes()
+    expect(pushes.map((push) => push.to)).toEqual([tokenOf('ana')])
+    expect(pushes[0]?.body).toContain('Ben Okafor')
+    expect(pushes[0]?.data).toEqual({ type: 'new-admin', personId: 'ben' })
+  })
+
+  it('alerts every admin from before the connect, and no one else, when there are several', async () => {
+    const expo = fakeExpoPush()
+    const { planningCenter, organizationId, anaToken } = await churchWithAdmin()
+    const made = await asSession(anaToken, '/people/cy/role', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ role: 'admin' }),
+    })
+    expect(made.status).toBe(204)
+
+    const eve = await connectChurch(planningCenter, {
+      organizationId,
+      personId: 'eve',
+      administrator: true,
+      claims: { name: 'Eve Lindqvist' },
+    })
+
+    expect(eve.session.status).toBe(200)
+    expect(await roleOf(planningCenter, organizationId, 'eve')).toBe('admin')
+    expect(await roleOf(planningCenter, organizationId, 'ana')).toBe('admin')
+    expect(await roleOf(planningCenter, organizationId, 'cy')).toBe('admin')
+    expect(await roleOf(planningCenter, organizationId, 'ben')).toBe('member')
+    const pushes = expo.pushes()
+    expect(pushes.map((push) => push.to).sort()).toEqual([tokenOf('ana'), tokenOf('cy')])
+    for (const push of pushes) expect(push.body).toContain('Eve Lindqvist')
+  })
+
+  it('refuses a person who is not a Planning Center administrator: no role, no session, no alert', async () => {
+    const expo = fakeExpoPush()
+    const { planningCenter, organizationId } = await churchWithAdmin()
+
+    const ben = await connectChurch(planningCenter, {
+      organizationId,
+      personId: 'ben',
+      administrator: false,
+    })
+
+    expect(ben.session.status).toBe(403)
+    expect(JSON.parse(ben.sessionBody)).toEqual({ problem: 'not-administrator' })
+    expect(await roleOf(planningCenter, organizationId, 'ben')).toBe('member')
+    expect(expo.pushes()).toEqual([])
+  })
+
+  it('signs a current admin who connects again in, and changes and alerts nothing', async () => {
+    const expo = fakeExpoPush()
+    const { planningCenter, organizationId, anaToken } = await churchWithAdmin()
+    await asSession(anaToken, '/people/cy/role', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ role: 'admin' }),
+    })
+
+    const again = await connectChurch(planningCenter, {
+      organizationId,
+      personId: 'ana',
+      administrator: true,
+      claims: { name: 'Someone Else' },
+    })
+
+    expect(again.session.status).toBe(200)
+    const token = (JSON.parse(again.sessionBody) as SignInSession).token
+    expect(await meWith(token)).toMatchObject({ name: 'Ana Ortiz', role: 'admin' })
+    expect(await roleOf(planningCenter, organizationId, 'ben')).toBe('member')
+    expect(expo.pushes()).toEqual([])
+  })
+
+  it('keeps the new admin when the alert fails, and logs no name or person ID', async () => {
+    network.stub('POST', EXPO_PUSH_ENDPOINT, () => {
+      throw new TypeError('Network connection lost')
+    })
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const { planningCenter, organizationId } = await churchWithAdmin()
+
+      const ben = await connectChurch(planningCenter, {
+        organizationId,
+        personId: 'ben',
+        administrator: true,
+      })
+
+      expect(ben.session.status).toBe(200)
+      expect(await roleOf(planningCenter, organizationId, 'ben')).toBe('admin')
+      const lines = logged.mock.calls.map((call) => call.map(String).join(' '))
+      expect(lines.length).toBeGreaterThan(0)
+      for (const line of lines) {
+        expect(line).not.toMatch(/ben|Ben Okafor|ana|Ana Ortiz/)
+      }
+    } finally {
+      logged.mockRestore()
+    }
+  })
+})
+
+describe('connecting a church and the age rule', () => {
+  it('refuses a person Planning Center People marks as a child or holds a birthdate under 13 for, and changes nothing', async () => {
+    const expo = fakeExpoPush()
+    const { planningCenter, organizationId } = await churchWithAdmin()
+
+    const child = await connectChurch(planningCenter, {
+      organizationId,
+      personId: 'ben',
+      administrator: true,
+      child: true,
+    })
+    const young = await connectChurch(planningCenter, {
+      organizationId,
+      personId: 'cy',
+      administrator: true,
+      birthdate: birthdateFor(12),
+    })
+
+    for (const run of [child, young]) {
+      expect(run.session.status).toBe(403)
+      expect(JSON.parse(run.sessionBody)).toEqual({ problem: 'not-eligible' })
+    }
+    expect(await roleOf(planningCenter, organizationId, 'ben')).toBe('member')
+    expect(await roleOf(planningCenter, organizationId, 'cy')).toBe('member')
+    expect(expo.pushes()).toEqual([])
+  })
+
+  it('refuses a person the age rule took out of Phon, even once Planning Center says otherwise', async () => {
+    const planningCenter = fakePlanningCenter()
+    const organizationId = newOrganizationId()
+    const churchId = pcoChurchId(organizationId)
+    const dot = { id: 'dot', name: 'Dot Mensah', birthdate: null }
+    const services = fakeServices(planningCenter, {
+      syncPersonId: 'sync',
+      teams: [{ id: '21', name: 'Welcome', members: [dot], leaders: [] }],
+    })
+    fakePeople(planningCenter, {
+      syncPersonId: 'sync',
+      personIds: ['dot'],
+      onBirthdate: (personId, birthdate) => services.setBirthdate(personId, birthdate),
+    })
+    await connectSyncAccount(planningCenter, {
+      organizationId,
+      personId: 'sync',
+      administrator: true,
+    })
+    await runScheduled()
+    expect((await enterBirthdate(churchId, 'dot', birthdateFor(11))).status).toBe(200)
+    expect(await roleOf(planningCenter, organizationId, 'dot')).toBe(403)
+
+    const run = await connectChurch(planningCenter, {
+      organizationId,
+      personId: 'dot',
+      administrator: true,
+      birthdate: birthdateFor(30),
+    })
+
+    expect(run.session.status).toBe(403)
+    expect(JSON.parse(run.sessionBody)).toEqual({ problem: 'not-eligible' })
+    expect(await roleOf(planningCenter, organizationId, 'dot')).toBe(403)
+  })
+
+  it('adds a 15-year-old administrator as an admin who still cannot read a private channel', async () => {
+    const planningCenter = fakePlanningCenter()
+    const organizationId = newOrganizationId()
+    const churchId = pcoChurchId(organizationId)
+    await seedChurch({
+      churchId,
+      people: [
+        { personId: 'ana', name: 'Ana Ortiz', role: 'admin' },
+        { personId: 'ben', name: 'Ben Okafor' },
+        { personId: 'cy', name: 'Cy Park' },
+        { personId: 'tia', name: 'Tia Brandt', birthdate: birthdateFor(15) },
+      ],
+      channels: [
+        { channelId: 'staff', name: 'Staff', kind: 'private', members: ['ana', 'ben', 'cy'] },
+      ],
+    })
+    fakeExpoPush()
+
+    const run = await connectChurch(planningCenter, {
+      organizationId,
+      personId: 'tia',
+      administrator: true,
+      birthdate: birthdateFor(15),
+    })
+
+    expect(run.session.status).toBe(200)
+    const token = (JSON.parse(run.sessionBody) as SignInSession).token
+    expect(await meWith(token)).toMatchObject({ role: 'admin' })
+    expect((await asSession(token, '/channels/staff/messages')).status).toBe(404)
   })
 })

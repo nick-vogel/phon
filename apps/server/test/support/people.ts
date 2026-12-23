@@ -174,7 +174,11 @@ export function fakePeople(
         data: {
           type: 'Person',
           id: personId,
-          attributes: { birthdate: birthdates.get(personId) ?? null },
+          attributes: {
+            birthdate: birthdates.get(personId) ?? null,
+            status: 'active',
+            inactivated_at: null,
+          },
         },
       })
     })

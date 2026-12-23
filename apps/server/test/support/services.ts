@@ -65,6 +65,10 @@ export function fakeServices(
   }
 
   const answer = api.answer
+  // Everyone on a Services team has a People profile.
+  for (const person of teams.flatMap((candidate) => [...candidate.members, ...candidate.leaders])) {
+    planningCenter.ensureProfile(person.id)
+  }
 
   network.stubPath('GET', `${SERVICES}/teams`, (request) =>
     answer(request, () =>
@@ -112,11 +116,13 @@ export function fakeServices(
     /** Puts a person on a team. */
     addMember(teamId: string, person: FakeServicesPerson): void {
       team(teamId).members.push(person)
+      planningCenter.ensureProfile(person.id)
     },
 
     /** Replaces a team's leaders. */
     setLeaders(teamId: string, leaders: FakeServicesPerson[]): void {
       team(teamId).leaders = leaders
+      for (const leader of leaders) planningCenter.ensureProfile(leader.id)
     },
 
     /**
