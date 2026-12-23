@@ -49,7 +49,6 @@ export function storeSession(token: string): void {
 
 jest.mock('../../src/push', () => ({
   keepRegisteredForPush: () => () => {},
-  registerForPush: async () => {},
   registeredPushToken: async () => null,
   subscribePushReceived: () => () => {},
   setAppBadgeCount: async () => false,

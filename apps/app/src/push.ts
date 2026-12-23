@@ -46,35 +46,55 @@ export function registeredPushToken(): Promise<string | null> {
 /**
  * Registers this device for the signed-in person's alerts: makes the Android channels, asks for
  * permission for alerts, sounds and the icon's badge when it has not been answered, gets the Expo
- * push token and sends it to the server. The server decides who is alerted for what. Every failure is dropped: the next launch, or the
- * next token change, tries again.
+ * push token for the device token and sends it to the server. The server decides who is alerted
+ * for what. With no device token given it asks the phone for one. Answers the device token it
+ * registered, or null when it registered none. Every failure is dropped: the next launch, or the
+ * next token event, tries again.
  */
-export async function registerForPush(): Promise<void> {
+async function registerForPush(
+  isRegistered: (deviceToken: Notifications.DevicePushToken) => boolean,
+  isStopped: () => boolean,
+  given?: Notifications.DevicePushToken,
+): Promise<Notifications.DevicePushToken | null> {
   try {
+    if (isStopped()) return null
     if (Platform.OS === 'android') {
       await Notifications.setNotificationChannelAsync(MESSAGES_CHANNEL, {
         name: 'Messages',
         importance: Notifications.AndroidImportance.HIGH,
       })
+      if (isStopped()) return null
       await Notifications.setNotificationChannelAsync(URGENT_CHANNEL, {
         name: URGENT_CHANNEL_NAME,
         importance: Notifications.AndroidImportance.MAX,
         bypassDnd: true,
       })
+      if (isStopped()) return null
     }
     let permission = await Notifications.getPermissionsAsync()
+    if (isStopped()) return null
     if (!permission.granted && permission.canAskAgain) {
       permission = await Notifications.requestPermissionsAsync(NOTIFICATION_PERMISSIONS)
+      if (isStopped()) return null
     }
-    if (!permission.granted) return
+    if (!permission.granted) return null
 
     const projectId = easProjectId()
-    if (projectId === null) return
-    const token = await Notifications.getExpoPushTokenAsync({ projectId })
+    if (projectId === null) return null
+    // Asking the phone for its token makes it send the token event too, so the event's own token
+    // is passed on rather than asked for again (the library's `PushTokenListener` warns of the
+    // loop).
+    const devicePushToken = given ?? (await Notifications.getDevicePushTokenAsync())
+    if (isStopped() || isRegistered(devicePushToken)) return null
+    const token = await Notifications.getExpoPushTokenAsync({ projectId, devicePushToken })
+    if (isStopped()) return null
     await pushToken.remember(token.data)
+    if (isStopped()) return null
     await registerDevice(token.data)
+    return isStopped() ? null : devicePushToken
   } catch {
-    // Expo's servers or Phon's could not be reached; the next launch tries again.
+    // Expo's servers or Phon's could not be reached; the next launch, or token event, tries again.
+    return null
   }
 }
 
@@ -82,13 +102,38 @@ export async function registerForPush(): Promise<void> {
  * Registers this device now and again whenever its push token changes, for as long as the
  * session lasts. Answers the stop, for when the session ends. The stop keeps the token: it is the
  * phone's, and the next session's sign-out needs it.
+ *
+ * One registration runs at a time, in the order they were asked for, so the token kept and sent
+ * last is the newest. A device token this session has already registered is not sent again: the
+ * phone sends the token event after every time it is asked for the token, the library's own
+ * auto-registration included. A failed registration registers nothing, so the next token event
+ * tries again.
  */
 export function keepRegisteredForPush(): () => void {
-  void registerForPush()
-  const subscription = Notifications.addPushTokenListener(() => {
-    void registerForPush()
+  let stopped = false
+  const isStopped = () => stopped
+  let registered: Notifications.DevicePushToken | null = null
+  // The library builds the event's token and the phone's answer as objects with their keys in
+  // different orders, so they are compared field by field.
+  const isRegistered = (deviceToken: Notifications.DevicePushToken) =>
+    registered !== null &&
+    deviceToken.type === registered.type &&
+    deviceToken.data === registered.data
+  let queue: Promise<void> = Promise.resolve()
+  const register = (given?: Notifications.DevicePushToken) => {
+    if (stopped) return
+    queue = queue.then(async () => {
+      if (stopped) return
+      const done = await registerForPush(isRegistered, isStopped, given)
+      if (!stopped && done !== null) registered = done
+    })
+  }
+  register()
+  const subscription = Notifications.addPushTokenListener((deviceToken) => {
+    register(deviceToken)
   })
   return () => {
+    stopped = true
     subscription.remove()
   }
 }
