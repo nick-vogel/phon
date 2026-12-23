@@ -1869,8 +1869,8 @@ export class ChurchDirectory extends DurableObject<Env> {
 
   /**
    * Applies a whole synced roster in one transaction: people added, renamed, marked as on a team or
-   * not, or marked as left when they are on no team and in no synced Group (and back when they
-   * return), except that an admin or chat admin on no team and in no Group stays, and anyone the
+   * not, or marked as left, as a member whatever role they held, when they are on no team and in no
+   * synced Group (and back, still a member, when they return), except that an admin or chat admin on no team and in no Group stays, and anyone the
    * age rule dropped or whose People profile is inactive or gone (`departed`) leaves whatever their
    * role. Every admin and chat admin counts as serving whether or not they are on a team or in a
    * Group (`countsAsServing`); each roster person's
