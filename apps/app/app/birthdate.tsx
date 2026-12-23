@@ -1,7 +1,13 @@
 import type { BirthdateStatus } from '@phon/api-types'
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native'
-import { getBirthdate, ServerError, setBirthdate } from '../src/api/client'
+import {
+  channelsChanged,
+  forgetMe,
+  getBirthdate,
+  ServerError,
+  setBirthdate,
+} from '../src/api/client'
 import { clearSession } from '../src/api/session'
 import type { ThemeTokens } from '../src/theme/theme'
 import { useTheme } from '../src/theme/use-theme'
@@ -65,6 +71,15 @@ export default function BirthdateScreen() {
       setLoad({ state: 'loaded', status: await setBirthdate(birthdate) })
     } catch (error) {
       setNotice(describeSave(error))
+      if (error instanceof ServerError && error.problem === 'conflict') {
+        try {
+          setLoad({ state: 'loaded', status: await getBirthdate() })
+          forgetMe()
+          channelsChanged()
+        } catch {
+          // Leave the conflict notice on screen if reloading fails, or let a 401 clear the session.
+        }
+      }
     } finally {
       setSaving(false)
     }
@@ -119,6 +134,7 @@ export default function BirthdateScreen() {
         <SectionFooter
           text={'If it is wrong, an admin at your church can change it in Planning Center.'}
         />
+        {notice !== null && <SectionFooter live text={notice} />}
       </View>,
     )
   }

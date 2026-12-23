@@ -1,4 +1,4 @@
-import { ageGroup, EARLIEST_BIRTHDATE, isCalendarDate, utcToday } from './age.ts'
+import { ageGroup, planningCenterBirthdate, utcToday } from './age.ts'
 import { syncedAvatar } from './avatar.ts'
 import { channelObjectName } from './channel.ts'
 import type { SyncedRoster } from './church-directory.ts'
@@ -428,6 +428,5 @@ function photoOf(person: Resource, attribute: 'photo_url' | 'avatar'): string | 
  * one before `EARLIEST_BIRTHDATE`. A date in the future is kept: the age rule counts it as under 13.
  */
 function birthdateOf(person: Resource): string | null {
-  const birthdate = person.attributes?.birthdate
-  return isCalendarDate(birthdate) && birthdate >= EARLIEST_BIRTHDATE ? birthdate : null
+  return planningCenterBirthdate(person.attributes?.birthdate)
 }

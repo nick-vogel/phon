@@ -1,0 +1,89 @@
+import { fireEvent, screen } from 'expo-router/testing-library'
+import { saveSession } from '../../src/api/session'
+import { markUrgentSetupSeen } from '../../src/urgent-setup'
+import { answerServer } from './fakes'
+import { startApp } from './start-app'
+import { findSignInButton } from './steps'
+
+// What these tests cannot observe, and the Simulator walk that covers them: see `startApp`.
+
+async function signInReady() {
+  await saveSession('test-session')
+  await markUrgentSetupSeen()
+  answerServer('GET', '/me/oversight-notice', { status: 200, body: { seen: true } })
+}
+
+test('on a 409 conflict, the birthdate screen reloads the date on file and shows the conflict notice', async () => {
+  await signInReady()
+  answerServer('GET', '/me/birthdate', {
+    status: 200,
+    body: { birthdate: null, pendingBirthdate: null, ageGroup: 'minor' },
+  })
+  answerServer('PUT', '/me/birthdate', { status: 409 })
+
+  await startApp({ initialUrl: '/birthdate' })
+  await screen.findByRole('header', { name: 'Your birthdate' })
+
+  await fireEvent.changeText(screen.getByLabelText('Month'), '06')
+  await fireEvent.changeText(screen.getByLabelText('Day'), '15')
+  await fireEvent.changeText(screen.getByLabelText('Year'), '2010')
+  answerServer('GET', '/me/birthdate', {
+    status: 200,
+    body: { birthdate: '1980-05-02', pendingBirthdate: null, ageGroup: 'adult' },
+  })
+  await fireEvent.press(screen.getByRole('button', { name: 'Save' }))
+
+  expect(await screen.findByText('May 2, 1980')).toBeOnTheScreen()
+  expect(screen.getByText('Your church already has a birthdate for you.')).toBeOnTheScreen()
+  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+})
+
+test('on a 409 conflict whose stored date ended the session, the birthdate screen signs out', async () => {
+  await signInReady()
+  answerServer('GET', '/me/birthdate', {
+    status: 200,
+    body: { birthdate: null, pendingBirthdate: null, ageGroup: 'minor' },
+  })
+  answerServer('PUT', '/me/birthdate', { status: 409 })
+
+  await startApp({ initialUrl: '/birthdate' })
+  await screen.findByRole('header', { name: 'Your birthdate' })
+
+  await fireEvent.changeText(screen.getByLabelText('Month'), '06')
+  await fireEvent.changeText(screen.getByLabelText('Day'), '15')
+  await fireEvent.changeText(screen.getByLabelText('Year'), '2010')
+  answerServer('GET', '/me/birthdate', { status: 401 })
+  await fireEvent.press(screen.getByRole('button', { name: 'Save' }))
+
+  expect(await findSignInButton()).toBeOnTheScreen()
+})
+
+test('on a 409 conflict during approval, the admin sees Planning Center already holds a birthdate and the dropped request disappears', async () => {
+  await signInReady()
+  answerServer('GET', '/birthdate-requests', {
+    status: 200,
+    body: {
+      requests: [
+        {
+          personId: 'oli',
+          name: 'Oli Reyes',
+          birthdate: '1999-05-05',
+          requestedAt: '2026-12-23T10:00:00Z',
+        },
+      ],
+    },
+  })
+  answerServer('POST', '/birthdate-requests/oli/approval', { status: 409 })
+
+  await startApp({ initialUrl: '/birthdate-requests' })
+  const approve = await screen.findByLabelText("Approve Oli Reyes's birthdate")
+
+  answerServer('GET', '/birthdate-requests', { status: 200, body: { requests: [] } })
+  await fireEvent.press(approve)
+
+  expect(
+    await screen.findByText('Planning Center already has a birthdate for Oli Reyes.'),
+  ).toBeOnTheScreen()
+  expect(screen.getByText('No birthdates are waiting for approval.')).toBeOnTheScreen()
+  expect(screen.queryByText('Oli Reyes')).toBeNull()
+})

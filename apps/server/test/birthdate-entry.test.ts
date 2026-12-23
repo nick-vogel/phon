@@ -52,13 +52,21 @@ const EVERYONE = ['ada', 'gil', 'lou', 'kai', 'ned', 'pia', 'max']
  * admins through the test seed under the same church ID, synced once, and every person's device
  * registered. A birthdate the fake People API takes shows in Services from the next sync.
  */
-async function syncedChurch(options: FakePlanningCenterOptions = {}) {
-  const planningCenter = fakePlanningCenter(options)
+async function syncedChurch(
+  options: FakePlanningCenterOptions & {
+    extra?: Array<{ personId: string; name: string; role?: 'admin' | 'chat-admin' }>
+    held?: Record<string, string | null>
+  } = {},
+) {
+  const { extra = [], held, ...pcoOptions } = options
+  const planningCenter = fakePlanningCenter(pcoOptions)
   const organizationId = newOrganizationId()
   const services = fakeServices(planningCenter, { syncPersonId: 'sync', teams: TEAMS })
+  const personIds = [...EVERYONE, ...extra.map((person) => person.personId)]
   const people = fakePeople(planningCenter, {
     syncPersonId: 'sync',
-    personIds: EVERYONE,
+    personIds,
+    ...(held === undefined ? {} : { held }),
     onBirthdate: (personId, birthdate) => services.setBirthdate(personId, birthdate),
   })
   const connect = await connectSyncAccount(planningCenter, {
@@ -73,11 +81,12 @@ async function syncedChurch(options: FakePlanningCenterOptions = {}) {
     people: [
       { personId: 'ada', name: 'Ada Brandt', role: 'admin' },
       { personId: 'gil', name: 'Gil Sato', role: 'admin' },
+      ...extra.map((person) => ({ ...person, birthdate: null })),
     ],
     channels: [],
   })
   await runScheduled()
-  for (const personId of EVERYONE) {
+  for (const personId of personIds) {
     expect((await registerDevice(churchId, personId, tokenOf(personId))).status).toBe(204)
   }
   return { planningCenter, services, people, churchId }
@@ -106,8 +115,16 @@ describe('a birthdate a person enters that makes them 13 to 17', () => {
       body: { birthdate, pendingBirthdate: null, ageGroup: 'minor' },
     })
     const calls = peopleCalls()
-    expect(calls).toHaveLength(1)
+    expect(calls).toHaveLength(2)
     expect(calls[0]).toMatchObject({
+      method: 'GET',
+      url: `${PLANNING_CENTER}/people/v2/people/ned`,
+      headers: {
+        authorization: `Bearer ${planningCenter.accessTokenOf('sync')}`,
+        'user-agent': expect.stringMatching(/\S/),
+      },
+    })
+    expect(calls[1]).toMatchObject({
       method: 'PATCH',
       url: `${PLANNING_CENTER}/people/v2/people/ned`,
       headers: {
@@ -116,7 +133,7 @@ describe('a birthdate a person enters that makes them 13 to 17', () => {
         'user-agent': expect.stringMatching(/\S/),
       },
     })
-    expect(JSON.parse(calls[0]?.body ?? 'null')).toEqual({
+    expect(JSON.parse(calls[1]?.body ?? 'null')).toEqual({
       data: { type: 'Person', id: 'ned', attributes: { birthdate } },
     })
     expect(people.writes()).toEqual([
@@ -154,6 +171,7 @@ describe('a birthdate a person enters that makes them 13 to 17', () => {
 
     const after = planningCenter.accessTokenOf('sync')
     expect(after).not.toBe(before)
+    expect(people.reads().map((read) => read.authorization)).toEqual([`Bearer ${after}`])
     expect(people.writes().map((write) => write.authorization)).toEqual([`Bearer ${after}`])
   })
 
@@ -544,5 +562,225 @@ describe('a birthdate a person enters that makes them 18 or older', () => {
       const response = await exports.default.fetch(`https://phon.test${path}`, { method })
       expect(response.status, path).toBe(401)
     }
+  })
+})
+
+describe('when Planning Center already holds a birthdate before a write', () => {
+  it('refuses a self-entered under-18 birthdate with 409, writes nothing, stores the Planning Center date and unlocks adult channels', async () => {
+    const { planningCenter, people, churchId } = await syncedChurch({
+      extra: [{ personId: 'oli', name: 'Oli Reyes', role: 'chat-admin' }],
+      held: { oli: '1980-05-02' },
+    })
+    expect((await listChannels(churchId, 'oli')).channels.some((c) => c.id === 'general')).toBe(
+      false,
+    )
+
+    const response = await enterBirthdate(churchId, 'oli', birthdateFor(16))
+
+    expect(response.status).toBe(409)
+    expect(people.reads()).toEqual([
+      { personId: 'oli', authorization: `Bearer ${planningCenter.accessTokenOf('sync')}` },
+    ])
+    expect(people.writes()).toEqual([])
+    expect(people.birthdateOf('oli')).toBe('1980-05-02')
+    expect(await readBirthdate(churchId, 'oli')).toEqual({
+      birthdate: '1980-05-02',
+      pendingBirthdate: null,
+      ageGroup: 'adult',
+    })
+    expect((await listChannels(churchId, 'oli')).channels.some((c) => c.id === 'general')).toBe(
+      true,
+    )
+    expect(
+      (await readPeopleWithoutBirthdate(churchId, 'ada')).people.map((p) => p.personId),
+    ).not.toContain('oli')
+  })
+
+  it('refuses a team volunteer entry when staff added a birthdate since the last sync, and drops any pending request', async () => {
+    fakeExpoPush()
+    const { people, services, churchId } = await syncedChurch()
+    expect((await enterBirthdate(churchId, 'ned', birthdateFor(30))).status).toBe(200)
+    const held = birthdateFor(14)
+    people.setBirthdate('ned', held)
+    services.setBirthdate('ned', held)
+
+    const response = await enterBirthdate(churchId, 'ned', birthdateFor(17))
+
+    expect(response.status).toBe(409)
+    expect(people.writes()).toEqual([])
+    expect(people.birthdateOf('ned')).toBe(held)
+    expect(await readBirthdate(churchId, 'ned')).toEqual({
+      birthdate: held,
+      pendingBirthdate: null,
+      ageGroup: 'minor',
+    })
+    expect(await readBirthdateRequests(churchId, 'ada')).toEqual({ requests: [] })
+  })
+
+  it('takes the person out and closes live sockets when a self-entry discovers an under-13 birthdate in Planning Center', async () => {
+    const { people, churchId } = await syncedChurch()
+    const socket = await openSocket(churchId, 'ned', 'team-31')
+    const held = birthdateFor(11)
+    people.setBirthdate('ned', held)
+
+    const response = await enterBirthdate(churchId, 'ned', birthdateFor(16))
+
+    expect(response.status).toBe(409)
+    expect(people.writes()).toEqual([])
+    expect(people.birthdateOf('ned')).toBe(held)
+    expect(await socket.closed()).toEqual({ code: 4403, reason: 'No longer a member' })
+    expect((await asMember(churchId, 'ned', '/me')).status).toBe(404)
+  })
+
+  it('refuses an approval with 409 when Planning Center holds a minor birthdate, writes nothing, drops the request and keeps the youth rule', async () => {
+    fakeExpoPush()
+    const held = birthdateFor(17)
+    const { planningCenter, people, churchId } = await syncedChurch({
+      extra: [{ personId: 'oli', name: 'Oli Reyes', role: 'chat-admin' }],
+      held: { oli: held },
+    })
+    expect((await enterBirthdate(churchId, 'oli', birthdateFor(28))).status).toBe(200)
+
+    const response = await approveBirthdate(churchId, 'ada', 'oli')
+
+    expect(response.status).toBe(409)
+    expect(people.reads()).toEqual([
+      { personId: 'oli', authorization: `Bearer ${planningCenter.accessTokenOf('sync')}` },
+    ])
+    expect(people.writes()).toEqual([])
+    expect(people.birthdateOf('oli')).toBe(held)
+    expect(await readBirthdate(churchId, 'oli')).toEqual({
+      birthdate: held,
+      pendingBirthdate: null,
+      ageGroup: 'minor',
+    })
+    expect(await readBirthdateRequests(churchId, 'ada')).toEqual({ requests: [] })
+    expect((await listChannels(churchId, 'oli')).channels.some((c) => c.id === 'general')).toBe(
+      false,
+    )
+  })
+
+  it('refuses an approval with 409 when Planning Center holds a different adult birthdate, writes nothing, stores that date and unlocks adult channels', async () => {
+    fakeExpoPush()
+    const held = '1985-06-15'
+    const { people, churchId } = await syncedChurch({
+      extra: [{ personId: 'oli', name: 'Oli Reyes', role: 'chat-admin' }],
+      held: { oli: held },
+    })
+    expect((await enterBirthdate(churchId, 'oli', '1999-05-05')).status).toBe(200)
+
+    expect((await approveBirthdate(churchId, 'ada', 'oli')).status).toBe(409)
+
+    expect(people.writes()).toEqual([])
+    expect(people.birthdateOf('oli')).toBe(held)
+    expect(await readBirthdate(churchId, 'oli')).toEqual({
+      birthdate: held,
+      pendingBirthdate: null,
+      ageGroup: 'adult',
+    })
+    expect(await readBirthdateRequests(churchId, 'ada')).toEqual({ requests: [] })
+    expect((await listChannels(churchId, 'oli')).channels.some((c) => c.id === 'general')).toBe(
+      true,
+    )
+  })
+
+  it('takes the person out and closes live sockets when an approval discovers an under-13 or future birthdate in Planning Center', async () => {
+    fakeExpoPush()
+    const { people, churchId } = await syncedChurch({
+      extra: [{ personId: 'oli', name: 'Oli Reyes', role: 'chat-admin' }],
+      held: { oli: birthdateFor(10), ned: birthdateFor(0, 5) },
+    })
+    const oliSocket = await openSocket(churchId, 'oli', 'announcements')
+    const nedSocket = await openSocket(churchId, 'ned', 'team-31')
+    expect((await enterBirthdate(churchId, 'oli', birthdateFor(30))).status).toBe(200)
+    expect((await enterBirthdate(churchId, 'ned', birthdateFor(30))).status).toBe(200)
+
+    expect((await approveBirthdate(churchId, 'ada', 'oli')).status).toBe(409)
+    expect((await approveBirthdate(churchId, 'ada', 'ned')).status).toBe(409)
+
+    expect(people.writes()).toEqual([])
+    expect(await oliSocket.closed()).toEqual({ code: 4403, reason: 'No longer a member' })
+    expect(await nedSocket.closed()).toEqual({ code: 4403, reason: 'No longer a member' })
+    expect((await asMember(churchId, 'oli', '/me')).status).toBe(404)
+    expect((await asMember(churchId, 'ned', '/me')).status).toBe(404)
+    expect(await readBirthdateRequests(churchId, 'ada')).toEqual({ requests: [] })
+  })
+
+  it('treats a Planning Center birthdate before 1900 as none on file, so both an entry and an approval write as today', async () => {
+    fakeExpoPush()
+    const { people, churchId } = await syncedChurch({
+      extra: [{ personId: 'oli', name: 'Oli Reyes', role: 'chat-admin' }],
+      held: { ned: '1899-12-31', oli: '1015-06-12' },
+    })
+    const minorDate = birthdateFor(16)
+    const adultDate = birthdateFor(32)
+
+    expect((await enterBirthdate(churchId, 'ned', minorDate)).status).toBe(200)
+    expect((await enterBirthdate(churchId, 'oli', adultDate)).status).toBe(200)
+    expect((await approveBirthdate(churchId, 'ada', 'oli')).status).toBe(204)
+
+    expect(people.reads().map((read) => read.personId)).toEqual(['ned', 'oli'])
+    expect(people.writes().map((write) => [write.personId, write.birthdate])).toEqual([
+      ['ned', minorDate],
+      ['oli', adultDate],
+    ])
+    expect(await readBirthdate(churchId, 'ned')).toEqual({
+      birthdate: minorDate,
+      pendingBirthdate: null,
+      ageGroup: 'minor',
+    })
+    expect(await readBirthdate(churchId, 'oli')).toEqual({
+      birthdate: adultDate,
+      pendingBirthdate: null,
+      ageGroup: 'adult',
+    })
+  })
+
+  it('answers 502 and changes nothing when reading Planning Center fails on entry or on approval', async () => {
+    fakeExpoPush()
+    const { people, churchId } = await syncedChurch()
+    people.refuseNextRead(500)
+    expect((await enterBirthdate(churchId, 'ned', birthdateFor(15))).status).toBe(502)
+
+    people.refuseNextRead(404)
+    expect((await enterBirthdate(churchId, 'ned', birthdateFor(15))).status).toBe(502)
+
+    people.refuseNextRead(429)
+    expect((await enterBirthdate(churchId, 'ned', birthdateFor(15))).status).toBe(502)
+
+    people.refuseNextRead(() => Response.json({ data: { type: 'Person', id: 'other' } }))
+    expect((await enterBirthdate(churchId, 'ned', birthdateFor(15))).status).toBe(502)
+
+    expect(await readBirthdate(churchId, 'ned')).toEqual({
+      birthdate: null,
+      pendingBirthdate: null,
+      ageGroup: 'minor',
+    })
+
+    expect((await enterBirthdate(churchId, 'ned', birthdateFor(30))).status).toBe(200)
+    people.refuseNextRead(500)
+    expect((await approveBirthdate(churchId, 'ada', 'ned')).status).toBe(502)
+
+    expect(people.writes()).toEqual([])
+    expect((await readBirthdate(churchId, 'ned')).pendingBirthdate).toBe(birthdateFor(30))
+    expect((await readBirthdateRequests(churchId, 'ada')).requests).toHaveLength(1)
+  })
+
+  it('answers 503 and keeps the request when approving in a church with no sync connection', async () => {
+    fakeExpoPush()
+    const { churchId } = await seedChurch({
+      people: [
+        { personId: 'ada', name: 'Ada Brandt', role: 'admin', birthdate: birthdateFor(44) },
+        { personId: 'ned', name: 'Ned Achebe', birthdate: null },
+      ],
+      channels: [],
+    })
+    expect((await enterBirthdate(churchId, 'ned', birthdateFor(30))).status).toBe(200)
+
+    expect((await approveBirthdate(churchId, 'ada', 'ned')).status).toBe(503)
+
+    expect(peopleCalls()).toEqual([])
+    expect((await readBirthdate(churchId, 'ned')).pendingBirthdate).toBe(birthdateFor(30))
+    expect((await readBirthdateRequests(churchId, 'ada')).requests).toHaveLength(1)
   })
 })

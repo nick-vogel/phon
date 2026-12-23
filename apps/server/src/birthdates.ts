@@ -1,27 +1,30 @@
 import type { BirthdateStatus } from '@phon/api-types'
+import { ageGroup } from './age.ts'
 import type { Refusal } from './church-directory.ts'
 import { birthdateRequestPushes, sendPushes } from './expo-push.ts'
 import type { Identity } from './identity.ts'
-import { updateBirthdate } from './planning-center.ts'
+import { readBirthdate, updateBirthdate } from './planning-center.ts'
 import { closeLostSockets, type Directory } from './roster-sync.ts'
 
 /**
  * A person's own birthdate entry and an admin's approval of one. Planning Center stays the one
- * source of a birthdate: one is stored here only once Planning Center has taken it, written with
- * the sync account's token, never the person's.
+ * source of a birthdate: before any write, the person is read from Planning Center with the sync
+ * account's token, never the person's, so a birthdate Planning Center already holds is never
+ * overwritten.
  */
 
 /**
  * Why a birthdate could not be written to Planning Center: the church has no sync connection
- * (`unavailable`, 503), or Planning Center refused the write or the token refresh before it
- * (`write-failed`, 502). Nothing changes in either case.
+ * (`unavailable`, 503), or Planning Center refused the read, the write or the token refresh
+ * before them (`write-failed`, 502). Nothing changes in either case.
  */
 export type WriteRefusal = 'unavailable' | 'write-failed'
 
 /**
- * `PUT /me/birthdate`. Under 18 the birthdate is written to Planning Center and then stored; under
- * 13 that also takes the person out of Phon, live sockets closed. 18 or older it waits for an
- * admin's approval, and the admins and the person's team leaders are alerted.
+ * `PUT /me/birthdate`. Under 18 the birthdate is written to Planning Center (after checking that
+ * Planning Center holds none) and then stored; under 13 that also takes the person out of Phon,
+ * live sockets closed. 18 or older it waits for an admin's approval, and the admins and the
+ * person's team leaders are alerted.
  */
 export async function enterBirthdate(
   env: Env,
@@ -45,7 +48,7 @@ export async function enterBirthdate(
     return directory.birthdateStatus(identity)
   }
 
-  const written = await writeBirthdate(directory, identity, identity.personId, entry.birthdate)
+  const written = await writeBirthdate(env, directory, identity, identity.personId, entry.birthdate)
   if (written !== 'written') return written
   if (entry.ageGroup === 'under-13') {
     await closeLostSockets(env, directory, identity.churchId)
@@ -56,7 +59,9 @@ export async function enterBirthdate(
 
 /**
  * `POST /birthdate-requests/:personId/approval`: an admin approves a pending birthdate, which is
- * written to Planning Center and then stored. A failed write keeps the request.
+ * written to Planning Center (after checking that Planning Center holds none) and then stored. A
+ * failed read or write keeps the request. When Planning Center already holds a birthdate, that
+ * one is stored, the request is dropped, the age rule is applied, and this answers `conflict`.
  */
 export async function approveBirthdate(
   env: Env,
@@ -66,17 +71,23 @@ export async function approveBirthdate(
   const directory = env.CHURCH_DIRECTORY.getByName(identity.churchId)
   const approval = await directory.approvalOf(identity, personId)
   if (typeof approval === 'string') return approval
-  const written = await writeBirthdate(directory, identity, personId, approval.birthdate)
+  const written = await writeBirthdate(env, directory, identity, personId, approval.birthdate)
   return written === 'written' ? 'approved' : written
 }
 
-/** Writes a birthdate to Planning Center with the sync account's token, then stores it. */
+/**
+ * Reads the person from Planning Center with the sync account's token and, when Planning Center
+ * holds no birthdate for them, writes the new one and stores it. When Planning Center already
+ * holds a birthdate, stores that one instead, drops any pending request, closes any lost sockets
+ * if the stored date makes them under 13, and answers `conflict`.
+ */
 async function writeBirthdate(
+  env: Env,
   directory: Directory,
   identity: Identity,
   personId: string,
   birthdate: string,
-): Promise<'written' | WriteRefusal> {
+): Promise<'written' | 'conflict' | WriteRefusal> {
   let accessToken: string | null
   try {
     accessToken = await directory.syncAccessToken(identity.churchId)
@@ -85,6 +96,20 @@ async function writeBirthdate(
     return 'write-failed'
   }
   if (accessToken === null) return 'unavailable'
+  const existing = await readBirthdate(personId, accessToken)
+  if (existing === 'failed') {
+    console.error(
+      `Reading ${personId}'s birthdate from Planning Center in ${identity.churchId} failed`,
+    )
+    return 'write-failed'
+  }
+  if (existing !== null) {
+    await directory.recordBirthdate(identity.churchId, personId, existing)
+    if (ageGroup(existing) === 'under-13') {
+      await closeLostSockets(env, directory, identity.churchId)
+    }
+    return 'conflict'
+  }
   if (!(await updateBirthdate(personId, birthdate, accessToken))) {
     console.error(`Planning Center refused ${personId}'s birthdate in ${identity.churchId}`)
     return 'write-failed'
