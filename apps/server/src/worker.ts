@@ -31,7 +31,14 @@ import { healthRoute } from './health.ts'
 import type { Authenticate, Identity } from './identity.ts'
 import { acceptImage, type ImageRefusal, imageKey, MAX_IMAGE_BYTES } from './images.ts'
 import type { Mailer } from './mailer.ts'
-import { closeReport, listReports, removeMessage, reportMessage, setPin } from './moderation.ts'
+import {
+  closeReport,
+  listClosedReports,
+  listReports,
+  removeMessage,
+  reportMessage,
+  setPin,
+} from './moderation.ts'
 import { isCreatableKind, isRole } from './permissions.ts'
 import { channelList, markRead } from './read-markers.ts'
 import { closeLostSockets, syncAllChurches } from './roster-sync.ts'
@@ -237,6 +244,13 @@ export function createWorker(deps: WorkerDeps): ExportedHandler<Env> {
         if (request.method !== 'GET') return methodNotAllowed()
         const log = await env.CHURCH_DIRECTORY.getByName(identity.churchId).oversightLog(identity)
         return typeof log === 'string' ? refused(log) : Response.json(log satisfies OversightLog)
+      }
+
+      if (url.pathname === '/reports/closed') {
+        const identity = await deps.authenticate(request, env)
+        if (identity === null) return signInFirst()
+        if (request.method !== 'GET') return methodNotAllowed()
+        return listClosedReports(env, identity)
       }
 
       if (url.pathname === '/reports') {

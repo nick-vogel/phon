@@ -10,6 +10,7 @@ import type {
   ChannelMembers,
   ChannelPeople,
   ChannelSummary,
+  ClosedReport,
   CreatableChannelKind,
   GroupTypeList,
   Member,
@@ -45,6 +46,7 @@ import {
   mayMarkUrgent,
   mayModerate,
   mayPost,
+  mayReadClosedReports,
   mayReadOversight,
   maySetMembers,
   PRIVATE_CHANNEL_MINIMUM,
@@ -1074,6 +1076,73 @@ export class ChurchDirectory extends DurableObject<Env> {
     const caller = this.currentPerson(identity)
     if (caller === null) return 'not-known'
     if (!mayModerate(caller.role)) return 'forbidden'
+    return {
+      seesDeleted: seesDeleted(caller.role),
+      reports: this.reportsFor(identity, caller, 'open').map(
+        ({ closedAt: _at, closedById: _by, closedByName: _name, ...report }) => report,
+      ),
+    }
+  }
+
+  /**
+   * The closed reports, newest closed first, each with when it was closed and who closed it, for an
+   * admin, from every channel they may open (`forbidden` for anyone else). Also answers whether the
+   * admin sees deleted messages, for reading the reported messages from their channels.
+   */
+  closedReports(identity: Identity): ClosedReports | Refusal {
+    const caller = this.currentPerson(identity)
+    if (caller === null) return 'not-known'
+    if (!mayReadClosedReports(caller.role)) return 'forbidden'
+    return {
+      seesDeleted: seesDeleted(caller.role),
+      reports: this.reportsFor(identity, caller, 'closed').map(
+        ({ closedAt, closedById, closedByName, ...report }) => ({
+          ...report,
+          closedAt: closedAt ?? '',
+          closedById: closedById ?? '',
+          closedByName: closedByName ?? closedById ?? '',
+        }),
+      ),
+    }
+  }
+
+  /**
+   * Closes an open report, as a moderator who may see it: `forbidden` for anyone who does not
+   * moderate, and for the person who wrote the reported message, so no one closes a report about
+   * themselves; `not-found` for a report that is unknown, already closed, or from a channel the
+   * caller may not open.
+   */
+  closeReport(identity: Identity, reportId: string): 'closed' | Refusal {
+    const open = this.openReports(identity)
+    if (typeof open === 'string') return open
+    const report = open.reports.find((candidate) => candidate.reportId === reportId)
+    if (report === undefined) return 'not-found'
+    if (report.authorId === identity.personId) return 'forbidden'
+    this.ctx.storage.sql.exec(
+      'UPDATE reports SET closed_at = ?, closed_by = ? WHERE church_id = ? AND report_id = ?',
+      new Date().toISOString(),
+      identity.personId,
+      identity.churchId,
+      reportId,
+    )
+    return 'closed'
+  }
+
+  /**
+   * The open or the closed reports of every channel a caller may open, newest first: the open ones
+   * by when they were filed, and the closed ones by when they were closed.
+   */
+  private reportsFor(
+    identity: Identity,
+    caller: { role: Role; serves: boolean; minor: boolean },
+    state: 'open' | 'closed',
+  ): Array<
+    OpenReports['reports'][number] & {
+      closedAt: string | null
+      closedById: string | null
+      closedByName: string | null
+    }
+  > {
     const rows = this.ctx.storage.sql
       .exec<{
         report_id: string
@@ -1089,68 +1158,56 @@ export class ChurchDirectory extends DurableObject<Env> {
         reporter_id: string
         reporter_name: string | null
         reported_at: string
+        closed_at: string | null
+        closed_by: string | null
+        closer_name: string | null
       }>(
         `SELECT r.report_id, r.channel_id, c.name AS channel_name, c.kind,
                 (m.person_id IS NOT NULL) AS is_member, ${MEMBER_COUNT} AS member_count,
                 ${PEOPLE_COUNT} AS people_count, r.message_id,
                 r.author_id, a.name AS author_name, r.reporter_id, p.name AS reporter_name,
-                r.reported_at
+                r.reported_at, r.closed_at, r.closed_by, k.name AS closer_name
          FROM reports r
          JOIN channels c ON c.church_id = r.church_id AND c.channel_id = r.channel_id
          LEFT JOIN memberships m
            ON m.church_id = r.church_id AND m.channel_id = r.channel_id AND m.person_id = ?
          LEFT JOIN people a ON a.church_id = r.church_id AND a.person_id = r.author_id
          LEFT JOIN people p ON p.church_id = r.church_id AND p.person_id = r.reporter_id
-         WHERE r.church_id = ? AND r.closed_at IS NULL
-         ORDER BY r.reported_at DESC, r.rowid DESC`,
+         LEFT JOIN people k ON k.church_id = r.church_id AND k.person_id = r.closed_by
+         WHERE r.church_id = ? AND ${
+           state === 'open'
+             ? 'r.closed_at IS NULL ORDER BY r.reported_at DESC, r.rowid DESC'
+             : 'r.closed_at IS NOT NULL ORDER BY r.closed_at DESC, r.rowid DESC'
+         }`,
         adultCutoff(),
         identity.personId,
         identity.churchId,
       )
       .toArray()
-    return {
-      seesDeleted: seesDeleted(caller.role),
-      reports: rows
-        .filter((row) =>
-          mayOpen(caller.role, row.kind, {
-            isMember: row.is_member === 1,
-            serves: caller.serves,
-            minor: caller.minor,
-            memberCount: row.member_count,
-            peopleCount: row.people_count,
-          }),
-        )
-        .map((row) => ({
-          reportId: row.report_id,
-          channelId: row.channel_id,
-          channelName: row.channel_name,
-          messageId: row.message_id,
-          reporterId: row.reporter_id,
-          reporterName: row.reporter_name ?? row.reporter_id,
-          reportedAt: row.reported_at,
-          authorId: row.author_id,
-          authorName: row.author_name ?? row.author_id,
-        })),
-    }
-  }
-
-  /**
-   * Closes an open report, as a moderator who may see it: `forbidden` for anyone who does not
-   * moderate, `not-found` for a report that is unknown, already closed, or from a channel the
-   * caller may not open.
-   */
-  closeReport(identity: Identity, reportId: string): 'closed' | Refusal {
-    const open = this.openReports(identity)
-    if (typeof open === 'string') return open
-    if (!open.reports.some((report) => report.reportId === reportId)) return 'not-found'
-    this.ctx.storage.sql.exec(
-      'UPDATE reports SET closed_at = ?, closed_by = ? WHERE church_id = ? AND report_id = ?',
-      new Date().toISOString(),
-      identity.personId,
-      identity.churchId,
-      reportId,
-    )
-    return 'closed'
+    return rows
+      .filter((row) =>
+        mayOpen(caller.role, row.kind, {
+          isMember: row.is_member === 1,
+          serves: caller.serves,
+          minor: caller.minor,
+          memberCount: row.member_count,
+          peopleCount: row.people_count,
+        }),
+      )
+      .map((row) => ({
+        reportId: row.report_id,
+        channelId: row.channel_id,
+        channelName: row.channel_name,
+        messageId: row.message_id,
+        reporterId: row.reporter_id,
+        reporterName: row.reporter_name ?? row.reporter_id,
+        reportedAt: row.reported_at,
+        authorId: row.author_id,
+        authorName: row.author_name ?? row.author_id,
+        closedAt: row.closed_at,
+        closedById: row.closed_by,
+        closedByName: row.closer_name,
+      }))
   }
 
   /**
@@ -3295,6 +3352,15 @@ export interface FiledReport {
 export interface OpenReports {
   seesDeleted: boolean
   reports: Array<Omit<Report, 'message'> & { messageId: string }>
+}
+
+/**
+ * The closed reports an admin may see, as `closedReports` answers them, without the reported
+ * messages, which live in their channels.
+ */
+export interface ClosedReports {
+  seesDeleted: boolean
+  reports: Array<Omit<ClosedReport, 'message'> & { messageId: string }>
 }
 
 /**

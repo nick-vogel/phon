@@ -1,4 +1,4 @@
-import type { Report, ReportList } from '@phon/api-types'
+import type { ClosedReport, ClosedReportList, Report, ReportList } from '@phon/api-types'
 import { channelObjectName } from './channel.ts'
 import { reportPushMessages, sendPushes } from './expo-push.ts'
 import type { Identity } from './identity.ts'
@@ -105,8 +105,44 @@ export async function listReports(env: Env, identity: Identity): Promise<Respons
   if (open === 'forbidden') return status(403)
   if (typeof open === 'string') return status(404)
 
+  const messages = await reportedMessages(env, identity, open)
+  const reports: Report[] = open.reports.map(({ messageId, ...report }) => ({
+    ...report,
+    message: messages.get(report.channelId)?.[messageId] ?? null,
+  }))
+  return Response.json({ reports } satisfies ReportList)
+}
+
+/**
+ * `GET /reports/closed`: every closed report an admin may see, newest closed first, with who closed
+ * it and the message as they may see it now. Each reported channel is opened through `openChannel`
+ * first, as the open list does, so a private channel the admin is not in leaves an oversight record.
+ */
+export async function listClosedReports(env: Env, identity: Identity): Promise<Response> {
+  const directory = env.CHURCH_DIRECTORY.getByName(identity.churchId)
+  const closed = await directory.closedReports(identity)
+  if (closed === 'forbidden') return status(403)
+  if (typeof closed === 'string') return status(404)
+  const messages = await reportedMessages(env, identity, closed)
+  const reports: ClosedReport[] = closed.reports.map(({ messageId, ...report }) => ({
+    ...report,
+    message: messages.get(report.channelId)?.[messageId] ?? null,
+  }))
+  return Response.json({ reports } satisfies ClosedReportList)
+}
+
+/**
+ * The reported messages of a list of reports, by channel and message ID, as the reader may see them
+ * now. Each channel is opened through `openChannel` before its messages are read.
+ */
+async function reportedMessages(
+  env: Env,
+  identity: Identity,
+  list: { seesDeleted: boolean; reports: Array<{ channelId: string; messageId: string }> },
+): Promise<Map<string, Record<string, Report['message']>>> {
+  const directory = env.CHURCH_DIRECTORY.getByName(identity.churchId)
   const idsByChannel = new Map<string, string[]>()
-  for (const report of open.reports) {
+  for (const report of list.reports) {
     idsByChannel.set(report.channelId, [
       ...(idsByChannel.get(report.channelId) ?? []),
       report.messageId,
@@ -121,18 +157,17 @@ export async function listReports(env: Env, identity: Identity): Promise<Respons
         identity.churchId,
         channelId,
         messageIds,
-        { withDeleted: open.seesDeleted },
+        { withDeleted: list.seesDeleted },
       ),
     )
   }
-  const reports: Report[] = open.reports.map(({ messageId, ...report }) => ({
-    ...report,
-    message: messages.get(report.channelId)?.[messageId] ?? null,
-  }))
-  return Response.json({ reports } satisfies ReportList)
+  return messages
 }
 
-/** `POST /reports/:reportId/close`: a moderator who may see a report closes it. */
+/**
+ * `POST /reports/:reportId/close`: a moderator who may see a report closes it, unless they wrote
+ * the reported message (403).
+ */
 export async function closeReport(
   env: Env,
   identity: Identity,

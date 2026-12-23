@@ -694,3 +694,17 @@ export interface Report {
 export interface ReportList {
   reports: Report[]
 }
+
+/** One closed report: the report as an admin sees it, with when it was closed and by whom. */
+export interface ClosedReport extends Report {
+  /** ISO 8601. */
+  closedAt: string
+  closedById: string
+  /** The closer's name, or their ID once they are no longer a person of the church. */
+  closedByName: string
+}
+
+/** Every closed report, newest closed first (`GET /reports/closed`, admins only). */
+export interface ClosedReportList {
+  reports: ClosedReport[]
+}

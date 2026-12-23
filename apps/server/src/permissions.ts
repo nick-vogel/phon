@@ -123,6 +123,14 @@ export function mayReadOversight(role: Role): boolean {
 }
 
 /**
+ * Whether a role may read the closed reports and who closed each: admins only, so a moderator who
+ * closes a report is accountable to the admins for it.
+ */
+export function mayReadClosedReports(role: Role): boolean {
+  return role === 'admin'
+}
+
+/**
  * Whether a role may mark a message urgent, which alerts everyone in the channel through their
  * quiet hours: admins and chat admins.
  */
