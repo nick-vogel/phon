@@ -1,3 +1,4 @@
+import { runInDurableObject } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import type { ChannelList, ChannelSummary, Member, Role, SignInSession } from '@phon/api-types'
 import { describe, expect, it } from 'vitest'
@@ -771,6 +772,43 @@ describe("the roster sync and a role holder's Planning Center profile", () => {
       role: 'member',
     })
   })
+
+  it.each(['admin', 'chat-admin'] as const)(
+    'brings back a departed %s whose row an earlier version left holding the role as a member, with no oversight of private channels',
+    async (oldRole) => {
+      const { planningCenter, services, organizationId, churchId, ivyToken } =
+        await churchWithOfficeAdmin()
+      await runScheduled()
+      const created = await asSession(ivyToken, '/channels', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'Staff', kind: 'private', memberIds: ['ana', 'bo', 'cy'] }),
+      })
+      expect(created.status).toBe(201)
+      const staffId = ((await created.json()) as ChannelSummary).id
+      await runInDurableObject(env.CHURCH_DIRECTORY.getByName(churchId), (_directory, state) => {
+        state.storage.sql.exec(
+          `INSERT INTO people (church_id, person_id, name, role, serves, left_at)
+           VALUES (?, 'kai', 'Kai Novak', ?, 1, '2026-12-20T00:00:00.000Z')`,
+          churchId,
+          oldRole,
+        )
+      })
+
+      services.addMember('12', { id: 'kai', name: 'Kai Novak' })
+      await runScheduled()
+
+      const kai = await signIn(planningCenter, { organizationId, personId: 'kai' })
+      expect(kai.session.status).toBe(200)
+      const { token } = JSON.parse(kai.sessionBody) as SignInSession
+      const me = (await (await asSession(token, '/me')).json()) as Member
+      expect({ role: me.role, canReadOversight: me.canReadOversight }).toEqual({
+        role: 'member',
+        canReadOversight: false,
+      })
+      expect((await asSession(token, `/channels/${staffId}/messages`)).status).toBe(404)
+    },
+  )
 
   it.each(['refused', 'server-error', 'rate-limited', 'timeout', 'unparseable'] as const)(
     'keeps an admin exactly as she is when the read of her profile fails (%s)',

@@ -1892,7 +1892,9 @@ export class ChurchDirectory extends DurableObject<Env> {
         sql.exec(
           `INSERT INTO people (church_id, person_id, name, serves, left_at) VALUES (?, ?, ?, ?, NULL)
            ON CONFLICT (church_id, person_id)
-           DO UPDATE SET name = excluded.name, serves = excluded.serves, left_at = NULL`,
+           DO UPDATE SET name = excluded.name, serves = excluded.serves,
+             role = CASE WHEN people.left_at IS NOT NULL THEN 'member' ELSE people.role END,
+             left_at = NULL`,
           churchId,
           person.personId,
           person.name,
