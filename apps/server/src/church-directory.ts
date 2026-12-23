@@ -281,7 +281,7 @@ export class ChurchDirectory extends DurableObject<Env> {
       if (ageGroup(birthdate) !== 'under-13') return
       const before = this.openable(churchId)
       sql.exec(
-        'UPDATE people SET left_at = ? WHERE church_id = ? AND person_id = ?',
+        "UPDATE people SET left_at = ?, role = 'member' WHERE church_id = ? AND person_id = ?",
         new Date().toISOString(),
         churchId,
         personId,
@@ -1974,7 +1974,7 @@ export class ChurchDirectory extends DurableObject<Env> {
           continue
         }
         sql.exec(
-          'UPDATE people SET left_at = ? WHERE church_id = ? AND person_id = ?',
+          "UPDATE people SET left_at = ?, role = 'member' WHERE church_id = ? AND person_id = ?",
           now,
           churchId,
           person_id,
@@ -2740,7 +2740,8 @@ export class ChurchDirectory extends DurableObject<Env> {
         church_id TEXT NOT NULL,
         person_id TEXT NOT NULL,
         name TEXT NOT NULL,
-        -- member, chat-admin or admin: set by admins in Phon, never by the roster sync.
+        -- member, chat-admin or admin: set by admins in Phon and by connecting the church, and back
+        -- to member when the person leaves, so one who returns returns as a member.
         role TEXT NOT NULL DEFAULT 'member',
         -- 1 when the person is on a live Services team (or was seeded, or connected the church), 0
         -- when synced only from a Group or kept by their role on no team and in no Group. Every

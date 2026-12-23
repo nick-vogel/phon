@@ -1,4 +1,5 @@
 import { exports } from 'cloudflare:workers'
+import type { Member } from '@phon/api-types'
 import { describe, expect, it } from 'vitest'
 import {
   approveBirthdate,
@@ -256,6 +257,20 @@ describe('a birthdate a person enters that makes them under 13', () => {
     await runScheduled()
 
     expect((await asMember(churchId, 'ned', '/me')).status).toBe(404)
+  })
+
+  it('takes away a chat admin role with the person, so a corrected adult birthdate brings them back as a member', async () => {
+    const { services, churchId } = await syncedChurch()
+    expect((await setRole(churchId, 'ada', 'ned', 'chat-admin')).status).toBe(204)
+    expect((await enterBirthdate(churchId, 'ned', birthdateFor(10))).status).toBe(200)
+    expect((await asMember(churchId, 'ned', '/me')).status).toBe(404)
+
+    services.setBirthdate('ned', birthdateFor(30))
+    await runScheduled()
+
+    const me = await asMember(churchId, 'ned', '/me')
+    expect(me.status).toBe(200)
+    expect(((await me.json()) as Member).role).toBe('member')
   })
 
   it('leaves each small group as it was for its adults: a minor never counted toward its three', async () => {

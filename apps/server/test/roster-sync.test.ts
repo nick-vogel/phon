@@ -714,6 +714,64 @@ describe("the roster sync and a role holder's Planning Center profile", () => {
     expect(await meOf(ivyToken)).toEqual({ status: 200, role: 'admin' })
   })
 
+  it('brings back a departed admin who rejoins a team as a member, with no oversight of private channels', async () => {
+    const { planningCenter, services, organizationId, ivyToken } = await churchWithOfficeAdmin()
+    await runScheduled()
+    const created = await asSession(ivyToken, '/channels', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Staff', kind: 'private', memberIds: ['ana', 'bo', 'cy'] }),
+    })
+    expect(created.status).toBe(201)
+    const staffId = ((await created.json()) as ChannelSummary).id
+    planningCenter.holdProfile('ivy', 'inactive')
+    await runScheduled()
+    expect(await meOf(ivyToken)).toEqual({ status: 401, role: undefined })
+    const ana = await connectChurch(planningCenter, {
+      organizationId,
+      personId: 'ana',
+      administrator: true,
+    })
+    expect(ana.session.status).toBe(200)
+
+    planningCenter.holdProfile('ivy', 'active')
+    services.addMember('12', { id: 'ivy', name: 'Ivy Chen' })
+    await runScheduled()
+
+    const ivy = await signIn(planningCenter, { organizationId, personId: 'ivy' })
+    expect(ivy.session.status).toBe(200)
+    const { token } = JSON.parse(ivy.sessionBody) as SignInSession
+    const me = (await (await asSession(token, '/me')).json()) as Member
+    expect({ role: me.role, canReadOversight: me.canReadOversight }).toEqual({
+      role: 'member',
+      canReadOversight: false,
+    })
+    expect((await asSession(token, `/channels/${staffId}/messages`)).status).toBe(404)
+  })
+
+  it('brings back a departed chat admin who rejoins a team as a member', async () => {
+    const { planningCenter, services, organizationId, ivyToken } = await churchWithOfficeAdmin()
+    await runScheduled()
+    await assignRole(ivyToken, 'bo', 'chat-admin')
+    services.removeMember('11', 'bo')
+    services.removeMember('14', 'bo')
+    planningCenter.holdProfile('bo', 'inactive')
+    await runScheduled()
+    expect(await signInAndMe(planningCenter, organizationId, 'bo')).toEqual({
+      status: 403,
+      role: undefined,
+    })
+
+    planningCenter.holdProfile('bo', 'active')
+    services.addMember('11', bo)
+    await runScheduled()
+
+    expect(await signInAndMe(planningCenter, organizationId, 'bo')).toEqual({
+      status: 200,
+      role: 'member',
+    })
+  })
+
   it.each(['refused', 'server-error', 'rate-limited', 'timeout', 'unparseable'] as const)(
     'keeps an admin exactly as she is when the read of her profile fails (%s)',
     async (failure) => {
