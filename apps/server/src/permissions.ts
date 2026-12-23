@@ -99,6 +99,12 @@ export const PRIVATE_CHANNEL_MINIMUM = 3
 export const SMALL_GROUP_MINIMUM = 3
 
 /**
+ * The fewest people, minors included, a team or team leads channel needs before its members may
+ * open it, so a Services team of two never becomes a room for two.
+ */
+export const TEAM_CHANNEL_MINIMUM = 3
+
+/**
  * Whether a role reads every channel of its church, including private channels it is not in:
  * admins only. Reading a channel this way is oversight, and it never lets the reader post.
  */

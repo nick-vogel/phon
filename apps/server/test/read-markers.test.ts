@@ -383,6 +383,7 @@ describe('a marker across sessions', () => {
           members: [
             { id: 'ada', name: 'Ada Brandt' },
             { id: 'ben', name: 'Ben Okafor' },
+            { id: 'cyd', name: 'Cyd Lowe' },
           ],
           leaders: [],
         },

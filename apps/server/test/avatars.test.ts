@@ -30,9 +30,18 @@ const ada: FakeServicesPerson = {
   photoUrl: ADA_PHOTO,
 }
 
+/**
+ * Two adults with no uploaded photo who never post, so Worship always has the three people a team
+ * channel needs to open.
+ */
+const quiet: FakeServicesPerson[] = [
+  { id: 'qin', name: 'Qin Hale', birthdate: birthdateFor(40) },
+  { id: 'quy', name: 'Quy Tran', birthdate: birthdateFor(45) },
+]
+
 /** One Services team, Worship, which Ada leads. */
 function teams(members: FakeServicesPerson[] = []): FakeTeam[] {
-  return [{ id: '21', name: 'Worship', members: [ada, ...members], leaders: [ada] }]
+  return [{ id: '21', name: 'Worship', members: [ada, ...quiet, ...members], leaders: [ada] }]
 }
 
 /**

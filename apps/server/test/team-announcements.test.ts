@@ -29,13 +29,18 @@ const worship = {
   members: ['ana', 'cy', 'dee', 'eli', 'fay'],
   leaders: ['fay'],
 }
-const kids = { channelId: 'kids', name: 'Kids', kind: 'team' as const, members: ['cy', 'fay'] }
+const kids = {
+  channelId: 'kids',
+  name: 'Kids',
+  kind: 'team' as const,
+  members: ['cy', 'dee', 'fay'],
+}
 const general = { channelId: 'general', name: 'general', kind: 'open' as const }
 const teamLeads = {
   channelId: 'team-leads',
   name: 'team-leads',
   kind: 'team-leads' as const,
-  members: ['cy', 'fay'],
+  members: ['cy', 'eli', 'fay'],
 }
 const CHANNELS = [worship, kids, general, teamLeads]
 

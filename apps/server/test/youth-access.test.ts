@@ -25,16 +25,19 @@ const cal = { personId: 'cal', name: 'Cal Moreno' }
 const dot = { personId: 'dot', name: 'Dot Varga' }
 const eve = { personId: 'eve', name: 'Eve Sato' }
 
-/** One channel of each kind with Tia and Abe as members, and a team Abe is on without Tia. */
+/**
+ * One channel of each kind with Tia and Abe as members, and a team Abe is on without Tia. Cal makes
+ * each team channel the three people it needs, and Dot does for Kids.
+ */
 const CHANNELS = [
   { channelId: 'news', name: 'Announcements', kind: 'announcements' as const },
   { channelId: 'general', name: 'General', kind: 'open' as const },
-  { channelId: 'team-1', name: 'Worship', kind: 'team' as const, members: ['tia', 'abe'] },
+  { channelId: 'team-1', name: 'Worship', kind: 'team' as const, members: ['tia', 'abe', 'cal'] },
   {
     channelId: 'leads-1',
     name: 'Worship leads',
     kind: 'team-leads' as const,
-    members: ['tia', 'abe'],
+    members: ['tia', 'abe', 'cal'],
   },
   {
     channelId: 'group-1',
@@ -49,7 +52,7 @@ const CHANNELS = [
     kind: 'private' as const,
     members: ['tia', 'abe', 'cal', 'dot'],
   },
-  { channelId: 'team-2', name: 'Kids', kind: 'team' as const, members: ['abe'] },
+  { channelId: 'team-2', name: 'Kids', kind: 'team' as const, members: ['abe', 'cal', 'dot'] },
 ]
 
 /** Whether a person finds a channel listed, reads its history, and opens its socket. */
@@ -242,7 +245,7 @@ describe('an adult whose Planning Center birthdate goes away', () => {
           kind: 'small-group',
           members: ['abe', 'cal', 'dot', 'eve'],
         },
-        { channelId: 'team-1', name: 'Worship', kind: 'team', members: ['abe', 'cal'] },
+        { channelId: 'team-1', name: 'Worship', kind: 'team', members: ['abe', 'cal', 'dot'] },
       ],
     })
     const general = await openSocket(churchId, 'abe', 'general')
@@ -263,7 +266,7 @@ describe('an adult whose Planning Center birthdate goes away', () => {
       // The synced memberships stay as they are: only Abe's birthdate changes.
       memberships: [
         ...['abe', 'cal', 'dot', 'eve'].map((personId) => ({ channelId: 'group-1', personId })),
-        ...['abe', 'cal'].map((personId) => ({ channelId: 'team-1', personId })),
+        ...['abe', 'cal', 'dot'].map((personId) => ({ channelId: 'team-1', personId })),
       ],
       leaders: [],
     })

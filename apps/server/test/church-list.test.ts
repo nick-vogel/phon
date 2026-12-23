@@ -247,7 +247,8 @@ describe("the roster sync and a church's name", () => {
     expect(ana.session.status).toBe(200)
     const { token } = JSON.parse(ana.sessionBody) as { token: string }
     const channels = (await (await asSession(token, '/channels')).json()) as ChannelList
-    expect(channels.channels.map((channel) => channel.id)).toContain('team-11')
+    // The sync makes general, so it shows the roster was applied.
+    expect(channels.channels.map((channel) => channel.id)).toContain('general')
     const churchList = clockedChurchList()
     expect((await churchList.list()).churches).toEqual([])
 

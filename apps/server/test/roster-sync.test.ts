@@ -43,20 +43,24 @@ const eli = { id: 'eli', name: 'Eli Brandt' }
 const fay = { id: 'fay', name: 'Fay Okafor' }
 const gus = { id: 'gus', name: 'Gus Ferreira' }
 const hal = { id: 'hal', name: 'Hal Nakamura', archived: true }
+const ivo = { id: 'ivo', name: 'Ivo Petrov' }
+const jun = { id: 'jun', name: 'Jun Sato' }
 
 /**
  * Four Services teams. Kids has three members, so its people span two of the fake's pages, and
  * its leader Fay is not listed among its people. Old is archived, and Hal's Services profile is.
+ * Every live team has at least three people, the fewest a team channel opens with, and Worship
+ * keeps three when one leaves.
  */
 const TEAMS: FakeTeam[] = [
-  { id: '11', name: 'Worship', members: [ana, bo], leaders: [ana] },
+  { id: '11', name: 'Worship', members: [ana, bo, ivo, jun], leaders: [ana] },
   { id: '12', name: 'Kids', members: [cy, dee, eli], leaders: [fay] },
   { id: '13', name: 'Old', members: [gus], leaders: [], archived: true },
-  { id: '14', name: 'Parking', members: [ana, bo, hal], leaders: [] },
+  { id: '14', name: 'Parking', members: [ana, bo, hal, ivo], leaders: [ivo] },
 ]
 
 /** Everyone on a live team, as person IDs. */
-const SERVING = ['ana', 'bo', 'cy', 'dee', 'eli', 'fay']
+const SERVING = ['ana', 'bo', 'cy', 'dee', 'eli', 'fay', 'ivo', 'jun']
 
 /** A fresh Planning Center organization whose sync account an administrator has connected. */
 async function connectedChurch(
@@ -121,6 +125,8 @@ describe('the roster sync', () => {
       dee: ['team-12'],
       eli: ['team-12'],
       fay: ['team-12'],
+      ivo: ['team-11', 'team-14'],
+      jun: ['team-11'],
     }
     for (const personId of SERVING) {
       expect(await listedOfKind(churchId, personId, 'team'), personId).toEqual(expected[personId])
@@ -162,7 +168,7 @@ describe('the roster sync', () => {
     await runScheduled()
 
     for (const personId of SERVING) {
-      const leader = personId === 'ana' || personId === 'fay'
+      const leader = ['ana', 'fay', 'ivo'].includes(personId)
       expect(await listedOfKind(churchId, personId, 'team-leads'), personId).toEqual(
         leader ? ['team-leads'] : [],
       )
@@ -898,7 +904,9 @@ describe("the roster sync and Planning Center's rate limit", () => {
   it('waits the rate period once an answer says the limit is reached, before its next call', async () => {
     const waits = fastForwardSecondWaits()
     try {
-      const { churchId } = await connectedChurch([TEAMS[0] as FakeTeam], {
+      // Two people on one page of the fake, and a leader not listed among them: three in all.
+      const worship = { id: '11', name: 'Worship', members: [ana, bo], leaders: [ivo] }
+      const { churchId } = await connectedChurch([worship], {
         rateLimit: { limit: 2, periodSeconds: 1 },
       })
 

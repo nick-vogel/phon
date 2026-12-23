@@ -755,7 +755,8 @@ describe('checking an email sign-in code', () => {
       expect(await byEmail.json(), path).toEqual(await byPlanningCenter.json())
     }
     const channels = (await (await asSession(emailed.token, '/channels')).json()) as ChannelList
-    expect(channels.channels.map((channel) => channel.id)).toContain('team-21')
+    // A one-person team channel opens to no one, so general shows the roster reached the session.
+    expect(channels.channels.map((channel) => channel.id)).toContain('general')
   })
 })
 

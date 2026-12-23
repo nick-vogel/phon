@@ -52,6 +52,7 @@ import {
   SMALL_GROUP_MINIMUM,
   seesDeleted,
   staysWithoutRoster,
+  TEAM_CHANNEL_MINIMUM,
 } from './permissions.ts'
 import { type PlanningCenterTokens, refreshTokens } from './planning-center.ts'
 
@@ -445,11 +446,12 @@ export class ChurchDirectory extends DurableObject<Env> {
         is_member: number
         is_leader: number
         member_count: number
+        people_count: number
         level: string | null
       }>(
         `SELECT c.channel_id, c.name, c.kind, (m.person_id IS NOT NULL) AS is_member,
                 (l.person_id IS NOT NULL) AS is_leader, ${MEMBER_COUNT} AS member_count,
-                a.level
+                ${PEOPLE_COUNT} AS people_count, a.level
          FROM channels c
          LEFT JOIN memberships m
            ON m.church_id = c.church_id AND m.channel_id = c.channel_id AND m.person_id = ?
@@ -474,6 +476,7 @@ export class ChurchDirectory extends DurableObject<Env> {
             serves: person.serves,
             minor: person.minor,
             memberCount: row.member_count,
+            peopleCount: row.people_count,
           },
         }))
         .filter(({ row, standing }) => mayOpen(person.role, row.kind, standing))
@@ -546,6 +549,7 @@ export class ChurchDirectory extends DurableObject<Env> {
         serves: caller.serves,
         minor: caller.minor,
         memberCount: memberIds.length,
+        peopleCount: memberIds.length,
       }),
       false,
     )
@@ -1052,6 +1056,7 @@ export class ChurchDirectory extends DurableObject<Env> {
         kind: string
         is_member: number
         member_count: number
+        people_count: number
         message_id: string
         author_id: string
         author_name: string | null
@@ -1061,7 +1066,7 @@ export class ChurchDirectory extends DurableObject<Env> {
       }>(
         `SELECT r.report_id, r.channel_id, c.name AS channel_name, c.kind,
                 (m.person_id IS NOT NULL) AS is_member, ${MEMBER_COUNT} AS member_count,
-                r.message_id,
+                ${PEOPLE_COUNT} AS people_count, r.message_id,
                 r.author_id, a.name AS author_name, r.reporter_id, p.name AS reporter_name,
                 r.reported_at
          FROM reports r
@@ -1086,6 +1091,7 @@ export class ChurchDirectory extends DurableObject<Env> {
             serves: caller.serves,
             minor: caller.minor,
             memberCount: row.member_count,
+            peopleCount: row.people_count,
           }),
         )
         .map((row) => ({
@@ -2170,9 +2176,11 @@ export class ChurchDirectory extends DurableObject<Env> {
         serves: number
         birthdate: string | null
         member_count: number
+        people_count: number
       }>(
         `SELECT c.channel_id, p.person_id, p.role, c.kind, (m.person_id IS NOT NULL) AS is_member,
-                p.serves, b.birthdate, ${MEMBER_COUNT} AS member_count
+                p.serves, b.birthdate, ${MEMBER_COUNT} AS member_count,
+                ${PEOPLE_COUNT} AS people_count
          FROM people p
          JOIN channels c ON c.church_id = p.church_id
          LEFT JOIN memberships m ON m.church_id = c.church_id AND m.channel_id = c.channel_id
@@ -2192,6 +2200,7 @@ export class ChurchDirectory extends DurableObject<Env> {
         serves: countsAsServing(role, row.serves === 1),
         minor: isMinor(row.birthdate),
         memberCount: row.member_count,
+        peopleCount: row.people_count,
       }
       if (mayOpenAsMember(row.kind, standing)) openable.set(pair, 'member')
       else if (mayOpen(role, row.kind, standing)) openable.set(pair, 'oversight')
@@ -2211,9 +2220,15 @@ export class ChurchDirectory extends DurableObject<Env> {
     minor: boolean,
   ): Map<string, 'member' | 'oversight'> {
     const rows = this.ctx.storage.sql
-      .exec<{ channel_id: string; kind: string; is_member: number; member_count: number }>(
+      .exec<{
+        channel_id: string
+        kind: string
+        is_member: number
+        member_count: number
+        people_count: number
+      }>(
         `SELECT c.channel_id, c.kind, (m.person_id IS NOT NULL) AS is_member,
-                ${MEMBER_COUNT} AS member_count
+                ${MEMBER_COUNT} AS member_count, ${PEOPLE_COUNT} AS people_count
          FROM channels c
          LEFT JOIN memberships m
            ON m.church_id = c.church_id AND m.channel_id = c.channel_id AND m.person_id = ?
@@ -2230,6 +2245,7 @@ export class ChurchDirectory extends DurableObject<Env> {
         serves,
         minor,
         memberCount: row.member_count,
+        peopleCount: row.people_count,
       }
       if (mayOpenAsMember(row.kind, standing)) openable.set(row.channel_id, 'member')
       else if (mayOpen(role, row.kind, standing)) openable.set(row.channel_id, 'oversight')
@@ -2313,6 +2329,7 @@ export class ChurchDirectory extends DurableObject<Env> {
     quietHours: QuietHours | null
   }> {
     const memberCount = this.memberCountOf(churchId, channelId)
+    const peopleCount = this.peopleCountOf(churchId, channelId)
     return this.ctx.storage.sql
       .exec<{
         person_id: string
@@ -2348,6 +2365,7 @@ export class ChurchDirectory extends DurableObject<Env> {
           serves: countsAsServing(toRole(row.role), row.serves === 1),
           minor: isMinor(row.birthdate),
           memberCount,
+          peopleCount,
         }),
       )
       .map((row) => ({
@@ -2524,6 +2542,7 @@ export class ChurchDirectory extends DurableObject<Env> {
       serves: person.serves,
       minor: person.minor,
       memberCount: this.memberCountOf(identity.churchId, channelId),
+      peopleCount: this.peopleCountOf(identity.churchId, channelId),
     }
   }
 
@@ -2539,6 +2558,20 @@ export class ChurchDirectory extends DurableObject<Env> {
           channelId,
         )
         .toArray()[0]?.member_count ?? 0
+    )
+  }
+
+  /** How many current people, minors included, are members of a channel (`PEOPLE_COUNT`). */
+  private peopleCountOf(churchId: string, channelId: string): number {
+    return (
+      this.ctx.storage.sql
+        .exec<{ people_count: number }>(
+          `SELECT ${PEOPLE_COUNT} AS people_count FROM channels c
+           WHERE c.church_id = ? AND c.channel_id = ?`,
+          churchId,
+          channelId,
+        )
+        .toArray()[0]?.people_count ?? 0
     )
   }
 
@@ -2665,6 +2698,7 @@ export class ChurchDirectory extends DurableObject<Env> {
   /** Every current admin and chat admin who may open a channel, by the full grant rule. */
   private moderatorsOf(churchId: string, channelId: string, kind: ChannelKind): string[] {
     const memberCount = this.memberCountOf(churchId, channelId)
+    const peopleCount = this.peopleCountOf(churchId, channelId)
     return this.ctx.storage.sql
       .exec<{
         person_id: string
@@ -2690,6 +2724,7 @@ export class ChurchDirectory extends DurableObject<Env> {
           serves: countsAsServing(role, row.serves === 1),
           minor: isMinor(row.birthdate),
           memberCount,
+          peopleCount,
         }
         return mayModerate(role) && mayOpen(role, kind, standing)
       })
@@ -2977,6 +3012,8 @@ interface Standing {
   minor: boolean
   /** How many current adults are the channel's members (`MEMBER_COUNT`). */
   memberCount: number
+  /** How many current people, minors included, are the channel's members (`PEOPLE_COUNT`). */
+  peopleCount: number
 }
 
 /**
@@ -2995,15 +3032,18 @@ function mayOpen(role: Role, kind: string, standing: Standing): boolean {
 /**
  * The member rule, which tells the roster sync's eviction bookkeeping a member's access from an
  * admin's oversight: an open channel and announcements are open to every current person of the
- * church who serves; a team or team leads channel only to its members; and a private or small
- * group channel only to its members, once it has at least three.
+ * church who serves; a team or team leads channel only to its members, once at least three people
+ * belong to it, minors included; and a private or small group channel only to its members, once
+ * it has at least three adults.
  *
  * The youth rule (phon#17) caps a minor: they open announcements while they serve and the team and
  * team leads channels they are members of, and no open, small group or private channel.
  */
 function mayOpenAsMember(kind: string, standing: Standing): boolean {
   if (kind === 'announcements') return standing.serves
-  if (kind === 'team' || kind === 'team-leads') return standing.isMember
+  if (kind === 'team' || kind === 'team-leads') {
+    return standing.isMember && standing.peopleCount >= TEAM_CHANNEL_MINIMUM
+  }
   if (standing.minor) return false
   if (kind === 'open') return standing.serves
   if (kind === 'private') {
@@ -3034,6 +3074,7 @@ function creatableFor(person: {
         serves: person.serves,
         minor: person.minor,
         memberCount: 0,
+        peopleCount: 0,
       }),
   )
 }
@@ -3050,6 +3091,17 @@ const MEMBER_COUNT = `(SELECT COUNT(*) FROM memberships mc
   JOIN birthdates bc ON bc.church_id = mc.church_id AND bc.person_id = mc.person_id
     AND bc.birthdate <= ?
   WHERE mc.church_id = c.church_id AND mc.channel_id = c.channel_id)`
+
+/**
+ * How many current people of any age are members of the channel `c`, as a SQL expression over a
+ * `channels c` row: the count a team or team leads channel needs. A minor counts, since a minor
+ * opens the team channels they are members of. A person the age rule drops does not, since the sync
+ * takes them out of every channel. It takes no parameter.
+ */
+const PEOPLE_COUNT = `(SELECT COUNT(*) FROM memberships mp
+  JOIN people pp ON pp.church_id = mp.church_id AND pp.person_id = mp.person_id
+    AND pp.left_at IS NULL
+  WHERE mp.church_id = c.church_id AND mp.channel_id = c.channel_id)`
 
 const KNOWN_KINDS: ReadonlySet<string> = new Set<ChannelKind>([
   'announcements',

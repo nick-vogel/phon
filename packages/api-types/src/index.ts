@@ -196,8 +196,9 @@ export type ServerFrame =
 
 /**
  * How a channel is reached: `open` and `announcements` by everyone who serves, `team` and
- * `team-leads` by their synced members only, `small-group` by the synced members of a Planning
- * Center Group once it has three or more, and `private` by the members an admin sets.
+ * `team-leads` by their synced members only, once three or more people belong to it, `small-group`
+ * by the synced members of a Planning Center Group once it has three or more adults, and `private`
+ * by the members an admin sets.
  *
  * There is no direct message kind, and there never will be: no request can create a channel for
  * one or two people.
