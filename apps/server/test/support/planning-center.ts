@@ -27,7 +27,15 @@ interface PendingCode {
   scope: string
   claims: IdTokenClaims
   administrator: boolean
+  age: FakeAge
   used: boolean
+}
+
+/** What `GET /people/v2/me` says of a person's age: their birthdate, and whether they are a child. */
+interface FakeAge {
+  /** `YYYY-MM-DD`, null for none on file, or undefined to leave the attribute out. */
+  birthdate: string | null | undefined
+  child: boolean
 }
 
 /** Who an access or refresh token was issued to, in which organization, and what it may reach. */
@@ -36,6 +44,7 @@ interface Grant {
   organizationId: number
   scope: string
   administrator: boolean
+  age: FakeAge
 }
 
 /** A person signing in at the fake Planning Center. */
@@ -46,7 +55,27 @@ export interface FakeSignIn {
   claims?: Partial<IdTokenClaims>
   /** Whether the person is an organization administrator (`site_administrator`). */
   administrator?: boolean
+  /** The `birthdate` their People profile holds: absent to leave it out, null for none on file. */
+  birthdate?: string | null
+  /** Whether People marks them a child (`child`). Default false. */
+  child?: boolean
 }
+
+/**
+ * How the fake answers one person's People profile, `GET /people/v2/people/:id`: an active or an
+ * inactive profile (`status`), no such profile (404, as for a deleted profile or one merged into
+ * another), or a failed read: 403, 500, 429 on every call, a call that never gets an answer, or a
+ * 200 whose body is no JSON.
+ */
+export type FakeProfile =
+  | 'active'
+  | 'inactive'
+  | 'missing'
+  | 'refused'
+  | 'server-error'
+  | 'rate-limited'
+  | 'timeout'
+  | 'unparseable'
 
 export interface FakePlanningCenterOptions {
   /** The `expires_in`, in seconds, of the access tokens a code exchange issues. Default 7200. */
@@ -78,6 +107,10 @@ export function fakePlanningCenter(options: FakePlanningCenterOptions = {}) {
   const currentAccess = new Map<string, string>()
   /** Organization names a test set in place of `Church <organizationId>`. */
   const organizationNames = new Map<number, string>()
+  /** Administrator status a test changed after the person signed in, by person ID. */
+  const administratorNow = new Map<string, boolean>()
+  /** Each held People profile, by person ID. */
+  const profiles = new Map<string, FakeProfile>()
   /** How many of the next organization reads answer 500. */
   let failingOrganizationReads = 0
   /** The `Retry-After` of each of the next organization reads that answer 429, null for none. */
@@ -127,6 +160,7 @@ export function fakePlanningCenter(options: FakePlanningCenterOptions = {}) {
           organizationId: grant.organizationId,
           scope: grant.scope,
           administrator: grant.administrator,
+          age: grant.age,
         },
         options.refreshTokenLifetime ?? 7200,
       )
@@ -150,6 +184,7 @@ export function fakePlanningCenter(options: FakePlanningCenterOptions = {}) {
         organizationId: pending.claims.organization_id,
         scope: pending.scope,
         administrator: pending.administrator,
+        age: pending.age,
       },
       options.codeTokenLifetime ?? 7200,
       unsignedJwt(pending.claims),
@@ -165,10 +200,58 @@ export function fakePlanningCenter(options: FakePlanningCenterOptions = {}) {
       data: {
         type: 'Person',
         id: grant.personId,
-        attributes: { site_administrator: grant.administrator },
+        attributes: {
+          site_administrator: administratorNow.get(grant.personId) ?? grant.administrator,
+          child: grant.age.child,
+          ...(grant.age.birthdate === undefined ? {} : { birthdate: grant.age.birthdate }),
+        },
       },
     })
   })
+
+  /** Stubs one person's People profile, answered as `profiles` holds it at the time of the call. */
+  function installProfile(personId: string): void {
+    network.stubPath('GET', profileUrl(personId), async (request) => {
+      if (!request.headers.get('user-agent')) {
+        return Response.json({ errors: [{ status: '403' }] }, { status: 403 })
+      }
+      const grant = grantFor(request)
+      if (grant === undefined || !grant.scope.split(' ').includes('people')) {
+        return Response.json({ errors: [{ status: '401' }] }, { status: 401 })
+      }
+      switch (profiles.get(personId) ?? 'missing') {
+        case 'active':
+          return Response.json({ data: profileRecord(personId, null) })
+        case 'inactive':
+          return Response.json({ data: profileRecord(personId, '2026-06-01T12:00:00Z') })
+        case 'missing':
+          return Response.json({ errors: [{ status: '404', title: 'Not Found' }] }, { status: 404 })
+        case 'refused':
+          return Response.json({ errors: [{ status: '403', title: 'Forbidden' }] }, { status: 403 })
+        case 'server-error':
+          return Response.json({ errors: [{ status: '500' }] }, { status: 500 })
+        case 'rate-limited':
+          return Response.json(
+            { errors: [{ status: '429', title: 'Too Many Requests' }] },
+            { status: 429, headers: { 'retry-after': '0' } },
+          )
+        case 'timeout':
+          throw new DOMException('The operation timed out.', 'TimeoutError')
+        case 'unparseable':
+          return new Response('<html>Bad gateway</html>', {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+      }
+    })
+  }
+
+  /** Holds a profile for a person who has none held yet, unless another fake answers for them. */
+  function ensureProfile(personId: string): void {
+    if (profiles.has(personId) || network.hasPathStub('GET', profileUrl(personId))) return
+    profiles.set(personId, 'active')
+    installProfile(personId)
+  }
 
   // A path stub: `planningCenterGet` adds `per_page` to every read.
   network.stubPath('GET', `${PLANNING_CENTER}/people/v2`, (request) => {
@@ -244,6 +327,7 @@ export function fakePlanningCenter(options: FakePlanningCenterOptions = {}) {
         clientId: query.get('client_id') ?? '',
         scope: query.get('scope') ?? '',
         administrator: person.administrator ?? false,
+        age: { birthdate: person.birthdate, child: person.child ?? false },
         used: false,
         claims: {
           iss: PLANNING_CENTER,
@@ -258,6 +342,8 @@ export function fakePlanningCenter(options: FakePlanningCenterOptions = {}) {
           ...person.claims,
         },
       })
+      // Everyone who signs in has a People profile.
+      ensureProfile(person.personId)
       const back = new URL(redirectUri)
       back.searchParams.set('code', code)
       back.searchParams.set('state', query.get('state') ?? '')
@@ -276,6 +362,33 @@ export function fakePlanningCenter(options: FakePlanningCenterOptions = {}) {
 
     /** The grant behind a request's bearer token, for fakes of other Planning Center APIs. */
     grantFor,
+
+    /**
+     * Sets how a person's People profile answers from now on, as an administrator would by setting
+     * it inactive, deleting it or merging it into another, or as a failing Planning Center would.
+     */
+    holdProfile(personId: string, profile: FakeProfile): void {
+      profiles.set(personId, profile)
+      installProfile(personId)
+    },
+
+    /** Holds an active profile for a person with none held, as everyone in Planning Center has. */
+    ensureProfile,
+
+    /** Every read of a People profile so far, as person IDs in call order. */
+    profileReads(): string[] {
+      return network
+        .calls()
+        .map((call) => new URL(call.url))
+        .filter((url) => url.origin === PLANNING_CENTER)
+        .map((url) => /^\/people\/v2\/people\/([^/]+)$/.exec(url.pathname)?.[1])
+        .filter((personId): personId is string => personId !== undefined)
+    },
+
+    /** Makes a person an organization administrator, or no longer one, for every later check. */
+    setAdministrator(personId: string, administrator: boolean): void {
+      administratorNow.set(personId, administrator)
+    },
 
     /** Renames an organization in Planning Center People, for every later read. */
     renameOrganization(organizationId: number, name: string): void {
@@ -301,6 +414,24 @@ export function fakePlanningCenter(options: FakePlanningCenterOptions = {}) {
      */
     reachRateLimitOnOrganizationReads(count: number): void {
       organizationReadsAtLimit = count
+    },
+  }
+}
+
+function profileUrl(personId: string): string {
+  return `${PLANNING_CENTER}/people/v2/people/${personId}`
+}
+
+/** A People profile as Planning Center answers one: its `status`, and when it was made inactive. */
+function profileRecord(personId: string, inactivatedAt: string | null) {
+  return {
+    type: 'Person',
+    id: personId,
+    attributes: {
+      first_name: personId,
+      last_name: '',
+      status: inactivatedAt === null ? 'active' : 'inactive',
+      inactivated_at: inactivatedAt,
     },
   }
 }

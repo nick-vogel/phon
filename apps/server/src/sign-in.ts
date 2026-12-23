@@ -4,11 +4,14 @@ import type {
   SignInRequest,
   SignInSession,
 } from '@phon/api-types'
+import { ageGroup } from './age.ts'
+import { newAdminPushes, sendPushes } from './expo-push.ts'
 import {
   authorizeUrl,
   exchangeCode,
   exchangeCodeForTokens,
-  isOrganizationAdministrator,
+  type OrganizationAdministrator,
+  readOrganizationAdministrator,
 } from './planning-center.ts'
 import { newSession } from './session.ts'
 
@@ -21,7 +24,8 @@ import { newSession } from './session.ts'
  * - `GET /auth/callback` sends Planning Center's answer back to the app at `phon://sign-in`.
  * - `POST /auth/session` exchanges the code and answers a Phon session.
  *
- * Connecting a church, which names its first admin, is the same flow with the People scope added:
+ * Connecting a church, which adds a Planning Center administrator as an admin, is the same flow
+ * with the People scope added:
  * `GET /auth/connect/start`, the same callback, and `POST /auth/connect`.
  */
 
@@ -148,10 +152,13 @@ async function session(request: Request, url: URL, env: Env): Promise<Response> 
 }
 
 /**
- * Connects a church: a Planning Center organization administrator signs in with their own
- * account, and when their church has no admin yet they become its first admin and get a session.
- * Anyone else is refused and granted nothing. The Planning Center tokens are dropped here, once
- * the administrator check has read with the access token.
+ * Connects a church: a Planning Center organization administrator signs in with their own account
+ * and becomes an admin of their church, its first or one more beside the admins it has, and gets a
+ * session. Every admin from before is alerted by name. No one loses their role. A current admin is
+ * only signed in, and no one is alerted. The administrator check runs before anything changes:
+ * anyone else is refused and granted nothing, and so is anyone the age rule keeps out of Phon. The
+ * Planning Center tokens are dropped here, once the administrator check has read with the access
+ * token. A failed alert keeps the new admin, and is logged without who anyone is.
  */
 async function connectChurch(request: Request, url: URL, env: Env): Promise<Response> {
   const body = await readCodeRequest(request)
@@ -165,9 +172,9 @@ async function connectChurch(request: Request, url: URL, env: Env): Promise<Resp
   })
   if (exchanged === null || exchanged.tokens === null) return refuseConnect('sign-in-failed', 400)
   const { person, tokens } = exchanged
-  if (!(await isOrganizationAdministrator(tokens.accessToken))) {
-    return refuseConnect('not-administrator', 403)
-  }
+  const administrator = await readOrganizationAdministrator(tokens.accessToken)
+  if (administrator === null) return refuseConnect('not-administrator', 403)
+  if (keptOutByAge(administrator)) return refuseConnect('not-eligible', 403)
 
   const churchId = churchIdFor(person.organizationId)
   const { token, tokenHash } = await newSession(churchId)
@@ -176,11 +183,34 @@ async function connectChurch(request: Request, url: URL, env: Env): Promise<Resp
     person.name ?? person.personId,
     tokenHash,
   )
-  if (connected === 'already-connected') return refuseConnect('already-connected', 409)
+  if (connected.outcome === 'not-eligible') return refuseConnect('not-eligible', 403)
+  if (connected.outcome === 'added') {
+    try {
+      await sendPushes(
+        env,
+        churchId,
+        newAdminPushes(connected.name, person.personId, connected.devices),
+      )
+    } catch (error) {
+      // The error's name only: a message may carry a device token.
+      const kind = error instanceof Error ? error.name : 'unknown error'
+      console.error(
+        `Alerting ${churchId}'s admins to a new admin failed (${kind}); the new admin stays`,
+      )
+    }
+  }
   return Response.json({ token } satisfies SignInSession, { headers: NO_STORE })
 }
 
-function refuseConnect(problem: ChurchConnectRefusal['problem'], status: 400 | 403 | 409) {
+/**
+ * Whether the age rule keeps a person out of Phon, by what their own People profile says: People
+ * marks them a child, or their birthdate makes them under 13, as the roster sync would drop them.
+ */
+function keptOutByAge(administrator: OrganizationAdministrator): boolean {
+  return administrator.child || ageGroup(administrator.birthdate) === 'under-13'
+}
+
+function refuseConnect(problem: ChurchConnectRefusal['problem'], status: 400 | 403) {
   return Response.json({ problem } satisfies ChurchConnectRefusal, { status, headers: NO_STORE })
 }
 

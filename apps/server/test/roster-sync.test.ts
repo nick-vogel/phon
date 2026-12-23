@@ -11,9 +11,11 @@ import {
   openSocket,
   postFrame,
   readHistory,
+  registerDevice,
   seedChurch,
 } from './support/church.ts'
 import { runScheduled } from './support/deployed.ts'
+import { fakeExpoPush, tokenOf } from './support/expo-push.ts'
 import {
   asSession,
   connectChurch,
@@ -633,6 +635,111 @@ describe('the roster sync and the people who hold a role', () => {
       status: 403,
       role: undefined,
     })
+  })
+})
+
+describe("the roster sync and a role holder's Planning Center profile", () => {
+  it('reads the People profile of each admin and chat admin on no team and in no Group, and no one else', async () => {
+    const { planningCenter, services, ivyToken } = await churchWithOfficeAdmin()
+    await runScheduled()
+    await assignRole(ivyToken, 'bo', 'chat-admin')
+    await assignRole(ivyToken, 'ana', 'admin')
+    services.removeMember('11', 'bo')
+    services.removeMember('14', 'bo')
+    const before = planningCenter.profileReads().length
+
+    await runScheduled()
+
+    expect(planningCenter.profileReads().slice(before).sort()).toEqual(['bo', 'ivy'])
+  })
+
+  it('keeps an admin whose profile is active', async () => {
+    const { planningCenter, organizationId, ivyToken } = await churchWithOfficeAdmin()
+    planningCenter.holdProfile('ivy', 'active')
+
+    await runScheduled()
+
+    expect(planningCenter.profileReads()).toContain('ivy')
+    expect(await meOf(ivyToken)).toEqual({ status: 200, role: 'admin' })
+    expect(await signInAndMe(planningCenter, organizationId, 'ivy')).toEqual({
+      status: 200,
+      role: 'admin',
+    })
+  })
+
+  it.each(['missing', 'inactive'] as const)(
+    'takes out the only admin once her profile is %s, and lets another Planning Center administrator become the admin',
+    async (profile) => {
+      const expo = fakeExpoPush()
+      const { planningCenter, organizationId, churchId, ivyToken } = await churchWithOfficeAdmin()
+      expect((await registerDevice(churchId, 'ivy', tokenOf('ivy'))).status).toBe(204)
+      planningCenter.holdProfile('ivy', profile)
+
+      await runScheduled()
+
+      expect(await meOf(ivyToken)).toEqual({ status: 401, role: undefined })
+      expect(await signInAndMe(planningCenter, organizationId, 'ivy')).toEqual({
+        status: 403,
+        role: undefined,
+      })
+      const ana = await connectChurch(planningCenter, {
+        organizationId,
+        personId: 'ana',
+        administrator: true,
+      })
+      expect(ana.session.status).toBe(200)
+      expect(await signInAndMe(planningCenter, organizationId, 'ana')).toEqual({
+        status: 200,
+        role: 'admin',
+      })
+      // No one was an admin when Ana connected, so no one is alerted: Ivy has left.
+      expect(expo.pushes()).toEqual([])
+    },
+  )
+
+  it('takes out a chat admin on no team whose profile is gone', async () => {
+    const { planningCenter, services, organizationId, ivyToken } = await churchWithOfficeAdmin()
+    await runScheduled()
+    await assignRole(ivyToken, 'bo', 'chat-admin')
+    services.removeMember('11', 'bo')
+    services.removeMember('14', 'bo')
+    planningCenter.holdProfile('bo', 'missing')
+
+    await runScheduled()
+
+    expect(await signInAndMe(planningCenter, organizationId, 'bo')).toEqual({
+      status: 403,
+      role: undefined,
+    })
+    expect(await meOf(ivyToken)).toEqual({ status: 200, role: 'admin' })
+  })
+
+  it.each(['refused', 'server-error', 'rate-limited', 'timeout', 'unparseable'] as const)(
+    'keeps an admin exactly as she is when the read of her profile fails (%s)',
+    async (failure) => {
+      const { planningCenter, organizationId, ivyToken } = await churchWithOfficeAdmin()
+      planningCenter.holdProfile('ivy', failure)
+
+      await runScheduled()
+
+      expect(planningCenter.profileReads()).toContain('ivy')
+      expect(await meOf(ivyToken)).toEqual({ status: 200, role: 'admin' })
+      expect(await signInAndMe(planningCenter, organizationId, 'ivy')).toEqual({
+        status: 200,
+        role: 'admin',
+      })
+    },
+  )
+
+  it('keeps an admin whose profile reads as missing once the sync account is no longer an organization administrator', async () => {
+    const { planningCenter, ivyToken } = await churchWithOfficeAdmin()
+    planningCenter.holdProfile('ivy', 'missing')
+    planningCenter.setAdministrator('sync', false)
+
+    await runScheduled()
+
+    expect(planningCenter.profileReads()).toContain('ivy')
+    expect(await meOf(ivyToken)).toEqual({ status: 200, role: 'admin' })
   })
 })
 

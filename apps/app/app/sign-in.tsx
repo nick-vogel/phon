@@ -18,6 +18,7 @@ const OUTCOME_TEXT: Record<Exclude<Outcome, 'signed-in'>, string> = {
     'Phon does not know you for this church yet. Ask your church to add you to a team in Planning Center. If you are a Planning Center administrator setting Phon up for your church, connect your church instead.',
   'not-administrator':
     'Only a Planning Center administrator of your church can connect it to Phon.',
+  'not-eligible': 'Phon cannot add you as an admin of this church.',
   'already-connected':
     'Your church is already connected to Phon. Ask one of its admins to add you.',
   cancelled: 'Sign-in was cancelled.',
@@ -32,9 +33,10 @@ const SYNC_CONNECTED_TEXT =
  * The sign-in screen: the Planning Center sign-in first, and what came of it in plain words, then
  * always the email code sign-in for a person whose only login is Church Center. At the bottom, in
  * the order an administrator setting Phon up does them, always the two setup actions under a note
- * that says who they are for: connect the church, which names its first admin even when the roster
- * sync already knows them as a member (phon#4), then connect the church's sync account. A finished
- * sign-in or church connect saves the session, and the layout's guards then show the channels.
+ * that says who they are for: connect the church, which makes a Planning Center administrator an
+ * admin, the first or one more, even when the roster sync already knows them as a member (phon#4),
+ * then connect the church's sync account. A finished sign-in or church connect saves the session,
+ * and the layout's guards then show the channels.
  * Back from a sync account connect that finished, it says so in place of any earlier outcome,
  * until the person starts another sign-in or connect.
  */
@@ -90,7 +92,8 @@ export default function SignIn() {
           />
           <View style={styles.setup}>
             <Text style={styles.setupNote}>
-              Setting up Phon for your church? A Planning Center administrator starts here.
+              Setting up Phon for your church, or does it need another admin? A Planning Center
+              administrator starts here.
             </Text>
             <Button label="Connect your church" variant="plain" disabled={busy} onPress={connect} />
             <Button

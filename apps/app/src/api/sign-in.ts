@@ -57,21 +57,23 @@ export async function signIn(): Promise<SignInOutcome> {
 }
 
 /**
- * How connecting a church ended: connected and signed in as its first admin, refused because the
- * person is not a Planning Center administrator or because the church already has an admin,
- * closed by the person, or anything else that went wrong.
+ * How connecting a church ended: signed in as an admin, refused because the person is not a
+ * Planning Center administrator or because the age rule keeps them out of Phon, refused because
+ * the church already has an admin (what a server from before admin recovery answered), closed by
+ * the person, or anything else that went wrong.
  */
 export type ConnectOutcome =
   | 'signed-in'
   | 'not-administrator'
+  | 'not-eligible'
   | 'already-connected'
   | 'cancelled'
   | 'failed'
 
 /**
  * Connects the person's church to Phon: the same Planning Center sign-in, which the server lets
- * through only for an organization administrator of a church with no admin yet. That person
- * becomes the church's first admin and is signed in.
+ * through only for an organization administrator. That person becomes an admin of the church,
+ * its first or one more beside the admins it has, and is signed in.
  */
 export async function connectChurch(): Promise<ConnectOutcome> {
   const authorized = await authorize('/auth/connect/start', SIGN_IN_RETURN_URL)
@@ -83,6 +85,7 @@ export async function connectChurch(): Promise<ConnectOutcome> {
   }
   const problem = (answer.body as ChurchConnectRefusal | null)?.problem
   if (answer.status === 403 && problem === 'not-administrator') return 'not-administrator'
+  if (answer.status === 403 && problem === 'not-eligible') return 'not-eligible'
   if (answer.status === 409 && problem === 'already-connected') return 'already-connected'
   return 'failed'
 }

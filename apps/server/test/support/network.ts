@@ -83,6 +83,11 @@ export const network = {
     pathStubs.set(key(method, urlWithoutQuery), respond)
   },
 
+  /** Whether a path stub answers calls with `method` to `urlWithoutQuery`. */
+  hasPathStub(method: string, urlWithoutQuery: string): boolean {
+    return pathStubs.has(key(method, urlWithoutQuery))
+  },
+
   /** Every call made since the last reset, in order, stubbed or not. */
   calls(): RecordedCall[] {
     return [...recorded]

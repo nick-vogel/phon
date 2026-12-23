@@ -220,6 +220,8 @@ function peoplePerson(person: FakeGroupMember) {
       last_name: rest.join(' '),
       birthdate: person.birthdate === undefined ? ADULT_BIRTHDATE : person.birthdate,
       child: person.child ?? false,
+      status: 'active',
+      inactivated_at: null,
       avatar: person.avatar === undefined ? initialsImage(person.name) : person.avatar,
     },
   }

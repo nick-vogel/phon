@@ -1578,20 +1578,28 @@ export class ChurchDirectory extends DurableObject<Env> {
   }
 
   /**
-   * Connects a church: names its first admin and starts their session, in one transaction. The
-   * caller has already checked that the person is a Planning Center organization administrator.
-   * A person the directory does not know yet is added under the name given; one it knows keeps
-   * their name. Once the church has an admin, every later connect is refused and changes nothing.
+   * Connects a church: makes the person an admin and starts their session, in one transaction. The
+   * caller has already checked that they are a Planning Center organization administrator whom
+   * Planning Center does not mark as under 13 or a child. A person whose birthdate on file here is
+   * under 13 is refused (`not-eligible`) and nothing changes. A current admin is only signed in
+   * (`already-admin`). Anyone else becomes an admin: the church's first (`first-admin`), or one
+   * more beside the admins it has (`added`), which answers the person's name and the devices of
+   * every admin from before, to alert. No one loses their role. A person the directory does not
+   * know yet is added under the name given; one it knows keeps their name.
    */
-  connectChurch(
-    identity: Identity,
-    name: string,
-    tokenHash: string,
-  ): 'connected' | 'already-connected' {
+  connectChurch(identity: Identity, name: string, tokenHash: string): ChurchConnect {
     const sql = this.ctx.storage.sql
-    return this.ctx.storage.transactionSync(() => {
+    return this.ctx.storage.transactionSync((): ChurchConnect => {
       this.createTables()
-      if (this.adminCount(identity.churchId) > 0) return 'already-connected'
+      const birthdate = this.birthdateOf(identity)
+      if (birthdate !== null && ageGroup(birthdate) === 'under-13') {
+        return { outcome: 'not-eligible' }
+      }
+      const admins = this.adminIds(identity.churchId)
+      if (admins.includes(identity.personId)) {
+        this.insertSession(identity, tokenHash)
+        return { outcome: 'already-admin' }
+      }
       sql.exec(
         `INSERT INTO people (church_id, person_id, name, role) VALUES (?, ?, ?, 'admin')
          ON CONFLICT (church_id, person_id) DO UPDATE SET role = 'admin', left_at = NULL`,
@@ -1600,8 +1608,29 @@ export class ChurchDirectory extends DurableObject<Env> {
         name,
       )
       this.insertSession(identity, tokenHash)
-      return 'connected'
+      if (admins.length === 0) return { outcome: 'first-admin' }
+      return {
+        outcome: 'added',
+        name: this.currentPerson(identity)?.name ?? name,
+        devices: this.devicesOf(identity.churchId, admins),
+      }
     })
+  }
+
+  /**
+   * The current admins and chat admins of a church: the people the roster sync keeps without a
+   * team or a Group (`staysWithoutRoster`), and whose People profile it reads when it does.
+   */
+  roleHolders(churchId: string): string[] {
+    if (!this.tablesExist()) return []
+    return this.ctx.storage.sql
+      .exec<{ person_id: string; role: string }>(
+        'SELECT person_id, role FROM people WHERE church_id = ? AND left_at IS NULL',
+        churchId,
+      )
+      .toArray()
+      .filter((row) => staysWithoutRoster(toRole(row.role)))
+      .map((row) => row.person_id)
   }
 
   /**
@@ -1842,8 +1871,9 @@ export class ChurchDirectory extends DurableObject<Env> {
    * Applies a whole synced roster in one transaction: people added, renamed, marked as on a team or
    * not, or marked as left when they are on no team and in no synced Group (and back when they
    * return), except that an admin or chat admin on no team and in no Group stays, and anyone the
-   * age rule dropped leaves whatever their role. Every admin and chat admin counts as serving
-   * whether or not they are on a team or in a Group (`countsAsServing`); each roster person's
+   * age rule dropped or whose People profile is inactive or gone (`departed`) leaves whatever their
+   * role. Every admin and chat admin counts as serving whether or not they are on a team or in a
+   * Group (`countsAsServing`); each roster person's
    * birthdate and photo made exactly the roster's, any birthdate on file before 1900-01-01 cleared
    * with that person's photo, and a dropped person's photo deleted; the Group types Planning Center
    * listed (when they were read); the synced channels created or renamed; and the memberships of
@@ -1921,6 +1951,7 @@ export class ChurchDirectory extends DurableObject<Env> {
       )
       const current = new Set(roster.people.map((person) => person.personId))
       const dropped = new Set(roster.dropped)
+      const departed = new Set(roster.departed ?? [])
       for (const { person_id, role } of sql
         .exec<{ person_id: string; role: string }>(
           'SELECT person_id, role FROM people WHERE church_id = ? AND left_at IS NULL',
@@ -1928,7 +1959,11 @@ export class ChurchDirectory extends DurableObject<Env> {
         )
         .toArray()) {
         if (current.has(person_id)) continue
-        if (staysWithoutRoster(toRole(role)) && !dropped.has(person_id)) {
+        if (
+          staysWithoutRoster(toRole(role)) &&
+          !dropped.has(person_id) &&
+          !departed.has(person_id)
+        ) {
           // Kept current by their role on no team. Their role still counts them as serving
           // (`countsAsServing`), until a demotion gives them the plain member rule.
           sql.exec(
@@ -2407,12 +2442,18 @@ export class ChurchDirectory extends DurableObject<Env> {
 
   /** How many current admins the church has. */
   private adminCount(churchId: string): number {
+    return this.adminIds(churchId).length
+  }
+
+  /** The church's current admins, by person ID. */
+  private adminIds(churchId: string): string[] {
     return this.ctx.storage.sql
-      .exec(
-        "SELECT 1 FROM people WHERE church_id = ? AND role = 'admin' AND left_at IS NULL",
+      .exec<{ person_id: string }>(
+        "SELECT person_id FROM people WHERE church_id = ? AND role = 'admin' AND left_at IS NULL",
         churchId,
       )
-      .toArray().length
+      .toArray()
+      .map((row) => row.person_id)
   }
 
   /**
@@ -3142,13 +3183,24 @@ export interface OpenReports {
   reports: Array<Omit<Report, 'message'> & { messageId: string }>
 }
 
+/**
+ * How connecting a church ended for the person: the church's first admin, signed in as the admin
+ * they already were, one more admin beside the admins from before (their name, and those admins'
+ * devices to alert), or refused by the age rule with nothing changed.
+ */
+export type ChurchConnect =
+  | { outcome: 'first-admin' }
+  | { outcome: 'already-admin' }
+  | { outcome: 'added'; name: string; devices: BadgedDevice[] }
+  | { outcome: 'not-eligible' }
+
 /** What one roster sync found, ready to apply. */
 export interface SyncedRoster {
   /**
    * Everyone on any team or in any synced Group, none under 13, each with whether they serve on a
    * team, their birthdate or null for none on file, and the photo the avatar rule lets them keep
    * (`syncedAvatar`) or null. Anyone else in the directory has left, unless their role keeps them
-   * (`staysWithoutRoster`) and they are not among `dropped`.
+   * (`staysWithoutRoster`) and they are not among `dropped` or `departed`.
    */
   people: Array<{
     personId: string
@@ -3162,6 +3214,11 @@ export interface SyncedRoster {
    * by Groups. Each has left, whatever their role.
    */
   dropped: string[]
+  /**
+   * The admins and chat admins the roster does not list whose People profile Planning Center
+   * answered as inactive or gone. Each has left, whatever their role. None when absent.
+   */
+  departed?: string[]
   /**
    * Every Group type Planning Center listed, whether or not its sync is on, or null when this sync
    * could not read them, which keeps the list the last sync saw.

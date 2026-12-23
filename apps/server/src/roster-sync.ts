@@ -1,9 +1,17 @@
-import { ageGroup, EARLIEST_BIRTHDATE, isCalendarDate, utcToday } from './age.ts'
+import { ageGroup, utcToday } from './age.ts'
 import { syncedAvatar } from './avatar.ts'
 import { channelObjectName } from './channel.ts'
 import type { SyncedRoster } from './church-directory.ts'
 import { REGISTRY_NAME } from './church-registry.ts'
-import { planningCenterGet, type Resource, readOrganizationName } from './planning-center.ts'
+import {
+  type Collection,
+  isOrganizationAdministrator,
+  PlanningCenterStatusError,
+  personBirthdate,
+  planningCenterGet,
+  type Resource,
+  readOrganizationName,
+} from './planning-center.ts'
 import {
   readGroups,
   readGroupTypes,
@@ -67,9 +75,9 @@ export async function syncAllChurches(env: Env): Promise<void> {
 /**
  * Syncs one church: refreshes the sync account's token when it is about to expire (storing the
  * new pair before anything else), reads the whole roster (Services teams, the Group types, and the
- * Groups of the enabled types), and applies it only once all of it was read. With no Group type
- * on that the latest sync saw, a failed Group types read does not stop it: Services alone is
- * applied. A person who lost a channel, in this sync or an earlier one, has their live sockets on
+ * Groups of the enabled types) and the People profile of each admin and chat admin it does not
+ * list, and applies it only once all of it was read. With no Group type on that the latest sync
+ * saw, a failed Group types read does not stop it: Services alone is applied. A person who lost a channel, in this sync or an earlier one, has their live sockets on
  * it closed, and the email sign-in rows no one can use again and the sessions past their lifetime
  * are swept, whether or not this sync's read succeeds.
  */
@@ -153,7 +161,46 @@ async function readAndApplyRoster(
           groupTypes.map((type) => type.groupTypeId).filter((id) => enabled.has(id)),
         )
   const profiles = await readProfiles(accessToken, groupOnlyPeople(roster, groups))
-  await directory.applyRoster(churchId, toSyncedRoster(roster, groupTypes, groups, profiles))
+  const synced = toSyncedRoster(roster, groupTypes, groups, profiles)
+  const departed = await departedRoleHolders(directory, churchId, accessToken, synced)
+  await directory.applyRoster(churchId, { ...synced, departed })
+}
+
+/**
+ * The admins and chat admins the roster does not list whose People profile Planning Center
+ * answers as inactive, or as gone (404: deleted, or merged into another profile, which deletes it).
+ * A gone profile counts only while the sync account is still an organization administrator, who
+ * can read every profile, so a narrowed sync account never takes anyone out. Any other answer,
+ * a refusal, a rate limit, a server error, a call that fails or a body that is not a profile,
+ * leaves the person as they are, and the count of them is logged without who they are.
+ */
+async function departedRoleHolders(
+  directory: Directory,
+  churchId: string,
+  accessToken: string,
+  roster: SyncedRoster,
+): Promise<string[]> {
+  const listed = new Set([...roster.people.map((person) => person.personId), ...roster.dropped])
+  const holders = (await directory.roleHolders(churchId)).filter((id) => !listed.has(id))
+  const departed: string[] = []
+  const gone: string[] = []
+  let unread = 0
+  for (const personId of holders) {
+    const read = await readProfile(accessToken, personId)
+    if (read.found === 'inactive') departed.push(personId)
+    else if (read.found === 'missing') gone.push(personId)
+    else if (read.found === 'unknown') unread += 1
+  }
+  if (gone.length > 0) {
+    if (await isOrganizationAdministrator(accessToken)) departed.push(...gone)
+    else unread += gone.length
+  }
+  if (unread > 0) {
+    console.error(
+      `Reading ${unread} role holders' People profiles in ${churchId} gave no answer to go on; they stay as they are`,
+    )
+  }
+  return departed
 }
 
 /**
@@ -224,7 +271,7 @@ export async function readRoster(accessToken: string): Promise<ServicesRoster> {
       memberIds.add(person.id)
       people.set(person.id, {
         name: personName(person),
-        birthdate: birthdateOf(person),
+        birthdate: personBirthdate(person),
         photoUrl: photoOf(person, 'photo_url'),
       })
     }
@@ -246,7 +293,7 @@ export async function readRoster(accessToken: string): Promise<ServicesRoster> {
       if (!people.has(personId)) {
         people.set(personId, {
           name: person ? personName(person) : personId,
-          birthdate: person ? birthdateOf(person) : null,
+          birthdate: person ? personBirthdate(person) : null,
           photoUrl: person ? photoOf(person, 'photo_url') : null,
         })
       }
@@ -399,12 +446,45 @@ export async function readProfiles(
       accessToken,
     )
     const person = read.data.find((record) => record.id === personId)
-    profiles.set(personId, {
-      birthdate: person ? birthdateOf(person) : null,
-      avatar: person ? photoOf(person, 'avatar') : null,
-    })
+    profiles.set(personId, person ? profileOf(person) : { birthdate: null, avatar: null })
   }
   return profiles
+}
+
+/**
+ * What one read of a People profile found: an active or an inactive one (its `status`), with the
+ * birthdate and photo it holds; none at all (`missing`, a 404); or nothing to go on (`unknown`).
+ */
+export type ProfileRead =
+  | { found: 'active' | 'inactive'; profile: PeopleProfile }
+  | { found: 'missing' }
+  | { found: 'unknown' }
+
+/**
+ * Reads one person's People profile (`GET /people/v2/people/:id`) with the sync account's token,
+ * paced and retried as every sync read is. A 404 is `missing`. Every other failure is `unknown`:
+ * a refusal, 429 after the retries, a server error, a call that throws, a body that is no JSON, a
+ * record for anyone else, and a `status` other than `active` or `inactive`. Never throws.
+ */
+export async function readProfile(accessToken: string, personId: string): Promise<ProfileRead> {
+  let read: Collection
+  try {
+    read = await planningCenterGet(`/people/v2/people/${encodeURIComponent(personId)}`, accessToken)
+  } catch (error) {
+    return error instanceof PlanningCenterStatusError && error.status === 404
+      ? { found: 'missing' }
+      : { found: 'unknown' }
+  }
+  const person = read.data.length === 1 ? read.data[0] : undefined
+  if (person?.type !== 'Person' || person.id !== personId) return { found: 'unknown' }
+  const status = person.attributes?.status
+  if (status !== 'active' && status !== 'inactive') return { found: 'unknown' }
+  return { found: status, profile: profileOf(person) }
+}
+
+/** The birthdate and photo a People profile holds. */
+function profileOf(person: Resource): PeopleProfile {
+  return { birthdate: personBirthdate(person), avatar: photoOf(person, 'avatar') }
 }
 
 function personName(person: Resource): string {
@@ -421,13 +501,4 @@ function personName(person: Resource): string {
 function photoOf(person: Resource, attribute: 'photo_url' | 'avatar'): string | null {
   const url = person.attributes?.[attribute]
   return typeof url === 'string' ? url : null
-}
-
-/**
- * A Planning Center person's birthdate on file, or null for none, for one that is no date, and for
- * one before `EARLIEST_BIRTHDATE`. A date in the future is kept: the age rule counts it as under 13.
- */
-function birthdateOf(person: Resource): string | null {
-  const birthdate = person.attributes?.birthdate
-  return isCalendarDate(birthdate) && birthdate >= EARLIEST_BIRTHDATE ? birthdate : null
 }

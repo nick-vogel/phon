@@ -1,3 +1,5 @@
+import { EARLIEST_BIRTHDATE, isCalendarDate } from './age.ts'
+
 /**
  * Everything the Worker knows about Planning Center: its origin, its authorize URL, its token
  * endpoint, the administrator check, the organization's name, the paced collection reader, and the
@@ -157,29 +159,55 @@ export async function refreshTokens(
 }
 
 /**
- * Whether the account an access token belongs to is a Planning Center organization administrator
- * (`site_administrator` on `GET /people/v2/me`). The one administrator check: connecting a sync
- * account uses it, and so does naming a church's first admin (phon#6). Anything but a clear yes,
- * a refused call included, is no.
+ * What the administrator check read of an organization administrator's own People profile: the
+ * birthdate on file (`personBirthdate`), and whether People marks them a child.
  */
-export async function isOrganizationAdministrator(accessToken: string): Promise<boolean> {
+export interface OrganizationAdministrator {
+  birthdate: string | null
+  child: boolean
+}
+
+/**
+ * The account an access token belongs to, when it is a Planning Center organization administrator
+ * (`site_administrator` on `GET /people/v2/me`), with what its profile says of its age; null
+ * otherwise. The one administrator check: connecting a sync account uses it, and so does
+ * connecting a church, which adds the person as an admin. Anything but a clear yes, a refused
+ * call included, is null.
+ */
+export async function readOrganizationAdministrator(
+  accessToken: string,
+): Promise<OrganizationAdministrator | null> {
   let response: Response
   try {
     response = await planningCenterFetch('/people/v2/me', {
       headers: { authorization: `Bearer ${accessToken}` },
     })
   } catch {
-    return false
+    return null
   }
-  if (!response.ok) return false
+  if (!response.ok) return null
   try {
-    const body = (await response.json()) as {
-      data?: { attributes?: { site_administrator?: unknown } }
-    }
-    return body.data?.attributes?.site_administrator === true
+    const body = (await response.json()) as { data?: Resource }
+    const me = body.data
+    if (me?.attributes?.site_administrator !== true) return null
+    return { birthdate: personBirthdate(me), child: me.attributes.child === true }
   } catch {
-    return false
+    return null
   }
+}
+
+/** Whether the account an access token belongs to is an organization administrator. */
+export async function isOrganizationAdministrator(accessToken: string): Promise<boolean> {
+  return (await readOrganizationAdministrator(accessToken)) !== null
+}
+
+/**
+ * A Planning Center person's birthdate on file, or null for none, for one that is no date, and for
+ * one before `EARLIEST_BIRTHDATE`. A date in the future is kept: the age rule counts it as under 13.
+ */
+export function personBirthdate(person: Resource): string | null {
+  const birthdate = person.attributes?.birthdate
+  return isCalendarDate(birthdate) && birthdate >= EARLIEST_BIRTHDATE ? birthdate : null
 }
 
 /**
@@ -309,6 +337,20 @@ export interface Collection {
   included: Resource[]
 }
 
+/**
+ * A read Planning Center answered with an error status: 429 once the retries ran out, or any other
+ * status that is not 2xx. A caller that must tell 404 apart reads `status`.
+ */
+export class PlanningCenterStatusError extends Error {
+  readonly status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.name = 'PlanningCenterStatusError'
+    this.status = status
+  }
+}
+
 /** How many times one call is repeated after a 429 before the read gives up. */
 const RETRY_LIMIT = 5
 
@@ -368,14 +410,20 @@ async function getPage(
     if (response.status === 429) {
       await response.body?.cancel()
       if (attempt >= retries) {
-        throw new Error(`Planning Center still answered 429 to ${path} after ${retries} retries`)
+        throw new PlanningCenterStatusError(
+          429,
+          `Planning Center still answered 429 to ${path} after ${retries} retries`,
+        )
       }
       await wait(wholeNumber(response.headers.get('retry-after')) ?? period ?? 0)
       continue
     }
     if (!response.ok) {
       await response.body?.cancel()
-      throw new Error(`Planning Center answered ${response.status} to ${path}`)
+      throw new PlanningCenterStatusError(
+        response.status,
+        `Planning Center answered ${response.status} to ${path}`,
+      )
     }
 
     // A collection answers an array of records, and one record (`GET /people/v2/people/:id`) the
