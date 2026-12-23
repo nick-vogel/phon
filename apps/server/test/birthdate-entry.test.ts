@@ -678,7 +678,12 @@ describe('when Planning Center already holds a birthdate before a write', () => 
     expect(expo.pushes()).toHaveLength(3)
     expect(await readBirthdateRequests(churchId, 'ada')).toEqual({
       requests: [
-        { personId: 'ned', name: 'Ned Achebe', birthdate: entered, requestedAt: expect.any(String) },
+        {
+          personId: 'ned',
+          name: 'Ned Achebe',
+          birthdate: entered,
+          requestedAt: expect.any(String),
+        },
       ],
     })
   })
