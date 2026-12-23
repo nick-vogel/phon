@@ -925,28 +925,33 @@ export class ChurchDirectory extends DurableObject<Env> {
   }
 
   /**
-   * The people among these who may open a channel right now, as members or by oversight: whom the
-   * channel's live frames may reach. Anyone else holding a socket there lost the channel and is
-   * still waiting for their eviction. An unknown channel has no one.
+   * The people among these who may open a channel right now, each with whether they open it as a
+   * member or only by oversight: whom the channel's live frames may reach. Anyone else holding a
+   * socket there lost the channel and is still waiting for their eviction. An unknown channel has
+   * no one.
    */
-  openersOf(churchId: string, channelId: string, personIds: string[]): string[] {
+  openersOf(
+    churchId: string,
+    channelId: string,
+    personIds: string[],
+  ): Array<{ personId: string; asMember: boolean }> {
     const kind = this.kindOf(churchId, channelId)
     if (kind === null) return []
     const memberCount = this.memberCountOf(churchId, channelId)
     const peopleCount = this.peopleCountOf(churchId, channelId)
-    return [...new Set(personIds)].filter((personId) => {
+    return [...new Set(personIds)].flatMap((personId) => {
       const identity = { churchId, personId }
       const person = this.currentPerson(identity)
-      return (
-        person !== null &&
-        mayOpen(person.role, kind, {
-          isMember: this.isMember(identity, channelId),
-          serves: person.serves,
-          minor: person.minor,
-          memberCount,
-          peopleCount,
-        })
-      )
+      if (person === null) return []
+      const standing = {
+        isMember: this.isMember(identity, channelId),
+        serves: person.serves,
+        minor: person.minor,
+        memberCount,
+        peopleCount,
+      }
+      if (!mayOpen(person.role, kind, standing)) return []
+      return [{ personId, asMember: mayOpenAsMember(kind, standing) }]
     })
   }
 
@@ -1260,11 +1265,14 @@ export class ChurchDirectory extends DurableObject<Env> {
    * oversight, as a non-member or as one of its last two members, the look is recorded in this same
    * call, so no such read happens without its record.
    */
-  openChannel(identity: Identity, channelId: string): { seesDeleted: boolean } | 'denied' {
+  openChannel(
+    identity: Identity,
+    channelId: string,
+  ): { seesDeleted: boolean; overseeing: boolean } | 'denied' {
     const read = this.readAccess(identity, channelId)
     if (read === 'denied') return 'denied'
     if (read.kind === 'private' && read.overseeing) this.recordOversight(identity, channelId)
-    return { seesDeleted: read.seesDeleted }
+    return { seesDeleted: read.seesDeleted, overseeing: read.overseeing }
   }
 
   /** Records that an admin opened a private channel they read only by oversight, now. */

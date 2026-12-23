@@ -14,6 +14,7 @@ import {
   pinMessage,
   postMessage,
   readHistory,
+  readOversightLog,
   removeMessage,
   seedChurch,
 } from './support/church.ts'
@@ -173,5 +174,50 @@ describe('a channel that cannot ask who may still open it', () => {
     await expectClosedWithNothing(bensSocket)
     expect(cysSocket.received().map((frame) => frame.type)).toEqual(['message'])
     cysSocket.close()
+  })
+})
+
+describe('an admin taken out of a private channel while their eviction failed', () => {
+  it('has their member socket closed to open again, so their next look is recorded', async () => {
+    const { churchId } = await seedChurch({
+      people: [...PEOPLE, { personId: 'fin', name: 'Fin Adeyemi', role: 'admin' as const }],
+      channels: [
+        {
+          channelId: 'staff',
+          name: 'Staff',
+          kind: 'private',
+          members: ['fin', 'cy', 'dee', 'eve'],
+        },
+      ],
+    })
+    const finsSocket = await openSocket(churchId, 'fin', 'staff')
+    const set = await requestWith(
+      envWithFailingEvict(channelObjectName(churchId, 'staff')),
+      churchId,
+      'ada',
+      '/channels/staff/members',
+      {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ personIds: ['cy', 'dee', 'eve'] }),
+      },
+    )
+    expect(set.status).toBe(204)
+
+    await postMessage(churchId, 'cy', 'staff', 'Salaries for next year')
+
+    expect(await finsSocket.closed()).toEqual({ code: 4409, reason: 'Open the channel again' })
+    expect(finsSocket.received()).toEqual([])
+    expect((await readOversightLog(churchId, 'ada')).views).toEqual([])
+    const again = await openSocket(churchId, 'fin', 'staff')
+    expect((await readOversightLog(churchId, 'ada')).views).toMatchObject([
+      { adminId: 'fin', channelId: 'staff' },
+    ])
+    await postMessage(churchId, 'cy', 'staff', 'Budget is in')
+    expect(await again.nextFrame()).toMatchObject({
+      type: 'message',
+      message: { body: 'Budget is in' },
+    })
+    again.close()
   })
 })

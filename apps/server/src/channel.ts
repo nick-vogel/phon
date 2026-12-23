@@ -22,6 +22,12 @@ export interface SocketHolder {
   churchId: string
   channelId: string
   personId: string
+  /**
+   * Whether the Worker opened the socket for an admin reading by oversight, a look the directory
+   * recorded. A socket opened as a member, or before this was kept, is closed to open again once
+   * its holder may open the channel only by oversight, so that look is recorded too.
+   */
+  overseeing?: boolean
 }
 
 interface MessageRow extends Record<string, SqlStorageValue> {
@@ -47,6 +53,7 @@ export const HOLDER_HEADERS = {
   churchId: 'x-phon-church-id',
   channelId: 'x-phon-channel-id',
   personId: 'x-phon-person-id',
+  overseeing: 'x-phon-overseeing',
 } as const
 
 /** Two churches' channels never share an object, even when their channel IDs match. */
@@ -56,6 +63,13 @@ export function channelObjectName(churchId: string, channelId: string): string {
 
 /** The close code a socket gets when its holder may no longer open the channel. */
 export const NO_LONGER_A_MEMBER = 4403
+
+/**
+ * The close code a socket opened as a member gets when its holder may now open the channel only by
+ * oversight. The app opens a socket again after any close but `NO_LONGER_A_MEMBER`, through the
+ * Worker's read gate, which records the look.
+ */
+export const OPEN_AGAIN = 4409
 
 /**
  * One church channel: its stored messages and its open sockets. One object per church channel,
@@ -160,6 +174,7 @@ export class Channel extends DurableObject<Env> {
       churchId: request.headers.get(HOLDER_HEADERS.churchId) ?? '',
       channelId: request.headers.get(HOLDER_HEADERS.channelId) ?? '',
       personId: request.headers.get(HOLDER_HEADERS.personId) ?? '',
+      overseeing: request.headers.get(HOLDER_HEADERS.overseeing) === '1',
     }
     if (request.headers.get('upgrade') !== 'websocket' || Object.values(holder).includes('')) {
       return new Response('Expected a WebSocket upgrade from the Worker', { status: 400 })
@@ -167,12 +182,16 @@ export class Channel extends DurableObject<Env> {
     const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket]
     this.ctx.acceptWebSocket(server)
     server.serializeAttachment(holder)
-    const access = await this.env.CHURCH_DIRECTORY.getByName(holder.churchId).channelAccess(
+    const access = await this.env.CHURCH_DIRECTORY.getByName(holder.churchId).readAccess(
       { churchId: holder.churchId, personId: holder.personId },
       holder.channelId,
     )
-    if (access !== 'granted') {
+    if (access === 'denied') {
       server.close(NO_LONGER_A_MEMBER, 'No longer a member')
+      return new Response('Not found', { status: 404 })
+    }
+    if (access.overseeing && holder.overseeing !== true) {
+      closeToOpenAgain(server)
       return new Response('Not found', { status: 404 })
     }
     return new Response(null, { status: 101, webSocket: client })
@@ -465,8 +484,10 @@ export class Channel extends DurableObject<Env> {
    * Asks the church directory who among the holders of this channel's open sockets may still open
    * it, and answers the function that picks the sockets to send to, called once the frame is ready.
    * It answers each socket whose holder may, and each one accepted since the directory was asked,
-   * which its own access check covers, and closes every other socket with 4403: a person whose
-   * eviction failed gets nothing more here. Throws when the directory cannot answer.
+   * which its own access check covers. It closes every other socket with 4403, so a person whose
+   * eviction failed gets nothing more here, and closes a socket opened as a member whose holder may
+   * now open the channel only by oversight to open again (`OPEN_AGAIN`), so that look is recorded.
+   * Throws when the directory cannot answer.
    */
   private async audience(churchId: string, channelId: string): Promise<() => Reader[]> {
     const asked = new Set(
@@ -474,21 +495,29 @@ export class Channel extends DurableObject<Env> {
         .getWebSockets()
         .map((socket) => (socket.deserializeAttachment() as SocketHolder).personId),
     )
-    const openers = new Set(
+    const openers = new Map(
       asked.size === 0
         ? []
-        : await this.env.CHURCH_DIRECTORY.getByName(churchId).openersOf(churchId, channelId, [
-            ...asked,
-          ]),
+        : (
+            await this.env.CHURCH_DIRECTORY.getByName(churchId).openersOf(churchId, channelId, [
+              ...asked,
+            ])
+          ).map(({ personId, asMember }) => [personId, asMember]),
     )
     return () =>
       this.ctx.getWebSockets().flatMap((socket) => {
         const holder = socket.deserializeAttachment() as SocketHolder
-        if (openers.has(holder.personId) || !asked.has(holder.personId)) {
-          return [{ socket, holder }]
+        if (!asked.has(holder.personId)) return [{ socket, holder }]
+        const asMember = openers.get(holder.personId)
+        if (asMember === undefined) {
+          closeLost(socket)
+          return []
         }
-        closeLost(socket)
-        return []
+        if (!asMember && holder.overseeing !== true) {
+          closeToOpenAgain(socket)
+          return []
+        }
+        return [{ socket, holder }]
       })
   }
 
@@ -1072,6 +1101,14 @@ interface Reader {
 function closeLost(socket: WebSocket): void {
   try {
     socket.close(NO_LONGER_A_MEMBER, 'No longer a member')
+  } catch {
+    // Already closed.
+  }
+}
+
+function closeToOpenAgain(socket: WebSocket): void {
+  try {
+    socket.close(OPEN_AGAIN, 'Open the channel again')
   } catch {
     // Already closed.
   }

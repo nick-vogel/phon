@@ -432,6 +432,7 @@ export function createWorker(deps: WorkerDeps): ExportedHandler<Env> {
             [HOLDER_HEADERS.churchId]: identity.churchId,
             [HOLDER_HEADERS.channelId]: channelId,
             [HOLDER_HEADERS.personId]: identity.personId,
+            [HOLDER_HEADERS.overseeing]: opened.overseeing ? '1' : '0',
           },
         })
       }
