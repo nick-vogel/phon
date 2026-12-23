@@ -480,6 +480,11 @@ export default function ChannelScreen() {
     rereadPeople.current?.()
   }, [messages, names, me])
 
+  useEffect(() => {
+    if (me === null) return
+    setPending((sends) => settleByHistory(sends, messages, me.personId))
+  }, [me, messages])
+
   const chatMessages = useMemo(
     () =>
       me === null
