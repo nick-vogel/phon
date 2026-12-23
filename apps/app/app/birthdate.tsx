@@ -76,8 +76,13 @@ export default function BirthdateScreen() {
         channelsChanged()
         try {
           setLoad({ state: 'loaded', status: await getBirthdate() })
-        } catch {
-          // Leave the conflict notice on screen if reloading fails, or let a 401 clear the session.
+        } catch (reloadError) {
+          if (reloadError instanceof ServerError && reloadError.problem === 'not-found') {
+            setLoad({
+              state: 'loaded',
+              status: { birthdate: null, pendingBirthdate: null, ageGroup: 'under-13' },
+            })
+          }
         }
       }
     } finally {
@@ -119,6 +124,7 @@ export default function BirthdateScreen() {
           Phon is for people 13 and older, so you have been signed out. If your birthdate is wrong,
           ask an admin at your church to correct it in Planning Center.
         </Text>
+        {notice !== null && <SectionFooter live text={notice} />}
         <View style={styles.laterGroup}>
           <View style={styles.action}>
             <Button label="OK" onPress={() => void clearSession()} />

@@ -138,3 +138,28 @@ test('on a 409 conflict, the birthdate screen refreshes member and channel cache
     expect(count('GET /channels')).toBe(channelsBefore + 1)
   })
 })
+
+test('on a 409 conflict whose reload answers 404, the birthdate screen shows the signed-out page and OK clears the session', async () => {
+  await signInReady()
+  answerServer('GET', '/me/birthdate', {
+    status: 200,
+    body: { birthdate: null, pendingBirthdate: null, ageGroup: 'minor' },
+  })
+  answerServer('PUT', '/me/birthdate', { status: 409 })
+
+  await startApp({ initialUrl: '/birthdate' })
+  await screen.findByRole('header', { name: 'Your birthdate' })
+
+  await fireEvent.changeText(screen.getByLabelText('Month'), '06')
+  await fireEvent.changeText(screen.getByLabelText('Day'), '15')
+  await fireEvent.changeText(screen.getByLabelText('Year'), '2010')
+  answerServer('GET', '/me/birthdate', { status: 404 })
+  await fireEvent.press(screen.getByRole('button', { name: 'Save' }))
+
+  expect(await screen.findByRole('button', { name: 'OK' })).toBeOnTheScreen()
+  expect(screen.getByText('Your church already has a birthdate for you.')).toBeOnTheScreen()
+  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+
+  await fireEvent.press(screen.getByRole('button', { name: 'OK' }))
+  expect(await findSignInButton()).toBeOnTheScreen()
+})
