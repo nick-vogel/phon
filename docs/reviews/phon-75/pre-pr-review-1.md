@@ -27,6 +27,7 @@
 ## Approach decisions
 
 - Pending-send reconciliation on late `/me` resolution reuses `settleByHistory(sends, messages, me.personId)` in a `useEffect` on `[me, messages]`, with `settleByHistory` returning the input `pending` reference unchanged when nothing settles (mirroring `apps/app/app/channels/[channelId].tsx:475-481`, which already runs post-`/me` reconciliation in a `useEffect` guarded by `if (me === null) return`).
+- A settlement router test proves a transition, so it asserts the pending row (`Sending` or `Not sent`) on screen before the settling frame or history read, as `a send carries a client ID, shows as sending, and once its echo arrives shows once` already did. Proved red by stubbing the pending-send settlement to keep no sends, standing in for the base, which has none.
 
 ## Confirmed Issues
 
@@ -303,3 +304,20 @@ Tests added: 25 across 3 files (1 in `apps/app/test/pending-sends.test.ts`, 10 i
 ## Verdict
 
 **Not ready to open a PR.** Gate: fix **Finding 1 (MEDIUM)** and **Finding 2 (MEDIUM)** before opening the PR; **Finding 3 (LOW)** can be fixed in the same pass or deferred as a follow-up ticket.
+
+## Remediation — 2026-12-23
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `c9c7b24` phon#75 pre-PR review 1 finding 1: a send echoed before the member is read stays pending | red→green: the repro failed on HEAD (`Received length: 2`); promoted as `a send echoed before the member is read is settled once the read lands, not shown twice as not sent` in `apps/app/test/router/channel-send-delivery.test.tsx`, red before the fix, green after (`pnpm --filter @phon/app exec jest test/router/channel-send-delivery.test.tsx`) | 0 | proved by execution |
+| 2 (MEDIUM) | `75b561b` phon#75 pre-PR review 1 finding 2: three settlement tests pass without a pending send | red→green: with every `return pending` in `apps/app/src/pending-sends.ts` stubbed to `return []` (no pending sends, as on `16946e8`), all three strengthened tests fail; with the real code the suite's 11 tests pass | 0 | proved by execution |
+| 3 (LOW) | — deferred | — | — | outside this round: the brief scoped the pass to the two MEDIUM findings |
+
+Suites after the round: `pnpm --filter @phon/app test` (326 `node --test` tests, 14 Jest suites with 77 tests), `pnpm typecheck` and `pnpm lint` all pass. No verify agents ran: both fixes are MEDIUM, both proofs were executed red then green, and neither touched a shared computation core (finding 1 changes `settleByHistory` only to return its input when nothing settles).
+
+`docs/reviews/phon-75/repro/me-after-echo.test.tsx` is kept for the next round; its scenario now lives in the suite.
+
+### Known regressions, deferred
+None.
+
+### Rework briefs
+None.
