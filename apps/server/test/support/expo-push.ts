@@ -8,15 +8,46 @@ import { network } from './network.ts'
  */
 export const EXPO_PUSH_ENDPOINT = 'https://exp.host/--/api/v2/push/send'
 
+/** The Expo experience every test token belongs to unless a test names another. */
+export const PHON_EXPERIENCE = '@nlvogel-llc/phon'
+
 /**
  * A fake Expo push service over the network recorder. It stubs `POST EXPO_PUSH_ENDPOINT`, answers an
  * `ok` ticket for every message, and records every message it was sent, in order.
+ *
+ * Each token belongs to an Expo experience, `PHON_EXPERIENCE` unless `experienceOf` names another.
+ * A request whose tokens belong to more than one fails whole and delivers nothing, as Expo
+ * documents: a 400 whose `PUSH_TOO_MANY_EXPERIENCE_IDS` error carries, in `details`, each
+ * experience's name mapped to its tokens from the request.
  */
-export function fakeExpoPush() {
+export function fakeExpoPush(options: { experienceOf?: (token: string) => string } = {}) {
   const received: ExpoPushMessage[] = []
+  const experienceOf = options.experienceOf ?? (() => PHON_EXPERIENCE)
 
   network.stub('POST', EXPO_PUSH_ENDPOINT, async (request) => {
     const batch = (await request.json()) as ExpoPushMessage[]
+    const experiences: Record<string, string[]> = {}
+    for (const message of batch) {
+      const experience = experienceOf(message.to)
+      const tokens = experiences[experience] ?? []
+      if (!tokens.includes(message.to)) tokens.push(message.to)
+      experiences[experience] = tokens
+    }
+    if (Object.keys(experiences).length > 1) {
+      return Response.json(
+        {
+          errors: [
+            {
+              code: 'PUSH_TOO_MANY_EXPERIENCE_IDS',
+              message:
+                'All push notification messages in the same request must be for the same project.',
+              details: experiences,
+            },
+          ],
+        },
+        { status: 400 },
+      )
+    }
     received.push(...batch)
     return Response.json({
       data: batch.map(() => ({ status: 'ok', id: crypto.randomUUID() })),

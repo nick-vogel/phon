@@ -1,6 +1,6 @@
 import { runInDurableObject } from 'cloudflare:test'
 import { env, exports } from 'cloudflare:workers'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { type Channel, channelObjectName } from '../src/channel.ts'
 import { REGISTRY_NAME } from '../src/church-registry.ts'
 import type { ExpoPushMessage } from '../src/expo-push.ts'
@@ -15,7 +15,7 @@ import {
   removeMessage,
   seedChurch,
 } from './support/church.ts'
-import { EXPO_PUSH_ENDPOINT, fakeExpoPush, tokenOf } from './support/expo-push.ts'
+import { EXPO_PUSH_ENDPOINT, fakeExpoPush, PHON_EXPERIENCE, tokenOf } from './support/expo-push.ts'
 import { network } from './support/network.ts'
 import { ADULT_BIRTHDATE } from './support/people.ts'
 
@@ -359,6 +359,32 @@ describe('the devices of one person', () => {
     ).toEqual(tokens.slice(2))
     const listed = await env.CHURCH_REGISTRY.getByName(REGISTRY_NAME).ownedBy(churchId, tokens)
     expect(listed).toEqual(tokens.slice(2))
+  })
+})
+
+describe('a token from another Expo project', () => {
+  it("never stops the church's other pushes, and its tokens are never logged", async () => {
+    const foreign = 'ExponentPushToken[from-another-project]'
+    const expo = fakeExpoPush({
+      experienceOf: (token) => (token === foreign ? '@someone/another-app' : PHON_EXPERIENCE),
+    })
+    const logged = vi.spyOn(console, 'error')
+    const { churchId } = await seedChurch({ people: [ana, ben, cy], channels: [staff] })
+    await registerAll(churchId, ['cy'])
+    expect((await registerDevice(churchId, 'ben', foreign)).status).toBe(204)
+
+    const message = await postMessage(churchId, 'ana', 'staff', 'Budget meeting at noon')
+    const pushed = await expo.waitForPushes(2)
+
+    expect(
+      pushed
+        .filter((push) => push.data.messageId === message.id)
+        .map((p) => p.to)
+        .sort(),
+    ).toEqual([foreign, tokenOf('cy')].sort())
+    const lines = logged.mock.calls.map((call) => call.map(String).join(' '))
+    expect(lines.filter((line) => line.includes('PushToken['))).toEqual([])
+    logged.mockRestore()
   })
 })
 
