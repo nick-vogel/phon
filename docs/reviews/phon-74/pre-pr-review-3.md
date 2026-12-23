@@ -118,3 +118,14 @@ Add the attack 1 app test from `docs/reviews/phon-74/repro/break-branch.sh` to `
 ## Verdict
 
 Not ready: one MEDIUM break (finding 1, the app leaves a person taken out by a held under-13 date on the entry form) blocks the PR. Finding 2 is LOW, a follow-up ticket.
+
+## Remediation — 2026-12-23
+
+| Finding    | Commit                                                                                    | Proof                                                                                                                                                                      | Comments added | Verify verdict                         |
+| ---------- | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- | -------------------------------------- |
+| 1 (MEDIUM) | `1125766` phon#74 pre-PR review 3 finding 1: show signed-out page on 404 reload after 409 | red->green: `bash docs/reviews/phon-74/repro/break-branch.sh` (app test passes) and `pnpm --filter @phon/app exec jest test/router/birthdate-conflict.test.tsx` (5 passed) | 0              | proved by execution                    |
+| 2 (LOW)    | deferred                                                                                  | n/a                                                                                                                                                                        | n/a            | deferred (below MEDIUM, in end report) |
+
+### Known regressions, deferred
+
+None.
