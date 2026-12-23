@@ -799,6 +799,17 @@ export class Channel extends DurableObject<Env> {
     if (frame.clientId !== null) {
       const sent = this.sentBefore(holder, frame.clientId)
       if (sent !== null) {
+        // The stored copy carries its pins and reactions since, so it goes only to a socket that
+        // may still read the channel, as every other frame does.
+        let reachable: () => Reader[]
+        try {
+          reachable = await this.audience(holder.churchId, holder.channelId)
+        } catch (error) {
+          console.error(`A send in ${holder.channelId} of ${holder.churchId} failed`, error)
+          answer('The message was not sent. Try again.')
+          return
+        }
+        if (!reachable().some((reader) => reader.socket === ws)) return
         send(
           ws,
           sent.deleted_at === null

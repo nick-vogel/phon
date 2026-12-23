@@ -221,3 +221,40 @@ describe('an admin taken out of a private channel while their eviction failed', 
     again.close()
   })
 })
+
+describe('a person whose eviction failed, sending a message again by its client ID', () => {
+  it('gets nothing back, and their socket closes', async () => {
+    const { churchId } = await seedChurch({
+      people: PEOPLE,
+      channels: [
+        {
+          channelId: 'staff',
+          name: 'Staff',
+          kind: 'private',
+          members: ['ben', 'cy', 'dee', 'eve'],
+        },
+      ],
+    })
+    const bensSocket = await openSocket(churchId, 'ben', 'staff')
+    const clientId = '6f1c2b0e-4a57-4d4e-9d1c-0b7e2f6a9c11'
+    bensSocket.send({ type: 'send', body: 'Budget question', clientId })
+    expect(await bensSocket.nextFrame()).toMatchObject({ type: 'message' })
+    const set = await requestWith(
+      envWithFailingEvict(channelObjectName(churchId, 'staff')),
+      churchId,
+      'ada',
+      '/channels/staff/members',
+      {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ personIds: ['cy', 'dee', 'eve'] }),
+      },
+    )
+    expect(set.status).toBe(204)
+
+    bensSocket.send({ type: 'send', body: 'Budget question', clientId })
+
+    expect(await bensSocket.closed()).toEqual({ code: 4403, reason: 'No longer a member' })
+    expect(bensSocket.received().map((frame) => frame.type)).toEqual(['message'])
+  })
+})
