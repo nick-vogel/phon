@@ -414,8 +414,17 @@ describe('the closed reports list', () => {
     expect((await reportMessage(churchId, 'cy', 'general', first.id)).status).toBe(204)
     expect((await reportMessage(churchId, 'cy', 'general', second.id)).status).toBe(204)
     const [newest, oldest] = (await readReports(churchId, 'ana')).reports
-    expect((await closeReport(churchId, 'gus', oldest?.reportId ?? '')).status).toBe(204)
-    expect((await closeReport(churchId, 'fay', newest?.reportId ?? '')).status).toBe(204)
+    // Closed in the other order from how they were filed, so the list's order is the closes'.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const start = Date.now()
+      vi.setSystemTime(start)
+      expect((await closeReport(churchId, 'fay', newest?.reportId ?? '')).status).toBe(204)
+      vi.setSystemTime(start + 1000)
+      expect((await closeReport(churchId, 'gus', oldest?.reportId ?? '')).status).toBe(204)
+    } finally {
+      vi.useRealTimers()
+    }
 
     const response = await closedReports(churchId, 'hal')
 
@@ -425,17 +434,40 @@ describe('the closed reports list', () => {
     }
     expect(reports).toEqual([
       {
-        ...newest,
-        closedAt: expect.any(String),
-        closedById: 'fay',
-        closedByName: 'Fay Okafor',
-      },
-      {
         ...oldest,
         closedAt: expect.any(String),
         closedById: 'gus',
         closedByName: 'Gus Lindqvist',
       },
+      {
+        ...newest,
+        closedAt: expect.any(String),
+        closedById: 'fay',
+        closedByName: 'Fay Okafor',
+      },
+    ])
+  })
+
+  it("shows an admin a private channel's message removed since, marked, and records the look", async () => {
+    const churchId = await churchWithDevices([staff, general])
+    const expo = fakeExpoPush()
+    const message = await postAs(churchId, 'ben', 'staff', 'Staff only, and unkind')
+    await expo.waitForPushes(3)
+    expect((await reportMessage(churchId, 'cy', 'staff', message.id)).status).toBe(204)
+    const [report] = (await readReports(churchId, 'fay')).reports
+    expect((await removeMessage(churchId, 'fay', 'staff', message.id)).status).toBe(204)
+    expect((await closeReport(churchId, 'fay', report?.reportId ?? '')).status).toBe(204)
+    expect((await readOversightLog(churchId, 'hal')).views).toEqual([])
+
+    const { reports } = (await (await closedReports(churchId, 'hal')).json()) as {
+      reports: unknown[]
+    }
+
+    expect(reports).toMatchObject([
+      { channelId: 'staff', message: { ...message, deleted: { by: 'fay' } }, closedById: 'fay' },
+    ])
+    expect((await readOversightLog(churchId, 'hal')).views).toMatchObject([
+      { adminId: 'hal', channelId: 'staff' },
     ])
   })
 
