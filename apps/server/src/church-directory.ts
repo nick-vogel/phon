@@ -879,6 +879,32 @@ export class ChurchDirectory extends DurableObject<Env> {
   }
 
   /**
+   * The people among these who may open a channel right now, as members or by oversight: whom the
+   * channel's live frames may reach. Anyone else holding a socket there lost the channel and is
+   * still waiting for their eviction. An unknown channel has no one.
+   */
+  openersOf(churchId: string, channelId: string, personIds: string[]): string[] {
+    const kind = this.kindOf(churchId, channelId)
+    if (kind === null) return []
+    const memberCount = this.memberCountOf(churchId, channelId)
+    const peopleCount = this.peopleCountOf(churchId, channelId)
+    return [...new Set(personIds)].filter((personId) => {
+      const identity = { churchId, personId }
+      const person = this.currentPerson(identity)
+      return (
+        person !== null &&
+        mayOpen(person.role, kind, {
+          isMember: this.isMember(identity, channelId),
+          serves: person.serves,
+          minor: person.minor,
+          memberCount,
+          peopleCount,
+        })
+      )
+    })
+  }
+
+  /**
    * Whether a person may open a channel of their own church. An unknown person or channel is
    * denied.
    */
