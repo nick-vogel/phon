@@ -950,13 +950,13 @@ export default function ChannelScreen() {
   )
 }
 
-/** What the person is told when an image they picked was not posted. */
 function withoutSendNotice(shown: Status, clientIds: ReadonlySet<string>): Status {
   return shown.state === 'notice' && shown.clientId !== undefined && clientIds.has(shown.clientId)
     ? { state: 'open' }
     : shown
 }
 
+/** What the person is told when an image they picked was not posted. */
 function uploadRefusal(error: unknown): string {
   const problem = error instanceof ServerError ? error.problem : 'unavailable'
   switch (problem) {
