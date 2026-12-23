@@ -7,6 +7,7 @@ import {
   type SendProps,
 } from '@kesha-antonov/react-native-chat'
 import type { Gif, Member, Message } from '@phon/api-types'
+import * as Crypto from 'expo-crypto'
 import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router'
 import { Bell, Info, WifiOff } from 'lucide-react-native'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -75,6 +76,16 @@ import {
   mentionSuggestions,
 } from '../../src/mention-completion'
 import { noticeBanner } from '../../src/notice-banner'
+import {
+  discard,
+  notSent,
+  type PendingSend,
+  pendingChatMessages,
+  sendingAgain,
+  sendWaitMs,
+  settleByFrame,
+  settleByHistory,
+} from '../../src/pending-sends'
 import { reactorNames } from '../../src/reaction-pills'
 import { ReactorsSheet } from '../../src/reactors-sheet'
 import { READ_MARKER_VIEWABILITY, type ReadMarks, readMarks } from '../../src/read-marker'
@@ -101,6 +112,13 @@ type Status =
  * the socket because the person was taken out of the channel, the screen empties and shows the
  * channel as not available, and tries no more. As messages come on screen, the newest of them is
  * sent as the member's read marker (`src/read-marker.ts`), except to an admin reading by oversight.
+ *
+ * A message the member sends shows at once, marked as sending, until the server's answer for it
+ * arrives by its client ID (`src/pending-sends.ts`): the stored message takes its place, and an
+ * error marks it not sent. One whose socket drops, or whose answer does not come within
+ * `sendWaitMs`, shows as not sent, with its text, and the history read on the reconnect settles it
+ * when the server stored it after all. A not-sent message can be sent again, with the same client
+ * ID, so the server stores it once, or discarded. Pending sends stay while the screen is mounted.
  */
 export default function ChannelScreen() {
   const { channelId, name, canPost, oversight, leads } = useLocalSearchParams<{
@@ -123,6 +141,13 @@ export default function ChannelScreen() {
   const styles = useMemo(() => screenStyles(theme.tokens), [theme.tokens])
   const [me, setMe] = useState<Member | null>(null)
   const [messages, setMessages] = useState<Message[]>([])
+  // The member's sends the server has not stored yet, oldest first. Not cleared on focus, so a
+  // message not sent is still there after a look at another screen.
+  const [pending, setPending] = useState<readonly PendingSend[]>([])
+  // The member's person ID, for the socket's frames to tell the member's own message apart.
+  const meId = useRef<string | null>(null)
+  // What cancels each send's wait for its answer, cleared when the screen goes.
+  const sendWaits = useRef(new Set<() => void>())
   const [status, setStatus] = useState<Status>({ state: 'open' })
   const [socket, setSocket] = useState<ChannelSocket | null>(null)
   // The live socket closed on its own, and a reconnect is under way. Reconnect skips its wait.
@@ -227,6 +252,7 @@ export default function ChannelScreen() {
         read: getMe,
         apply(found) {
           if (left) return
+          meId.current = found.personId
           setMe(found)
           loadedAgain()
         },
@@ -262,6 +288,7 @@ export default function ChannelScreen() {
           apply(read) {
             if (left || evicted) return
             setMessages((shown) => mergeHistory(shown, read.messages, delivered))
+            setPending((sends) => settleByHistory(sends, read.messages, meId.current))
             setHistoryAuthors((named) => {
               const next = new Map(named)
               for (const { personId, name } of read.authors) next.set(personId, name)
@@ -292,6 +319,7 @@ export default function ChannelScreen() {
           onFrame(frame) {
             if (left) return
             delivered = recordFrame(delivered, frame)
+            setPending((sends) => settleByFrame(sends, frame, meId.current))
             if (frame.type === 'message' || frame.type === 'updated') {
               setMessages((shown) => mergeMessages(shown, [frame.message]))
             } else if (frame.type === 'removed') {
@@ -312,6 +340,7 @@ export default function ChannelScreen() {
               marks?.stop()
               readMarker.current = null
               setMessages([])
+              setPending([])
               setPeople([])
               setListNames(null)
               setHistoryAuthors(new Map())
@@ -325,6 +354,9 @@ export default function ChannelScreen() {
               return
             }
             if (!opened) history.neverOpened()
+            // No answer can come on a closed socket. The reconnect's history read settles each
+            // send the server stored before the drop.
+            setPending((sends) => notSent(sends))
             setDisconnected(true)
             setStatus((shown) =>
               shown.state === 'unavailable' || shown.state === 'not-signed-in'
@@ -394,6 +426,7 @@ export default function ChannelScreen() {
         peopleList.stop()
         current?.history.stop()
         current?.live.close()
+        setPending((sends) => notSent(sends))
         setSocket(null)
       }
     }, [channelId, overseeing]),
@@ -406,7 +439,9 @@ export default function ChannelScreen() {
     ({ viewableItems }: { viewableItems: { item?: IMessage }[] }) => {
       const rows: IMessage[] = []
       for (const token of viewableItems) {
-        if (token.item !== undefined) rows.push(token.item)
+        // A pending send is no message of the server's, so it is never a read marker.
+        const item = token.item as ChannelChatMessage | undefined
+        if (item !== undefined && item.delivery === undefined) rows.push(item)
       }
       readMarker.current?.seen(rows)
     },
@@ -446,8 +481,50 @@ export default function ChannelScreen() {
   }, [messages, names, me])
 
   const chatMessages = useMemo(
-    () => (me === null ? [] : toChatMessages(messages, me, names, localImages, historyAvatars)),
-    [messages, me, names, localImages, historyAvatars],
+    () =>
+      me === null
+        ? []
+        : [
+            ...pendingChatMessages(pending, me),
+            ...toChatMessages(messages, me, names, localImages, historyAvatars),
+          ],
+    [pending, messages, me, names, localImages, historyAvatars],
+  )
+
+  // Cancels every send's wait once the screen goes.
+  useEffect(() => {
+    const waits = sendWaits.current
+    return () => {
+      for (const cancel of waits) cancel()
+      waits.clear()
+    }
+  }, [])
+
+  // Sends one pending send's try on the socket, and marks it not sent when the socket is not open
+  // or no answer comes within the wait. Answers whether the socket took it.
+  const sendOnSocket = useCallback(
+    (send: PendingSend): boolean => {
+      const taken =
+        socket?.send(send.body, {
+          mentions: send.mentions,
+          teamAnnouncement: send.teamAnnouncement,
+          urgent: send.urgent,
+          clientId: send.clientId,
+        }) === true
+      if (!taken) {
+        setPending((sends) => notSent(sends, send.clientId))
+        setStatus({ state: 'notice', text: 'Not connected. The message was not sent.' })
+        return false
+      }
+      const timer = setTimeout(() => {
+        sendWaits.current.delete(cancel)
+        setPending((sends) => notSent(sends, send.clientId, send.attempt))
+      }, sendWaitMs)
+      const cancel = () => clearTimeout(timer)
+      sendWaits.current.add(cancel)
+      return true
+    },
+    [socket],
   )
   const user = useMemo(() => (me === null ? undefined : { _id: me.personId, name: me.name }), [me])
 
@@ -475,23 +552,44 @@ export default function ChannelScreen() {
 
   const onSend = useCallback(
     (outgoing: IMessage[]) => {
-      // One send frame per message, and nothing appended here: the server stores it and sends it
-      // back to every socket, this one included. The server decides who the mentions alert.
+      // One send frame per message, each with its own client ID. It shows as pending until the
+      // server stores it and sends it back to every socket, this one included, with the ID. The
+      // server decides who the mentions alert.
       for (const message of outgoing) {
-        const sent = socket?.send(message.text, {
+        const send: PendingSend = {
+          clientId: Crypto.randomUUID(),
+          body: message.text,
           mentions: mentionedIds(message.text, picked),
           teamAnnouncement: asTeamAnnouncement,
           urgent: asUrgent,
-        })
-        if (sent !== true) {
-          setStatus({ state: 'notice', text: 'Not connected. The message was not sent.' })
+          sentAt: Date.now(),
+          state: 'sending',
+          attempt: 1,
         }
+        setPending((sends) => [...sends, send])
+        sendOnSocket(send)
       }
       setPicked(new Map())
       setAsTeamAnnouncement(false)
       setAsUrgent(false)
     },
-    [socket, picked, asTeamAnnouncement, asUrgent],
+    [sendOnSocket, picked, asTeamAnnouncement, asUrgent],
+  )
+
+  // Sends a not-sent message again with its client ID, so the server stores it once even when it
+  // stored the earlier try and its answer was lost.
+  const sendAgain = useCallback(
+    (clientId: string) => {
+      const send = pending.find((candidate) => candidate.clientId === clientId)
+      if (send === undefined || send.state !== 'not-sent') return
+      if (socket?.isOpen() !== true) {
+        setStatus({ state: 'notice', text: 'Not connected. The message was not sent.' })
+        return
+      }
+      setPending((sends) => sendingAgain(sends, clientId))
+      sendOnSocket({ ...send, state: 'sending', attempt: send.attempt + 1 })
+    },
+    [pending, socket, sendOnSocket],
   )
 
   const query = mentionQuery(draft)
@@ -683,8 +781,20 @@ export default function ChannelScreen() {
     (message: ChannelChatMessage, defaults: MessageMenuItem[]): MessageMenuItem[] => {
       if (me === null) return defaults
       const messageId = String(message._id)
+      const clientId = message.clientId ?? ''
       const notice = (text: string) => setStatus({ state: 'notice', text })
       const items: Record<MessageMenuAction, MessageMenuItem> = {
+        'send-again': {
+          key: 'send-again',
+          label: 'Send again',
+          onPress: () => sendAgain(clientId),
+        },
+        discard: {
+          key: 'discard',
+          label: 'Discard',
+          destructive: true,
+          onPress: () => setPending((sends) => discard(sends, clientId)),
+        },
         delete: {
           key: 'delete',
           label: 'Delete',
@@ -745,7 +855,7 @@ export default function ChannelScreen() {
       }
       return [...defaults, ...messageMenuActions(message, me).map((action) => items[action])]
     },
-    [me, channelId],
+    [me, channelId, sendAgain],
   )
 
   if (status.state === 'unavailable') {

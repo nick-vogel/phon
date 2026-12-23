@@ -381,6 +381,7 @@ export function createWorker(deps: WorkerDeps): ExportedHandler<Env> {
       if (action === 'messages') {
         const { messages } = await channel.history(identity.churchId, channelId, {
           withDeleted: opened.seesDeleted,
+          readerId: identity.personId,
         })
         // Reactors too, so the app names a reactor who never posted rather than calling them a
         // former member.

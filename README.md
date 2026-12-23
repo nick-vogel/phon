@@ -92,6 +92,14 @@ A person has one of three roles in their church: `member` (the default), `chat-a
 
 `GET /me` carries the person's `role`, the kinds they may create (`canCreate`) and `canAssignRoles`, and each channel in `GET /channels` carries `canPost`, so the app shows the right screens and holds no rules.
 
+### Sending a message
+
+The app sends a message as a `send` frame on the channel's socket: the text, the person IDs it @mentions, `teamAnnouncement` or `urgent` when asked for, and `clientId`, an ID the app makes for that message (8 to 64 letters, digits, hyphens and underscores, a UUID in practice). The server stores it and sends it to every socket in the channel as a `message` frame. Only the author's own copies carry the `clientId`, live and in `GET /channels/:channelId/messages`, so no one sees another person's ID. A send the server refuses, or cannot store because the church directory did not answer, gets an `error` frame with the same `clientId` and is stored nowhere. A failure is logged without the message's text and is not tried again by the server, because the directory's post check also counts the @mentions.
+
+A second send with a `clientId` its sender already used in the channel stores nothing and counts no @mention again: that socket gets the stored message again, or a `removed` frame with the `clientId` when the message has been deleted since. An ID is matched only against its own sender's messages in the channel, so one person's ID never matches another's message. A `clientId` of any other shape refuses the send. An app from before client IDs sends none, and every such send is stored.
+
+The app shows a message as sending until its echo arrives, and as not sent, with its text, when an `error` frame names it, when the socket drops first, or when no answer comes within 15 seconds. The history read on the reconnect settles each one the server stored after all, by its `clientId`. Hold a not-sent message to send it again with the same `clientId`, or to discard it. A server from before client IDs echoes none, so the app settles the author's oldest pending message with the same text instead.
+
 ### Read markers
 
 Each channel's object keeps one read marker per person, the newest message they have seen there. `PUT /channels/:channelId/read` with `{ "messageId": "..." }` moves it and answers 204. A marker only moves forward: marking an older message answers 204 and leaves it where it is. It is the person's, not the session's, so a read on one phone shows on every other. A message not in the channel answers 404, as does a channel the person may not open. An admin who reads the channel only by oversight gets 204, and nothing is stored: no marker and no oversight row.

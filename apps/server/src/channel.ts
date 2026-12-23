@@ -39,6 +39,7 @@ interface MessageRow extends Record<string, SqlStorageValue> {
   image_type: string | null
   team_announcement: number
   urgent: number
+  client_id: string | null
 }
 
 /** The headers the Worker uses to hand a verified socket holder to the channel. */
@@ -96,7 +97,10 @@ export class Channel extends DurableObject<Env> {
         image_type TEXT,
         -- 1 on a team announcement or an urgent message, as the post gate allowed it.
         team_announcement INTEGER NOT NULL DEFAULT 0,
-        urgent INTEGER NOT NULL DEFAULT 0
+        urgent INTEGER NOT NULL DEFAULT 0,
+        -- The ID the author's app gave the send, or NULL when it gave none. The index below keeps
+        -- one message per author and ID, so a send repeated after a lost answer is stored once.
+        client_id TEXT
       );
       -- One row per person, emoji and message. seq keeps the order people reacted in.
       CREATE TABLE IF NOT EXISTS reactions (
@@ -128,6 +132,20 @@ export class Channel extends DurableObject<Env> {
         read_at TEXT NOT NULL,
         PRIMARY KEY (church_id, channel_id, person_id)
       );
+    `)
+    // A channel made before client IDs has a messages table without the column. Durable Object
+    // SQLite has no PRAGMA user_version, so the column itself says whether the table has it.
+    const columns = ctx.storage.sql
+      .exec<{ name: string }>('PRAGMA table_info(messages)')
+      .toArray()
+      .map(({ name }) => name)
+    if (!columns.includes('client_id')) {
+      ctx.storage.sql.exec('ALTER TABLE messages ADD COLUMN client_id TEXT')
+    }
+    ctx.storage.sql.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS messages_by_client_id
+        ON messages (church_id, channel_id, author_id, client_id)
+        WHERE client_id IS NOT NULL
     `)
   }
 
@@ -162,19 +180,20 @@ export class Channel extends DurableObject<Env> {
 
   /**
    * The channel's messages, oldest first. A deleted message is left out, unless the reader sees
-   * deleted messages, who gets it marked as deleted. The Worker adds the authors' names, which the
-   * church directory holds.
+   * deleted messages, who gets it marked as deleted. The reader's own messages carry the client ID
+   * their app sent, and no one else's does. The Worker adds the authors' names, which the church
+   * directory holds.
    */
   history(
     churchId: string,
     channelId: string,
-    { withDeleted = false }: { withDeleted?: boolean } = {},
+    { withDeleted = false, readerId }: { withDeleted?: boolean; readerId?: string } = {},
   ): Pick<ChannelHistory, 'messages'> {
     const rows = this.ctx.storage.sql
       .exec<MessageRow>(
         `SELECT seq, id, church_id, channel_id, author_id, body, sent_at, mentions, deleted_at,
                 deleted_by,
-                image_id, image_type, team_announcement, urgent
+                image_id, image_type, team_announcement, urgent, client_id
          FROM messages
          WHERE church_id = ? AND channel_id = ? ${withDeleted ? '' : 'AND deleted_at IS NULL'}
          ORDER BY seq`,
@@ -185,7 +204,10 @@ export class Channel extends DurableObject<Env> {
     const reactions = this.reactionsByMessage(churchId, channelId)
     const pins = this.pinsByMessage(churchId, channelId)
     return {
-      messages: rows.map((row) => toMessage(row, reactions.get(row.id) ?? [], pins.get(row.id))),
+      messages: rows.map((row) => {
+        const message = toMessage(row, reactions.get(row.id) ?? [], pins.get(row.id))
+        return row.author_id === readerId ? withClientId(message, row.client_id) : message
+      }),
     }
   }
 
@@ -465,7 +487,7 @@ export class Channel extends DurableObject<Env> {
       .exec<MessageRow>(
         `SELECT seq, id, church_id, channel_id, author_id, body, sent_at, mentions, deleted_at,
                 deleted_by,
-                image_id, image_type, team_announcement, urgent
+                image_id, image_type, team_announcement, urgent, client_id
          FROM messages WHERE church_id = ? AND channel_id = ? AND id = ?`,
         churchId,
         channelId,
@@ -590,10 +612,20 @@ export class Channel extends DurableObject<Env> {
       send(ws, { type: 'error', reason: 'That message is not in this channel.' })
       return
     }
-    const post = await this.env.CHURCH_DIRECTORY.getByName(holder.churchId).postAccess(
-      { churchId: holder.churchId, personId: holder.personId },
-      holder.channelId,
-    )
+    let post: PostAccess
+    try {
+      post = await this.env.CHURCH_DIRECTORY.getByName(holder.churchId).postAccess(
+        { churchId: holder.churchId, personId: holder.personId },
+        holder.channelId,
+      )
+    } catch (error) {
+      console.error(
+        `Checking a reaction in ${holder.channelId} of ${holder.churchId} failed`,
+        error,
+      )
+      send(ws, { type: 'error', reason: 'The reaction was not saved. Try again.' })
+      return
+    }
     if (post.access === 'overseeing') {
       send(ws, {
         type: 'error',
@@ -659,6 +691,12 @@ export class Channel extends DurableObject<Env> {
    * hands it to the alerts. The directory is asked on every send, so a role change takes effect on
    * the next message, and it keeps only the @mentions the channel's members can receive. A send
    * that asks to be a team announcement or urgent, and may not be, is refused whole.
+   *
+   * A send whose client ID its holder already used here is not posted again, so its @mentions are
+   * not counted twice: the holder's socket gets the stored message again, or a `removed` frame when
+   * it has been deleted since. A send that fails, as when the church directory cannot be reached,
+   * is logged without its text, and its sender is told it was not sent. It is not tried again here,
+   * since the directory's post check also counts the @mentions: the sender sends it again.
    */
   private async handleSend(ws: WebSocket, frame: ClientFrameRead): Promise<void> {
     const holder = ws.deserializeAttachment() as SocketHolder
@@ -666,14 +704,70 @@ export class Channel extends DurableObject<Env> {
       send(ws, { type: 'error', reason: 'A message needs a non-empty text body.' })
       return
     }
-    const posted = await this.post(holder, {
-      body: frame.body,
-      mentions: frame.mentions,
-      image: null,
-      flags: { teamAnnouncement: frame.teamAnnouncement, urgent: frame.urgent },
-    })
-    if (posted.access !== 'granted')
-      send(ws, { type: 'error', reason: POST_REFUSALS[posted.access] })
+    const answer = (reason: string) =>
+      send(
+        ws,
+        frame.clientId === null
+          ? { type: 'error', reason }
+          : { type: 'error', reason, clientId: frame.clientId },
+      )
+    if (frame.clientId !== null) {
+      const sent = this.sentBefore(holder, frame.clientId)
+      if (sent !== null) {
+        send(
+          ws,
+          sent.deleted_at === null
+            ? { type: 'message', message: this.ownCopy(sent) }
+            : { type: 'removed', messageId: sent.id, clientId: frame.clientId },
+        )
+        return
+      }
+    }
+    let posted: Awaited<ReturnType<Channel['post']>>
+    try {
+      posted = await this.post(holder, {
+        body: frame.body,
+        mentions: frame.mentions,
+        image: null,
+        flags: { teamAnnouncement: frame.teamAnnouncement, urgent: frame.urgent },
+        clientId: frame.clientId,
+      })
+    } catch (error) {
+      console.error(`A send in ${holder.channelId} of ${holder.churchId} failed`, error)
+      answer('The message was not sent. Try again.')
+      return
+    }
+    if (posted.access !== 'granted') answer(POST_REFUSALS[posted.access])
+  }
+
+  /** The message its holder already sent here with this client ID, deleted or not, or null. */
+  private sentBefore(holder: SocketHolder, clientId: string): MessageRow | null {
+    return (
+      this.ctx.storage.sql
+        .exec<MessageRow>(
+          `SELECT seq, id, church_id, channel_id, author_id, body, sent_at, mentions, deleted_at,
+                  deleted_by, image_id, image_type, team_announcement, urgent, client_id
+           FROM messages
+           WHERE church_id = ? AND channel_id = ? AND author_id = ? AND client_id = ?`,
+          holder.churchId,
+          holder.channelId,
+          holder.personId,
+          clientId,
+        )
+        .toArray()[0] ?? null
+    )
+  }
+
+  /** A stored message as its author receives it: as it now stands, with its client ID. */
+  private ownCopy(row: MessageRow): Message {
+    return withClientId(
+      toMessage(
+        row,
+        this.reactionsByMessage(row.church_id, row.channel_id).get(row.id) ?? [],
+        this.pinsByMessage(row.church_id, row.channel_id).get(row.id),
+      ),
+      row.client_id,
+    )
   }
 
   /**
@@ -693,6 +787,7 @@ export class Channel extends DurableObject<Env> {
         mentions: [],
         image,
         flags,
+        clientId: null,
       }),
     )
     this.sending = posted.then(
@@ -706,11 +801,18 @@ export class Channel extends DurableObject<Env> {
    * The one way a message is posted, a text send's and an image's alike: once the church directory
    * says its holder may post here, it is stored, broadcast to every socket, and handed to the
    * alerts. The directory is asked on every post, so a role change takes effect on the next
-   * message, and it keeps only the @mentions the channel's members can receive.
+   * message, and it keeps only the @mentions the channel's members can receive. The client ID, when
+   * the send had one, is stored with it and goes on its author's copies only.
    */
   private async post(
     holder: SocketHolder,
-    content: { body: string; mentions: unknown; image: MessageImage | null; flags: PostFlags },
+    content: {
+      body: string
+      mentions: unknown
+      image: MessageImage | null
+      flags: PostFlags
+      clientId: string | null
+    },
   ): Promise<{ access: 'granted'; message: Message } | { access: PostRefusal }> {
     const post = await this.env.CHURCH_DIRECTORY.getByName(holder.churchId).postAccess(
       { churchId: holder.churchId, personId: holder.personId },
@@ -737,8 +839,8 @@ export class Channel extends DurableObject<Env> {
     this.ctx.storage.sql.exec(
       `INSERT INTO messages
          (id, church_id, channel_id, author_id, body, sent_at, mentions, image_id, image_type,
-          team_announcement, urgent)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          team_announcement, urgent, client_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       message.id,
       message.churchId,
       message.channelId,
@@ -750,10 +852,16 @@ export class Channel extends DurableObject<Env> {
       message.image?.contentType ?? null,
       post.teamAnnouncement ? 1 : 0,
       post.urgent ? 1 : 0,
+      content.clientId,
     )
 
+    const authorsCopy = withClientId(message, content.clientId)
     for (const socket of this.ctx.getWebSockets()) {
-      send(socket, { type: 'message', message })
+      const reader = (socket.deserializeAttachment() as SocketHolder).personId
+      send(socket, {
+        type: 'message',
+        message: reader === message.authorId ? authorsCopy : message,
+      })
     }
 
     // A pending fetch keeps this object running, so the pushes need no waitUntil.
@@ -840,14 +948,29 @@ interface ReactionFrame {
 
 /** A well-formed client frame, as read, or null for anything else. */
 type ClientFrameRead =
-  | { type: 'send'; body: string; mentions: unknown; teamAnnouncement: boolean; urgent: boolean }
+  | {
+      type: 'send'
+      body: string
+      mentions: unknown
+      teamAnnouncement: boolean
+      urgent: boolean
+      clientId: string | null
+    }
   | ReactionFrame
   | null
 
 /**
+ * The shape of a send's client ID: 8 to 64 letters, digits, hyphens and underscores, such as the
+ * UUID the app makes. It is untrusted input: it is matched only against its own sender's messages
+ * in this channel.
+ */
+const CLIENT_ID = /^[A-Za-z0-9_-]{8,64}$/
+
+/**
  * A well-formed `send`, `react` or `unreact` frame, or null for anything else. A send's mentions
  * are left for the church directory to check. Only `true` asks for a team announcement or an
- * urgent message; any other value is a plain send.
+ * urgent message; any other value is a plain send. A send may leave out its client ID, as an app
+ * from before client IDs does, but one that sends an ID of another shape is not well formed.
  */
 function readClientFrame(data: string | ArrayBuffer): ClientFrameRead {
   if (typeof data !== 'string') return null
@@ -858,18 +981,20 @@ function readClientFrame(data: string | ArrayBuffer): ClientFrameRead {
     return null
   }
   if (typeof frame !== 'object' || frame === null) return null
-  const { type, body, mentions, messageId, emoji, teamAnnouncement, urgent } = frame as Record<
-    string,
-    unknown
-  >
+  const { type, body, mentions, messageId, emoji, teamAnnouncement, urgent, clientId } =
+    frame as Record<string, unknown>
   if (type === 'send') {
     if (typeof body !== 'string' || body.trim() === '') return null
+    if (clientId !== undefined && (typeof clientId !== 'string' || !CLIENT_ID.test(clientId))) {
+      return null
+    }
     return {
       type,
       body,
       mentions: mentions ?? [],
       teamAnnouncement: teamAnnouncement === true,
       urgent: urgent === true,
+      clientId: clientId ?? null,
     }
   }
   if (type === 'react' || type === 'unreact') {
@@ -912,6 +1037,11 @@ function toMessage(row: MessageRow, reactions: Reaction[], pin?: Pin): Message {
   if (row.urgent === 1) message.urgent = true
   if (pin !== undefined) message.pinned = pin
   return message
+}
+
+/** A message with its author's client ID on it, when the send had one. */
+function withClientId(message: Message, clientId: string | null): Message {
+  return clientId === null ? message : { ...message, clientId }
 }
 
 /** How the channel bar previews a stored image: `gif` for `image/gif`, `photo` for any other. */
