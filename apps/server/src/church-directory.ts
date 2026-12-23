@@ -669,19 +669,43 @@ export class ChurchDirectory extends DurableObject<Env> {
    * Registers a device's Expo push token for a current person. A token is one device, so one
    * registered by someone else of the church moves to the caller: a handed-down phone stops
    * alerting its last person.
+   *
+   * A person keeps their newest
+   * `MAX_DEVICES_PER_PERSON` devices, by when each was last registered, and the tokens of the rows
+   * dropped are answered, for the registry.
    */
-  registerDevice(identity: Identity, token: string): 'registered' | Refusal {
+  registerDevice(identity: Identity, token: string): { dropped: string[] } | Refusal {
     if (this.currentPerson(identity) === null) return 'not-known'
-    this.ctx.storage.sql.exec(
-      `INSERT INTO devices (church_id, token, person_id, registered_at) VALUES (?, ?, ?, ?)
-       ON CONFLICT (church_id, token) DO UPDATE
-         SET person_id = excluded.person_id, registered_at = excluded.registered_at`,
-      identity.churchId,
-      token,
-      identity.personId,
-      new Date().toISOString(),
-    )
-    return 'registered'
+    const sql = this.ctx.storage.sql
+    return this.ctx.storage.transactionSync(() => {
+      sql.exec(
+        `INSERT INTO devices (church_id, token, person_id, registered_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (church_id, token) DO UPDATE
+           SET person_id = excluded.person_id, registered_at = excluded.registered_at`,
+        identity.churchId,
+        token,
+        identity.personId,
+        new Date().toISOString(),
+      )
+      const dropped = sql
+        .exec<{ token: string }>(
+          `SELECT token FROM devices WHERE church_id = ? AND person_id = ?
+           ORDER BY registered_at DESC, rowid DESC LIMIT -1 OFFSET ?`,
+          identity.churchId,
+          identity.personId,
+          MAX_DEVICES_PER_PERSON,
+        )
+        .toArray()
+        .map((row) => row.token)
+      for (const droppedToken of dropped) {
+        sql.exec(
+          'DELETE FROM devices WHERE church_id = ? AND token = ?',
+          identity.churchId,
+          droppedToken,
+        )
+      }
+      return { dropped }
+    })
   }
 
   /**
@@ -3278,6 +3302,14 @@ const EMAIL_LOOKUP_PERIOD_MS = 20 * 1000
 const EMAIL_CODE_MISSES_PER_HOUR = 100
 
 const MAX_MENTIONS = 50
+
+/**
+ * The most devices one person keeps. Every device a person signs in on registers its own token,
+ * and a phone that reinstalls Phon gets a new one, so a person with a phone, a tablet, an old phone
+ * and a work phone has four or five; ten leaves room for that and for a few reinstalls, while one
+ * person can no longer multiply every message's pushes without end.
+ */
+const MAX_DEVICES_PER_PERSON = 10
 
 /** What a post asks to be beyond a plain message. */
 export interface PostFlags {

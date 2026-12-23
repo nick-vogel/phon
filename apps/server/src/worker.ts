@@ -67,6 +67,14 @@ const REPORT_CLOSE_ROUTE = /^\/reports\/([^/]+)\/close$/
 const EXPO_PUSH_TOKEN = /^Expo(?:nent)?PushToken\[[^\]]+\]$/
 
 /**
+ * The longest push token the device route takes. Expo documents the token only by its example,
+ * `ExponentPushToken[` and 22 characters and `]`, 41 in all, and its server SDK checks only the
+ * prefix and the closing bracket. 256 leaves room for a longer token Expo might issue later, while
+ * one row can no longer hold any length a caller sends.
+ */
+const MAX_PUSH_TOKEN_LENGTH = 256
+
+/**
  * Builds the Worker. The church always comes from the caller's identity, never from the URL, so a
  * member cannot even address another church's channel. Its scheduled handler is the roster sync.
  */
@@ -218,7 +226,13 @@ export function createWorker(deps: WorkerDeps): ExportedHandler<Env> {
         if (request.method !== 'POST') return methodNotAllowed()
         const body = await readJsonObject(request)
         const token = body?.token
-        if (typeof token !== 'string' || !EXPO_PUSH_TOKEN.test(token)) return badRequest()
+        if (
+          typeof token !== 'string' ||
+          token.length > MAX_PUSH_TOKEN_LENGTH ||
+          !EXPO_PUSH_TOKEN.test(token)
+        ) {
+          return badRequest()
+        }
         return registerDevice(env, identity, token)
       }
 
@@ -610,13 +624,28 @@ function imageRefused(refusal: ImageRefusal): Response {
  * a row, and the last claim decides. A refusal comes before the claim, so it moves nothing. The row
  * a church keeps for a token listed elsewhere reaches no one, and so does a listing whose row a
  * sign-out deleted, since a church pushes only to its own rows.
+ *
+ * The directory keeps a person's newest devices only (`MAX_DEVICES_PER_PERSON`). The tokens it drops are
+ * taken off the registry's list for the church after the claim; a failure there is logged, since a
+ * church pushes to no token it holds no row for.
  */
 async function registerDevice(env: Env, identity: Identity, token: string): Promise<Response> {
   const directory = env.CHURCH_DIRECTORY.getByName(identity.churchId)
   if (!(await directory.knows(identity))) return refused('not-known')
   const registered = await directory.registerDevice(identity, token)
-  if (registered !== 'registered') return refused(registered)
-  await env.CHURCH_REGISTRY.getByName(REGISTRY_NAME).claimDevice(token, identity.churchId)
+  if (typeof registered === 'string') return refused(registered)
+  const registry = env.CHURCH_REGISTRY.getByName(REGISTRY_NAME)
+  await registry.claimDevice(token, identity.churchId)
+  if (registered.dropped.length > 0) {
+    try {
+      await registry.releaseDevices(registered.dropped, identity.churchId)
+    } catch (error) {
+      console.error(
+        `Taking ${registered.dropped.length} dropped devices of ${identity.churchId} off the registry failed`,
+        error,
+      )
+    }
+  }
   return noContent()
 }
 

@@ -2,6 +2,7 @@ import { runInDurableObject } from 'cloudflare:test'
 import { env, exports } from 'cloudflare:workers'
 import { describe, expect, it } from 'vitest'
 import { type Channel, channelObjectName } from '../src/channel.ts'
+import { REGISTRY_NAME } from '../src/church-registry.ts'
 import type { ExpoPushMessage } from '../src/expo-push.ts'
 import { envWithFailingClaim, envWithHeldClaim, registerDeviceWith } from './support/bindings.ts'
 import {
@@ -284,6 +285,10 @@ describe('registering a device', () => {
     ['a token that is not a string', JSON.stringify({ token: 42 })],
     ['a token Expo did not issue', JSON.stringify({ token: 'apns-device-token' })],
     ['an empty Expo token', JSON.stringify({ token: 'ExponentPushToken[]' })],
+    [
+      'an Expo token far longer than any Expo issues',
+      JSON.stringify({ token: `ExponentPushToken[${'x'.repeat(300)}]` }),
+    ],
   ])('refuses %s with 400', async (_label, body) => {
     const { churchId } = await seedChurch({ people: [cy], channels: [] })
 
@@ -331,6 +336,29 @@ describe('registering a device', () => {
     const { churchId } = await seedChurch({ people: [cy], channels: [] })
 
     expect((await asMember(churchId, 'cy', '/devices', { method })).status).toBe(405)
+  })
+})
+
+describe('the devices of one person', () => {
+  it('are at most the ten registered last, and an older one is pushed nothing and listed nowhere', async () => {
+    const expo = fakeExpoPush()
+    const { churchId } = await seedChurch({ people: [ana, ben, cy], channels: [staff] })
+    const tokens = Array.from({ length: 12 }, (_, i) => tokenOf(`cy-${String(i).padStart(2, '0')}`))
+    for (const token of tokens) {
+      expect((await registerDevice(churchId, 'cy', token)).status).toBe(204)
+    }
+
+    const message = await postMessage(churchId, 'ana', 'staff', 'Budget meeting at noon')
+    const pushed = await expo.waitForPushes(10)
+
+    expect(
+      pushed
+        .filter((push) => push.data.messageId === message.id)
+        .map((p) => p.to)
+        .sort(),
+    ).toEqual(tokens.slice(2))
+    const listed = await env.CHURCH_REGISTRY.getByName(REGISTRY_NAME).ownedBy(churchId, tokens)
+    expect(listed).toEqual(tokens.slice(2))
   })
 })
 
