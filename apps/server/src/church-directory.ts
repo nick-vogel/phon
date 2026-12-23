@@ -22,7 +22,7 @@ import type {
   Report,
   Role,
 } from '@phon/api-types'
-import { adultCutoff, ageGroup, isBirthdate, isMinor } from './age.ts'
+import { adultCutoff, ageGroup, EARLIEST_BIRTHDATE, isBirthdate, isMinor } from './age.ts'
 import {
   alertChoices,
   decideAlert,
@@ -1844,9 +1844,10 @@ export class ChurchDirectory extends DurableObject<Env> {
    * return), except that an admin or chat admin on no team and in no Group stays, and anyone the
    * age rule dropped leaves whatever their role. Every admin and chat admin counts as serving
    * whether or not they are on a team or in a Group (`countsAsServing`); each roster person's
-   * birthdate and photo made exactly the roster's, and a dropped person's photo deleted; the Group
-   * types Planning Center listed (when they were read); the synced channels created or renamed;
-   * and the memberships of every synced channel made exactly the roster's.
+   * birthdate and photo made exactly the roster's, any birthdate on file before 1900-01-01 cleared,
+   * and a dropped person's photo deleted; the Group types Planning Center listed (when they were
+   * read); the synced channels created or renamed; and the memberships of every synced channel made
+   * exactly the roster's.
    * Each channel a person could open before and cannot now is recorded as a pending eviction in
    * the same transaction, so their live sockets get closed even when this sync's eviction fails.
    */
@@ -1903,6 +1904,13 @@ export class ChurchDirectory extends DurableObject<Env> {
       for (const personId of roster.dropped) {
         sql.exec('DELETE FROM avatars WHERE church_id = ? AND person_id = ?', churchId, personId)
       }
+      // A birthdate before the earliest there is, stored by an earlier sync, is none on file: this
+      // clears it for a person the roster does not carry too, such as an admin on no team.
+      sql.exec(
+        'DELETE FROM birthdates WHERE church_id = ? AND birthdate < ?',
+        churchId,
+        EARLIEST_BIRTHDATE,
+      )
       const current = new Set(roster.people.map((person) => person.personId))
       const dropped = new Set(roster.dropped)
       for (const { person_id, role } of sql

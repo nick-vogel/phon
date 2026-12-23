@@ -12,8 +12,11 @@ export const MINIMUM_AGE = 13
 /** From this age a person is an adult; younger, or with no birthdate, a minor. */
 export const ADULT_AGE = 18
 
-/** The earliest birthdate a person may enter. */
-const EARLIEST_BIRTHDATE = '1900-01-01'
+/**
+ * The earliest birthdate there is: the earliest a person may enter, and the earliest the roster
+ * sync keeps from Planning Center, which counts one before it as none on file.
+ */
+export const EARLIEST_BIRTHDATE = '1900-01-01'
 
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/
 
