@@ -1,6 +1,6 @@
 import { waitFor } from '@testing-library/react-native'
 import type * as Session from '../../src/api/session'
-import { saveSession } from '../../src/api/session'
+import { bearerToken, clearSession, saveSession, subscribeSession } from '../../src/api/session'
 import type * as Push from '../../src/push'
 
 /**
@@ -65,9 +65,18 @@ jest.mock('expo-notifications/build/ServerRegistrationModule', () => ({
   },
 }))
 
+const mockPermission = {
+  granted: true,
+  asked: false,
+  answer: null as Promise<{ granted: boolean; canAskAgain: boolean }> | null,
+}
+
 jest.mock('expo-notifications/build/NotificationPermissions', () => ({
-  getPermissionsAsync: async () => ({ granted: true, canAskAgain: true }),
-  requestPermissionsAsync: async () => ({ granted: true, canAskAgain: true }),
+  getPermissionsAsync: async () => ({ granted: mockPermission.granted, canAskAgain: true }),
+  requestPermissionsAsync: async () => {
+    mockPermission.asked = true
+    return mockPermission.answer ?? { granted: true, canAskAgain: true }
+  },
 }))
 
 jest.mock('expo-notifications/build/NotificationsHandler', () => ({
@@ -99,8 +108,10 @@ jest.mock('expo-application', () => ({
 const requests: string[] = []
 /** `POST /devices` answers 503 this many more times, then 204. */
 let failingRegistrations = 0
+let unauthorizedRegistrations = 0
 /** Device tokens whose Expo push token comes back only after a while. */
 const slowExpoAnswers = new Set<string>()
+const heldExpoAnswers = new Map<string, Promise<void>>()
 
 /** Expo's token service and Phon's server. */
 function installFetch(): void {
@@ -114,10 +125,15 @@ function installFetch(): void {
       if (slowExpoAnswers.has(body.deviceToken)) {
         await new Promise((resolve) => setTimeout(resolve, 50))
       }
+      await heldExpoAnswers.get(body.deviceToken)
       return Response.json({ data: { expoPushToken: `ExponentPushToken[${body.deviceToken}]` } })
     }
     const session = new Headers(init?.headers).get('Authorization')
     requests.push(`${init?.method} ${url.pathname} ${body.token} as ${session}`)
+    if (unauthorizedRegistrations > 0) {
+      unauthorizedRegistrations -= 1
+      return new Response(null, { status: 401 })
+    }
     if (failingRegistrations > 0) {
       failingRegistrations -= 1
       return new Response(null, { status: 503 })
@@ -129,7 +145,12 @@ function installFetch(): void {
 beforeEach(() => {
   requests.length = 0
   failingRegistrations = 0
+  unauthorizedRegistrations = 0
   slowExpoAnswers.clear()
+  heldExpoAnswers.clear()
+  mockPermission.granted = true
+  mockPermission.asked = false
+  mockPermission.answer = null
   mockNative.token = 'device-1'
   mockNative.calls = 0
   installFetch()
@@ -270,4 +291,67 @@ test('a later launch, where the library asks the phone for the token too, regist
       'POST /devices ExponentPushToken[device-1] as Bearer session-a',
     ],
   })
+})
+
+test('a session the server refuses ends, and the token event already waiting sends nothing after it', async () => {
+  slowExpoAnswers.add('device-1')
+  unauthorizedRegistrations = 1
+  await saveSession('session-a')
+  const stop = startSession(realPush())
+  const unsubscribe = subscribeSession(() => {
+    if (bearerToken() === null) stop()
+  })
+  await settle(2)
+  unsubscribe()
+
+  expect(requests).toEqual([
+    'Expo token for device-1',
+    'POST /devices ExponentPushToken[device-1] as Bearer session-a',
+  ])
+})
+
+test("a session that ends while its registration is under way leaves the next session's token alone", async () => {
+  let answerFirst = () => {}
+  heldExpoAnswers.set(
+    'device-1',
+    new Promise<void>((resolve) => {
+      answerFirst = resolve
+    }),
+  )
+  await saveSession('session-a')
+  const push = realPush()
+  const stopFirst = startSession(push)
+  await waitFor(() => expect(requests).toEqual(['Expo token for device-1']))
+  stopFirst()
+  await clearSession()
+  mockNative.token = 'device-2'
+  await saveSession('session-b')
+  startSession(push)
+  await settle(3)
+  answerFirst()
+  await settle(3)
+
+  expect(requests).toEqual([
+    'Expo token for device-1',
+    'Expo token for device-2',
+    'POST /devices ExponentPushToken[device-2] as Bearer session-b',
+  ])
+  await expect(push.registeredPushToken()).resolves.toBe('ExponentPushToken[device-2]')
+})
+
+test('a session that ends while the permission prompt is open asks the phone for no token', async () => {
+  mockPermission.granted = false
+  let answerPrompt = (_answer: { granted: boolean; canAskAgain: boolean }) => {}
+  mockPermission.answer = new Promise((resolve) => {
+    answerPrompt = resolve
+  })
+  await saveSession('session-a')
+  const stop = startSession(realPush())
+  await waitFor(() => expect(mockPermission.asked).toBe(true))
+  stop()
+  await clearSession()
+  answerPrompt({ granted: true, canAskAgain: true })
+  await new Promise((resolve) => setTimeout(resolve, 200))
+
+  expect({ nativeCalls: mockNative.calls, requests }).toEqual({ nativeCalls: 0, requests: [] })
 })
