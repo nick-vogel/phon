@@ -34,6 +34,26 @@ export function envWithDirectory(churchId: string, directory: object, base: Env 
   return envWith(base, 'CHURCH_DIRECTORY', directories)
 }
 
+/**
+ * A Durable Object stub that answers the given calls itself and passes every other call through to
+ * the real object.
+ */
+export function passThrough(
+  real: object,
+  overrides: Record<string, (...args: never[]) => Promise<unknown>>,
+): object {
+  return new Proxy(real, {
+    get: (target, property) => {
+      if (typeof property === 'string' && property in overrides) return overrides[property]
+      const value = Reflect.get(target, property)
+      // `Reflect.apply`: an RPC method is not a plain function, and has no `apply` of its own.
+      return typeof value === 'function'
+        ? (...args: unknown[]) => Reflect.apply(value, target, args)
+        : value
+    },
+  })
+}
+
 /** The Worker's bindings, with every `evict` on one channel object failing like a reset object. */
 export function envWithFailingEvict(objectName: string): Env {
   const failing = {

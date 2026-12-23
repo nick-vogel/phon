@@ -4,7 +4,7 @@ import type { Message, ServerFrame } from '@phon/api-types'
 import { describe, expect, it } from 'vitest'
 import { Channel, channelObjectName } from '../src/channel.ts'
 import type { ChurchDirectory } from '../src/church-directory.ts'
-import { envWithDirectory } from './support/bindings.ts'
+import { envWithDirectory, passThrough } from './support/bindings.ts'
 import {
   deleteMessage,
   type MemberSocket,
@@ -35,11 +35,15 @@ function channelOf(churchId: string) {
 }
 
 /**
- * Swaps the channel object's bindings for ones whose church directory fails every call, as an
- * overloaded or reset object's call does, and answers what puts the real ones back. Everything
- * else on the way is the real Worker, channel object and storage.
+ * Swaps the channel object's bindings for ones whose church directory fails the calls a send
+ * makes, both by default, as an overloaded or reset object's call does, and answers what puts the
+ * real ones back. Every other call, and everything else on the way, is the real Worker, directory,
+ * channel object and storage.
  */
-async function failDirectory(churchId: string): Promise<() => Promise<void>> {
+async function failDirectory(
+  churchId: string,
+  calls: Array<'openersOf' | 'postAccess'> = ['openersOf', 'postAccess'],
+): Promise<() => Promise<void>> {
   const channel = channelOf(churchId)
   let real: Env | undefined
   await runInDurableObject(channel, (instance: Channel) => {
@@ -48,7 +52,11 @@ async function failDirectory(churchId: string): Promise<() => Promise<void>> {
     const failing = async () => {
       throw new Error('Durable Object is overloaded.')
     }
-    holder.env = envWithDirectory(churchId, { postAccess: failing }, real)
+    const directory = passThrough(
+      real.CHURCH_DIRECTORY.getByName(churchId),
+      Object.fromEntries(calls.map((call) => [call, failing])),
+    )
+    holder.env = envWithDirectory(churchId, directory, real)
   })
   return () =>
     runInDurableObject(channel, (instance: Channel) => {
@@ -109,6 +117,35 @@ describe('a send the channel cannot store', () => {
       type: 'message',
       message: { body: 'Doors open at 8:30', clientId: FIRST_ID },
     })
+    anaSocket.close()
+  })
+
+  it('counts no @mention when the directory cannot say who may read the channel', async () => {
+    const churchId = await seeded()
+    const anaSocket = await openSocket(churchId, 'ana', 'sunday-team')
+    const restore = await failDirectory(churchId, ['openersOf'])
+
+    anaSocket.send({ type: 'send', body: 'Ben, chairs?', mentions: ['ben'], clientId: FIRST_ID })
+    const told = await anaSocket.nextFrame()
+    await restore()
+
+    expect(told).toMatchObject({ type: 'error', clientId: FIRST_ID })
+    expect(await mentionTotal(churchId, 'ben')).toBe(0)
+    expect((await readHistory(churchId, 'ben', 'sunday-team')).messages).toEqual([])
+    anaSocket.close()
+  })
+
+  it('tells the sender when only the post check fails', async () => {
+    const churchId = await seeded()
+    const anaSocket = await openSocket(churchId, 'ana', 'sunday-team')
+    const restore = await failDirectory(churchId, ['postAccess'])
+
+    anaSocket.send({ type: 'send', body: 'Doors open at 8:30', clientId: FIRST_ID })
+    const told = await anaSocket.nextFrame()
+    await restore()
+
+    expect(told).toMatchObject({ type: 'error', clientId: FIRST_ID })
+    expect((await readHistory(churchId, 'ben', 'sunday-team')).messages).toEqual([])
     anaSocket.close()
   })
 

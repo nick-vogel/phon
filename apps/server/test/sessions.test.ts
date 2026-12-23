@@ -4,7 +4,7 @@ import type { SignInSession } from '@phon/api-types'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { channelObjectName } from '../src/channel.ts'
 import type { Identity } from '../src/identity.ts'
-import { envWithDirectory, envWithFailingEvict } from './support/bindings.ts'
+import { envWithDirectory, envWithFailingEvict, passThrough } from './support/bindings.ts'
 import { postMessage, seedChurch } from './support/church.ts'
 import { fetchDeployed, runScheduled } from './support/deployed.ts'
 import { fakeExpoPush, tokenOf } from './support/expo-push.ts'
@@ -261,26 +261,6 @@ async function staffPushedTo(
   const message = await postMessage(churchId, personId, 'staff', 'Staff only')
   const marker = await postMessage(churchId, personId, 'staff', 'Marker')
   return (await expo.pushesFor(message.id, { after: marker.id })).map((p) => p.to).sort()
-}
-
-/**
- * A church directory stub that answers the given calls itself and passes every other call through
- * to the real directory.
- */
-function passThrough(
-  real: object,
-  overrides: Record<string, (...args: never[]) => Promise<unknown>>,
-): object {
-  return new Proxy(real, {
-    get: (target, property) => {
-      if (typeof property === 'string' && property in overrides) return overrides[property]
-      const value = Reflect.get(target, property)
-      // `Reflect.apply`: an RPC method is not a plain function, and has no `apply` of its own.
-      return typeof value === 'function'
-        ? (...args: unknown[]) => Reflect.apply(value, target, args)
-        : value
-    },
-  })
 }
 
 /** `POST /me/sign-out` with a session and a raw body, or none. */
