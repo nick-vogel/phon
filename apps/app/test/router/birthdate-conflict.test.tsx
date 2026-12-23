@@ -1,9 +1,28 @@
-import { fireEvent, screen } from 'expo-router/testing-library'
+import type { ChannelList, Member } from '@phon/api-types'
+import { router } from 'expo-router'
+import { fireEvent, screen, waitFor } from 'expo-router/testing-library'
+import { act } from 'react'
 import { saveSession } from '../../src/api/session'
 import { markUrgentSetupSeen } from '../../src/urgent-setup'
-import { answerServer } from './fakes'
+import { answerServer, serverRequests } from './fakes'
 import { startApp } from './start-app'
 import { findSignInButton } from './steps'
+
+const MEMBER: Member = {
+  personId: 'oli',
+  name: 'Oli Reyes',
+  role: 'chat-admin',
+  canCreate: [],
+  canAssignRoles: false,
+  canReadOversight: false,
+  canMarkUrgent: false,
+  canManageBirthdates: false,
+  canModerate: true,
+}
+
+const CHANNELS: ChannelList = {
+  channels: [{ id: 'announcements', name: 'announcements', kind: 'announcements', canPost: true }],
+}
 
 // What these tests cannot observe, and the Simulator walk that covers them: see `startApp`.
 
@@ -86,4 +105,36 @@ test('on a 409 conflict during approval, the admin sees Planning Center already 
   ).toBeOnTheScreen()
   expect(screen.getByText('No birthdates are waiting for approval.')).toBeOnTheScreen()
   expect(screen.queryByText('Oli Reyes')).toBeNull()
+})
+
+test('on a 409 conflict, the birthdate screen refreshes member and channel caches even when reloading the birthdate fails', async () => {
+  await signInReady()
+  answerServer('GET', '/me', { status: 200, body: MEMBER })
+  answerServer('GET', '/channels', { status: 200, body: CHANNELS })
+  answerServer('GET', '/me/birthdate', {
+    status: 200,
+    body: { birthdate: null, pendingBirthdate: null, ageGroup: 'minor' },
+  })
+  answerServer('PUT', '/me/birthdate', { status: 409 })
+
+  await startApp({ initialUrl: '/' })
+  await screen.findByText('announcements')
+  await act(async () => router.push('/birthdate'))
+  await screen.findByRole('header', { name: 'Your birthdate' })
+
+  const count = (route: string) => serverRequests.filter((r) => r.route === route).length
+  const meBefore = count('GET /me')
+  const channelsBefore = count('GET /channels')
+
+  await fireEvent.changeText(screen.getByLabelText('Month'), '06')
+  await fireEvent.changeText(screen.getByLabelText('Day'), '15')
+  await fireEvent.changeText(screen.getByLabelText('Year'), '2010')
+  answerServer('GET', '/me/birthdate', { status: 500 })
+  await fireEvent.press(screen.getByRole('button', { name: 'Save' }))
+
+  expect(await screen.findByText('Your church already has a birthdate for you.')).toBeOnTheScreen()
+  await waitFor(() => {
+    expect(count('GET /me')).toBe(meBefore + 1)
+    expect(count('GET /channels')).toBe(channelsBefore + 1)
+  })
 })

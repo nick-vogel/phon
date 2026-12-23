@@ -72,10 +72,10 @@ export default function BirthdateScreen() {
     } catch (error) {
       setNotice(describeSave(error))
       if (error instanceof ServerError && error.problem === 'conflict') {
+        forgetMe()
+        channelsChanged()
         try {
           setLoad({ state: 'loaded', status: await getBirthdate() })
-          forgetMe()
-          channelsChanged()
         } catch {
           // Leave the conflict notice on screen if reloading fails, or let a 401 clear the session.
         }
