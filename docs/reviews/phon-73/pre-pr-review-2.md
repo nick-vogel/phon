@@ -272,3 +272,23 @@ const subscription = Notifications.addPushTokenListener((deviceToken) => {
 ## Verdict
 
 Two proven breaks: 1 MEDIUM (merge blocker) and 1 LOW (follow-up). Finding 1 (`stop()` leaving queued and in-flight push registrations running after session end) blocks the merge; finding 2 (an early token event queued while awaiting permissions overwriting a newer rotated token) can ship as a follow-up.
+
+## Remediation, 2026-12-23
+
+Scope: finding 1 only, per the fix brief (findings below MEDIUM stay out of this pass). Finding 2 (LOW) is deferred.
+
+| Finding    | Commit                                                                                                     | Proof                                                                                                                                                                                                                                                                                                                   | Comments added | Verify verdict                                                                                                                                                                  |
+| ---------- | ---------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1 (MEDIUM) | `5e712ca` phon#73 pre-PR review 2 finding 1: stop() leaves queued and in-flight push registrations running | red→green: `pnpm --filter @phon/app exec jest --config ../../docs/reviews/phon-73/repro/jest.config.cjs a1-stop-cancels-in-flight-and-queued.test.tsx --no-cache` (3 failed on `564e8f8`, 3 passed after), and three new tests in `apps/app/test/router/push-registration.test.tsx` (3 failed before, 9/9 passed after) | 0              | proved by execution (MEDIUM, executed proof, preserve suites green: `pnpm --filter @phon/app test` 325 node tests and 13 Jest suites / 66 tests, `pnpm typecheck`, `pnpm lint`) |
+| 2 (LOW)    | — deferred                                                                                                 | —                                                                                                                                                                                                                                                                                                                       | —              | out of scope this round                                                                                                                                                         |
+
+The "fix itself fails" case from the brief's Must preserve (stop after `registerDevice` is already on the wire) has no new test: the fix adds no catch or fallback path there, and that request still carries the old session's bearer token, as before.
+
+### Known regressions, deferred
+
+None.
+
+## Approach decisions
+
+- Ending a session's push registration: a per-session `stopped` flag set by the stop that `keepRegisteredForPush` returns, checked before queueing, at the start of each queued task, and after every `await` in `registerForPush` before the next native call, store write or request. This is the recorded fix from the brief. It cancels cooperatively and leaves the phone-wide kept token in place for sign-out.
+- Regression tests reuse the existing harness in `push-registration.test.tsx` (real `src/push`, real `src/api/client`, real expo-notifications JS). They extend it with a 401 counter, Expo answers held on a promise, and a held permission prompt, and add no second harness.
