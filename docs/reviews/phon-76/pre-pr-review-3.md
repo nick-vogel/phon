@@ -113,3 +113,21 @@
 ## Verdict
 
 **Not ready to merge** — 1 confirmed break (1 MEDIUM, 0 HIGH, 0 CRITICAL, 0 LOW). The MEDIUM break (Finding 1, merge blocker) is a one-line SQL fix in `apps/server/src/church-directory.ts:1892-1899` so pre-existing departed admin/chat-admin rows from before this deploy cannot resurrect their old role on return. All other 11 executed attacks held and 2 static checks cleared.
+
+## Remediation — 2026-12-23
+
+| Finding    | Commit                                                                                                                            | Proof                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | Comments added | Verify verdict                                                                                        |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- | ----------------------------------------------------------------------------------------------------- |
+| 1 (MEDIUM) | `b5c4473` phon#76 pre-PR review 3 finding 1: an admin or chat admin who left under an earlier version returns with their old role | red→green: `pnpm --filter @phon/server exec vitest run --config ../../docs/reviews/phon-76/repro/vitest.config.ts --root . adv1-legacy-departed-role-resurrection.test.ts` (2 failed, then 2 passed); folded into `apps/server/test/roster-sync.test.ts` as `brings back a departed %s whose row an earlier version left holding the role as a member, ...`, seen red on the unfixed code (`admin` with `canReadOversight: true`, `chat-admin`), green after; `pnpm test` 829 server + 13 app suites green, `pnpm typecheck` and `pnpm lint` green | 0              | proved by execution (MEDIUM, one-line upsert change, departure writers and `connectChurch` untouched) |
+
+### Known regressions, deferred
+
+- None.
+
+### Rework briefs
+
+- None.
+
+## Approach decisions
+
+- Returning-person role reset: the `applyRoster` roster upsert resets `role` to `member` in the same `ON CONFLICT DO UPDATE` whenever the stored row has `left_at IS NOT NULL`, rather than a one-off data migration. It mirrors the departure writes in `recordBirthdate` and `applyRoster`, which already clear the role in the statement that sets `left_at`, so leaving and returning each enforce the invariant in their own write.
