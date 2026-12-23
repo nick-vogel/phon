@@ -9,6 +9,7 @@ import {
   openSocket,
   readHistory,
   readMe,
+  seedChurch,
   setRole,
 } from './support/church.ts'
 import { fetchDeployed, runScheduled } from './support/deployed.ts'
@@ -953,5 +954,36 @@ describe('the age rules for Group members', () => {
     })
     expect(await listedOfKind(churchId, 'bo', 'small-group')).toEqual(['group-301'])
     expect(peoplePaths()).not.toContain('/people/v2/people/bo')
+  })
+
+  it('counts a People birthdate before 1900 as none on file for a Group-only person, and clears one stored before', async () => {
+    const { churchId } = await groupChurch(
+      oneGroup([
+        { ...cy, birthdate: '1899-12-31' },
+        { ...dee, birthdate: '1015-06-12' },
+        { ...eli, birthdate: '1900-01-01' },
+      ]),
+    )
+    await seedChurch({
+      churchId,
+      people: [{ personId: 'dee', name: 'Dee Mensah', birthdate: '1015-06-12' }],
+      channels: [],
+    })
+    await runScheduled()
+    await enable(churchId, '21')
+    await runScheduled()
+
+    for (const personId of ['cy', 'dee']) {
+      expect(await birthdateStatus(churchId, personId), personId).toEqual({
+        birthdate: null,
+        pendingBirthdate: null,
+        ageGroup: 'minor',
+      })
+    }
+    expect(await birthdateStatus(churchId, 'eli')).toEqual({
+      birthdate: '1900-01-01',
+      pendingBirthdate: null,
+      ageGroup: 'adult',
+    })
   })
 })
