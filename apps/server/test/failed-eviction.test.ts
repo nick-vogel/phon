@@ -1,11 +1,19 @@
-import { describe, expect, it } from 'vitest'
-import { channelObjectName } from '../src/channel.ts'
-import { envWithFailingEvict, requestWith } from './support/bindings.ts'
+import { runInDurableObject } from 'cloudflare:test'
+import { env } from 'cloudflare:workers'
+import { describe, expect, it, vi } from 'vitest'
+import { type Channel, channelObjectName } from '../src/channel.ts'
+import {
+  envWithDirectory,
+  envWithFailingEvict,
+  passThrough,
+  requestWith,
+} from './support/bindings.ts'
 import {
   type MemberSocket,
   openSocket,
   pinMessage,
   postMessage,
+  readHistory,
   removeMessage,
   seedChurch,
 } from './support/church.ts'
@@ -52,6 +60,30 @@ async function churchWithFailedEviction() {
   return { churchId, earlier, bensSocket }
 }
 
+/**
+ * Swaps Staff's bindings for ones whose church directory cannot say who may open the channel, as
+ * an overloaded or reset object's call does, while every other call reaches the real directory.
+ * Answers what puts the real ones back.
+ */
+async function failOpenersOf(churchId: string): Promise<() => Promise<void>> {
+  const channel = env.CHANNEL.getByName(channelObjectName(churchId, 'staff'))
+  let real: Env | undefined
+  await runInDurableObject(channel, (instance: Channel) => {
+    const holder = instance as unknown as { env: Env }
+    real = holder.env
+    const directory = passThrough(real.CHURCH_DIRECTORY.getByName(churchId), {
+      openersOf: async () => {
+        throw new Error('Durable Object reset')
+      },
+    })
+    holder.env = envWithDirectory(churchId, directory, real)
+  })
+  return () =>
+    runInDurableObject(channel, (instance: Channel) => {
+      if (real !== undefined) (instance as unknown as { env: Env }).env = real
+    })
+}
+
 async function expectClosedWithNothing(socket: MemberSocket) {
   expect(await socket.closed()).toEqual({ code: 4403, reason: 'No longer a member' })
   expect(socket.received()).toEqual([])
@@ -91,5 +123,55 @@ describe('a person whose eviction failed', () => {
     cysSocket.close()
 
     await expectClosedWithNothing(bensSocket)
+  })
+})
+
+describe('a channel that cannot ask who may still open it', () => {
+  it('keeps a pin, logs the failure, and sends the pin to no one', async () => {
+    const { churchId, earlier, bensSocket } = await churchWithFailedEviction()
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const restore = await failOpenersOf(churchId)
+      const pinned = await pinMessage(churchId, 'ada', 'staff', earlier.id)
+      await restore()
+
+      expect(pinned.status).toBe(204)
+      expect(logged.mock.calls.some((call) => String(call[0]).includes('Sending an update'))).toBe(
+        true,
+      )
+    } finally {
+      logged.mockRestore()
+    }
+    const [message] = (await readHistory(churchId, 'cy', 'staff')).messages
+    expect(message?.pinned).toMatchObject({ by: 'ada' })
+
+    // The next message reaches Ben's socket only after any frame sent before it, and closes it.
+    await postMessage(churchId, 'dee', 'staff', 'Salaries for next year')
+    await expectClosedWithNothing(bensSocket)
+  })
+
+  it('keeps a reaction, logs the failure, and sends the reaction to no one', async () => {
+    const { churchId, earlier, bensSocket } = await churchWithFailedEviction()
+    const cysSocket = await openSocket(churchId, 'cy', 'staff')
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const restore = await failOpenersOf(churchId)
+      cysSocket.send({ type: 'react', messageId: earlier.id, emoji: '👍' })
+      await vi.waitFor(() => {
+        expect(
+          logged.mock.calls.some((call) => String(call[0]).includes('Sending a reaction')),
+        ).toBe(true)
+      })
+      await restore()
+    } finally {
+      logged.mockRestore()
+    }
+    const [message] = (await readHistory(churchId, 'dee', 'staff')).messages
+    expect(message?.reactions).toEqual([{ emoji: '👍', personIds: ['cy'] }])
+
+    await postMessage(churchId, 'dee', 'staff', 'Salaries for next year')
+    await expectClosedWithNothing(bensSocket)
+    expect(cysSocket.received().map((frame) => frame.type)).toEqual(['message'])
+    cysSocket.close()
   })
 })
