@@ -79,6 +79,7 @@ import { noticeBanner } from '../../src/notice-banner'
 import {
   discard,
   notSent,
+  ownClientIds,
   type PendingSend,
   pendingChatMessages,
   sendingAgain,
@@ -98,7 +99,7 @@ type Status =
   | { state: 'open' }
   | { state: 'unavailable' }
   | { state: 'not-signed-in' }
-  | { state: 'notice'; text: string }
+  | { state: 'notice'; text: string; clientId?: string }
 
 /**
  * One channel: its history, its live messages, and the composer. It shows what the server sends
@@ -289,6 +290,8 @@ export default function ChannelScreen() {
             if (left || evicted) return
             setMessages((shown) => mergeHistory(shown, read.messages, delivered))
             setPending((sends) => settleByHistory(sends, read.messages, meId.current))
+            const stored = ownClientIds(read.messages, meId.current)
+            setStatus((shown) => withoutSendNotice(shown, stored))
             setHistoryAuthors((named) => {
               const next = new Map(named)
               for (const { personId, name } of read.authors) next.set(personId, name)
@@ -322,12 +325,20 @@ export default function ChannelScreen() {
             setPending((sends) => settleByFrame(sends, frame, meId.current))
             if (frame.type === 'message' || frame.type === 'updated') {
               setMessages((shown) => mergeMessages(shown, [frame.message]))
+              const { authorId, clientId } = frame.message
+              if (authorId === meId.current && clientId !== undefined) {
+                setStatus((shown) => withoutSendNotice(shown, new Set([clientId])))
+              }
             } else if (frame.type === 'removed') {
               setMessages((shown) => removeMessage(shown, frame.messageId))
+              const { clientId } = frame
+              if (clientId !== undefined) {
+                setStatus((shown) => withoutSendNotice(shown, new Set([clientId])))
+              }
             } else if (frame.type === 'reactions') {
               setMessages((shown) => applyReactions(shown, frame.messageId, frame.reactions))
             } else {
-              setStatus({ state: 'notice', text: frame.reason })
+              setStatus({ state: 'notice', text: frame.reason, clientId: frame.clientId })
             }
           },
           onClose(opened, code) {
@@ -483,6 +494,8 @@ export default function ChannelScreen() {
   useEffect(() => {
     if (me === null) return
     setPending((sends) => settleByHistory(sends, messages, me.personId))
+    const stored = ownClientIds(messages, me.personId)
+    setStatus((shown) => withoutSendNotice(shown, stored))
   }, [me, messages])
 
   const chatMessages = useMemo(
@@ -518,7 +531,11 @@ export default function ChannelScreen() {
         }) === true
       if (!taken) {
         setPending((sends) => notSent(sends, send.clientId))
-        setStatus({ state: 'notice', text: 'Not connected. The message was not sent.' })
+        setStatus({
+          state: 'notice',
+          text: 'Not connected. The message was not sent.',
+          clientId: send.clientId,
+        })
         return false
       }
       const timer = setTimeout(() => {
@@ -588,9 +605,10 @@ export default function ChannelScreen() {
       const send = pending.find((candidate) => candidate.clientId === clientId)
       if (send === undefined || send.state !== 'not-sent') return
       if (socket?.isOpen() !== true) {
-        setStatus({ state: 'notice', text: 'Not connected. The message was not sent.' })
+        setStatus({ state: 'notice', text: 'Not connected. The message was not sent.', clientId })
         return
       }
+      setStatus((shown) => withoutSendNotice(shown, new Set([clientId])))
       setPending((sends) => sendingAgain(sends, clientId))
       sendOnSocket({ ...send, state: 'sending', attempt: send.attempt + 1 })
     },
@@ -798,7 +816,10 @@ export default function ChannelScreen() {
           key: 'discard',
           label: 'Discard',
           destructive: true,
-          onPress: () => setPending((sends) => discard(sends, clientId)),
+          onPress: () => {
+            setPending((sends) => discard(sends, clientId))
+            setStatus((shown) => withoutSendNotice(shown, new Set([clientId])))
+          },
         },
         delete: {
           key: 'delete',
@@ -930,6 +951,12 @@ export default function ChannelScreen() {
 }
 
 /** What the person is told when an image they picked was not posted. */
+function withoutSendNotice(shown: Status, clientIds: ReadonlySet<string>): Status {
+  return shown.state === 'notice' && shown.clientId !== undefined && clientIds.has(shown.clientId)
+    ? { state: 'open' }
+    : shown
+}
+
 function uploadRefusal(error: unknown): string {
   const problem = error instanceof ServerError ? error.problem : 'unavailable'
   switch (problem) {

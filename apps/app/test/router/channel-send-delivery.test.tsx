@@ -152,6 +152,75 @@ test('a not-sent message can be discarded', async () => {
   expect(screen.queryByText(BODY)).toBeNull()
 })
 
+test("a send's not-sent notice goes once Send again stores it", async () => {
+  const socket = await openChannel()
+  const frame = await send(socket)
+  await socket.deliver({
+    type: 'error',
+    reason: 'The message was not sent. Try again.',
+    clientId: frame.clientId,
+  })
+  await layOutChat()
+  expect(screen.getByText('The message was not sent. Try again.')).toBeOnTheScreen()
+
+  await longPressTheBubble()
+  await fireEvent.press(await screen.findByRole('button', { name: 'Send again' }))
+  await socket.deliver({ type: 'message', message: storedCopy({ clientId: frame.clientId }) })
+  await layOutChat()
+
+  expect(screen.getAllByText(BODY)).toHaveLength(1)
+  expect(screen.queryByText('Not sent')).toBeNull()
+  expect(screen.queryByText('The message was not sent. Try again.')).toBeNull()
+})
+
+test("a send's not-sent notice goes once the send is discarded", async () => {
+  const socket = await openChannel()
+  const frame = await send(socket)
+  await socket.deliver({ type: 'error', reason: 'Refused', clientId: frame.clientId })
+  await layOutChat()
+  expect(screen.getByText('Refused')).toBeOnTheScreen()
+
+  await longPressTheBubble()
+  await fireEvent.press(await screen.findByRole('button', { name: 'Discard' }))
+  await layOutChat()
+
+  expect(screen.queryByText('Refused')).toBeNull()
+})
+
+test("a send's not-sent notice goes once its stored copy arrives", async () => {
+  const socket = await openChannel()
+  const frame = await send(socket)
+  await socket.deliver({ type: 'error', reason: 'Refused', clientId: frame.clientId })
+  await layOutChat()
+  expect(screen.getByText('Refused')).toBeOnTheScreen()
+
+  await socket.deliver({ type: 'message', message: storedCopy({ clientId: frame.clientId }) })
+  await layOutChat()
+
+  expect(screen.queryByText('Refused')).toBeNull()
+})
+
+test("another send stored leaves the latest send's not-sent notice in place", async () => {
+  const socket = await openChannel()
+  const first = await send(socket, 'First')
+  await socket.deliver({ type: 'error', reason: 'Refused', clientId: first.clientId })
+  const second = await send(socket, 'Second')
+  await socket.deliver({
+    type: 'error',
+    reason: 'The message was not sent. Try again.',
+    clientId: second.clientId,
+  })
+  await layOutChat()
+
+  await socket.deliver({
+    type: 'message',
+    message: storedCopy({ body: 'First', clientId: first.clientId }),
+  })
+  await layOutChat()
+
+  expect(screen.getByText('The message was not sent. Try again.')).toBeOnTheScreen()
+})
+
 test('a send whose socket drops before the server stores it shows as not sent, with its text, after the reconnect too', async () => {
   const socket = await openChannel()
   const frame = await send(socket)
@@ -300,4 +369,5 @@ test('a repeated send the author deleted from another phone is settled, not show
   await layOutChat()
 
   expect(screen.queryByText(BODY)).toBeNull()
+  expect(screen.queryByText('Refused')).toBeNull()
 })

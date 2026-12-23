@@ -66,13 +66,17 @@ export function settleByHistory(
   meId: string | null,
 ): readonly PendingSend[] {
   if (pending.length === 0) return pending
-  const stored = new Set(
+  const stored = ownClientIds(history, meId)
+  if (stored.size === 0 || !pending.some((send) => stored.has(send.clientId))) return pending
+  return pending.filter((send) => !stored.has(send.clientId))
+}
+
+export function ownClientIds(history: readonly Message[], meId: string | null): Set<string> {
+  return new Set(
     history.flatMap((message) =>
       message.authorId === meId && message.clientId !== undefined ? [message.clientId] : [],
     ),
   )
-  if (stored.size === 0 || !pending.some((send) => stored.has(send.clientId))) return pending
-  return pending.filter((send) => !stored.has(send.clientId))
 }
 
 /**
