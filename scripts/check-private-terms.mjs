@@ -83,7 +83,7 @@ const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 // than a line break (spaces, a tab, a no-break space), or across one line break with any white space around it and the
 // prefixes that start a wrapped line in a quote, a list or a comment after it. A hyphen in a term may end a line too.
 const SPACE = '[^\\S\\r\\n]'
-const BREAK = `${SPACE}*(?:\\r\\n|[\\r\\n])${SPACE}*(?:(?:>|\\*|-|\\+|#|;|//|\\d+[.)])${SPACE}*)*`
+const BREAK = `${SPACE}*(?:\\r\\n|[\\r\\n])${SPACE}*(?:(?:>|\\*|-|\\+|#|;|/{2,}(?!/)|\\d+[.)])${SPACE}*)*`
 const terms = readFileSync(termsFile, 'utf8')
   .split('\n')
   .map((line, index) => ({ line: line.trim(), number: index + 1 }))

@@ -53,11 +53,12 @@ async function commit(file, text, message = 'A change') {
   return git('rev-parse', 'HEAD')
 }
 
-function check(args, { cwd = dir, terms = join(cwd, 'terms.txt'), input } = {}) {
+function check(args, { cwd = dir, terms = join(cwd, 'terms.txt'), input, timeout } = {}) {
   return spawnSync('node', [SCRIPT, ...args], {
     cwd,
     encoding: 'utf8',
     input,
+    timeout,
     env: { ...process.env, PRIVATE_TERMS_FILE: terms },
   })
 }
@@ -143,6 +144,7 @@ describe('pnpm check:private', () => {
     { file: 'list.md', text: '* At Example\n* Fellowship.\n', line: 1, term: 3 },
     { file: 'numbered.md', text: '1. At Example\n2) Fellowship.\n', line: 1, term: 3 },
     { file: 'comment.ts', text: 'const a = 1\n// At Example\n// Fellowship.\n', line: 2, term: 3 },
+    { file: 'triple.ts', text: '/// At Example\n/// Fellowship.\n', line: 1, term: 3 },
     { file: 'block.ts', text: '/**\n * At Example\n * Fellowship.\n */\n', line: 2, term: 3 },
     { file: 'shell.sh', text: '# At Example\n## Fellowship.\n', line: 1, term: 3 },
     { file: 'hyphen.md', text: 'On retired-\nhost-01.\n', line: 1, term: 5 },
@@ -238,6 +240,17 @@ describe('pnpm check:private', () => {
     const result = check(['--range', 'HEAD^!'])
     expect(result.status).toBe(1)
     expect(result.stderr).toContain(`commit ${merge}, notes.md holds the term on line 3 `)
+  })
+
+  it('reads a run of slashes as one comment prefix, in linear time, and a single slash as none', async () => {
+    await scratch()
+    expect(check(['--stdin'], { input: 'At Example\n/ Fellowship.' }).status).toBe(0)
+    const banner = check(['--stdin'], {
+      input: `At Example\n${'/'.repeat(5000)} x`,
+      timeout: 4000,
+    })
+    expect(banner.signal).toBeNull()
+    expect(banner.status).toBe(0)
   })
 
   it('lets a line break follow only a hyphen inside a word, so a hyphen at the end of a word spans no extra line', async () => {
