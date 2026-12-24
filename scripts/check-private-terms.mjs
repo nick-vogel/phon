@@ -80,7 +80,8 @@ const terms = readFileSync(termsFile, 'utf8')
   .filter(({ line }) => line !== '' && !line.startsWith('#'))
   .map(({ line, number }) => {
     const word = line.startsWith('word:')
-    const term = word ? line.slice('word:'.length) : line
+    const term = word ? line.slice('word:'.length).trim() : line
+    if (term === '') refuse(`line ${number} of ${termsFile} has "word:" with no term after it`)
     return {
       number,
       pattern: new RegExp(

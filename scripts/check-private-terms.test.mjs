@@ -96,6 +96,39 @@ describe('pnpm check:private', () => {
     expect(result.stderr).toContain('notes.md:1 holds the term on line 4')
   })
 
+  it('reads a word: line with a space after the colon as the same whole-word term', async () => {
+    const first = await scratch()
+    await writeFile(join(dir, 'terms.txt'), 'word: EXF')
+    await commit('notes.md', 'Ready for the EXF channel.\n', 'Ready for the EXF channel')
+    const tree = check([])
+    expect(tree.status).toBe(1)
+    expect(tree.stderr).toContain('notes.md:1 holds the term on line 1')
+    const range = check(['--range', `${first}..HEAD`])
+    expect(range.status).toBe(1)
+    expect(range.stderr).toContain("'s message holds the term on line 1")
+    expect(range.stderr).toContain(', notes.md holds the term on line 1')
+    const stdin = check(['--stdin'], { input: 'Ready for the EXF channel.' })
+    expect(stdin.status).toBe(1)
+    expect(stdin.stderr).toContain('stdin holds the term on line 1')
+    expect(check(['--stdin'], { input: 'Ready for the EXFIL channel.' }).status).toBe(0)
+  })
+
+  it.for([{ line: 'word:' }, { line: 'word:   ' }, { line: 'word: \u00a0\t' }])(
+    'refuses a list line $line with no term after the colon, with exit 2 and the line number, and checks nothing',
+    async ({ line }) => {
+      await scratch()
+      await writeFile(join(dir, 'terms.txt'), `${TERMS}\n${line}`)
+      await commit('notes.md', 'Example Fellowship\n')
+      for (const result of [check([]), check(['--stdin'], { input: 'Example Fellowship' })]) {
+        expect(result.status).toBe(2)
+        expect(result.stderr).toMatch(
+          /^check:private: line 6 of .* has "word:" with no term after it/,
+        )
+        expect(result.stderr).not.toContain('holds the term')
+      }
+    },
+  )
+
   it('fails a range in which one commit adds a term and a later one removes it, since the history is public too', async () => {
     const first = await scratch()
     await commit('notes.md', 'retired-host-01.local\n')
