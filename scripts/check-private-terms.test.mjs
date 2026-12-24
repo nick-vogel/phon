@@ -240,6 +240,30 @@ describe('pnpm check:private', () => {
     expect(result.stderr).toContain(`commit ${merge}, notes.md holds the term on line 3 `)
   })
 
+  it('lets a line break follow only a hyphen inside a word, so a hyphen at the end of a word spans no extra line', async () => {
+    await scratch()
+    await writeFile(
+      join(dir, 'terms.txt'),
+      'retired-\nword:acme-\nExample - Fellowship\nAlpha- Beta',
+    )
+    await commit('old.md', 'retired-\nold\n\nacme-\nold2\n')
+    const before = git('rev-parse', 'HEAD')
+    await commit('old.md', 'retired-\n  unrelated\n\nacme-\n  unrelated2\n')
+    const range = check(['--range', `${before}..HEAD`])
+    expect(range.stderr).toBe('')
+    expect(range.status).toBe(0)
+    for (const input of ['Example -\n\nFellowship', 'Alpha-\n\nBeta'])
+      expect(check(['--stdin'], { input }).status).toBe(0)
+    for (const [input, term] of [
+      ['Example -\nFellowship', 3],
+      ['Alpha-\nBeta', 4],
+    ]) {
+      const stdin = check(['--stdin'], { input })
+      expect(stdin.status).toBe(1)
+      expect(stdin.stderr).toContain(`stdin holds the term on line ${term} `)
+    }
+  })
+
   it('keeps a blank line between two words in a range where git is set to print blank context lines empty', async () => {
     const first = await scratch()
     await commit('notes.md', 'At\n\nFellowship.\n')

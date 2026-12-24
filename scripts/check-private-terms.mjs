@@ -94,10 +94,10 @@ const terms = readFileSync(termsFile, 'utf8')
     if (term === '') refuse(`line ${number} of ${termsFile} has "word:" with no term after it`)
     const words = term.split(/\s+/u)
     const body = words
-      .map((each) => escapeRegExp(each).replaceAll('-', `-(?:${BREAK})?`))
+      .map((each) => escapeRegExp(each).replace(/-(?!$)/g, `-(?:${BREAK})?`))
       .join(`(?:${SPACE}+|${BREAK})`)
-    // The most line breaks one match can hold: one between each two words, and one after each hyphen.
-    const breaks = words.length - 1 + (term.match(/-/g)?.length ?? 0)
+    // The most line breaks one match can hold: one between each two words, and one after each hyphen inside a word.
+    const breaks = words.length - 1 + (term.match(/-(?!\s|$)/g)?.length ?? 0)
     return {
       number,
       breaks,
