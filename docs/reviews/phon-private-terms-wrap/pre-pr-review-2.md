@@ -280,3 +280,19 @@ Executed proof: `node docs/reviews/phon-private-terms-wrap/repro/cr-only-line-nu
 ## Verdict
 
 Four proven breaks: 2 MEDIUM (merge blockers: findings 1 and 2) and 2 LOW (follow-ups: findings 3 and 4). No CRITICAL or HIGH breaks. Note also that committed `docs/reviews/phon-private-terms-wrap/pre-pr-review-1.md` currently fails `pnpm lint` (`biome check .`) on its markdown table formatting and will need formatting before CI passes.
+
+## Remediation: 2026-12-23
+
+| Finding    | Commit                                                   | Proof                                                                                                                                                                                                                             | Comments added                             | Verify verdict                                               |
+| ---------- | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------ |
+| 1 (MEDIUM) | `a97de72` let a break follow only a hyphen inside a word | red→green: `pnpm exec vitest run scripts/check-private-terms.test.mjs -t 'hyphen inside a word'`, and `node docs/reviews/phon-private-terms-wrap/repro/trailing-and-spaced-hyphen.mjs` exit 1 then 0                              | 0 (one existing comment reworded to match) | fixed                                                        |
+| 2 (MEDIUM) | `d13892a` read a run of slashes as one comment prefix    | red→green: the `triple.ts` row of `SPLIT` in the tree, range and stdin tests, and `node docs/reviews/phon-private-terms-wrap/repro/triple-slash-comment.mjs` exit 1 then 0; the slash test goes red on a bare `/{2,}` and on `/+` | 0                                          | fixed                                                        |
+| 3 (LOW)    | not worked                                               |                                                                                                                                                                                                                                   |                                            | deferred: false alarm only                                   |
+| 4 (LOW)    | not worked                                               |                                                                                                                                                                                                                                   |                                            | deferred: line number only, in a file with CR-only line ends |
+
+Both fixes were proved by execution in the real runner, and the script suite (38 tests in the file) passes after each.
+
+## Approach decisions
+
+- Hyphen breaks: only a hyphen with a character after it in the same word may end a line, and only those hyphens count toward the range context. A hyphen at a word end relies on the break between words.
+- Slash prefix: a run of two or more slashes is one prefix, `/{2,}(?!/)`, so the repeated prefix group reads a run one way only and stays linear.
