@@ -240,6 +240,25 @@ describe('pnpm check:private', () => {
     expect(result.stderr).toContain(`commit ${merge}, notes.md holds the term on line 3 `)
   })
 
+  it('keeps a blank line between two words in a range where git is set to print blank context lines empty', async () => {
+    const first = await scratch()
+    await commit('notes.md', 'At\n\nFellowship.\n')
+    await commit('notes.md', 'At Example\n\nFellowship.\n')
+    const result = spawnSync('node', [SCRIPT, '--range', `${first}..HEAD`], {
+      cwd: dir,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PRIVATE_TERMS_FILE: join(dir, 'terms.txt'),
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: 'diff.suppressBlankEmpty',
+        GIT_CONFIG_VALUE_0: 'true',
+      },
+    })
+    expect(result.stderr).toBe('')
+    expect(result.status).toBe(0)
+  })
+
   it('fails a range in which one commit adds a term and a later one removes it, since the history is public too', async () => {
     const first = await scratch()
     await commit('notes.md', 'retired-host-01.local\n')

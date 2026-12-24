@@ -178,8 +178,11 @@ if (stdins.length > 0) {
       removed = false
     }
     // A merge's combined diff gives each line one column for each parent, so the hunk header's @ count less one is the
-    // width of the columns. A line with a - in them is not in the new file, and one with a + is added.
+    // width of the columns. A line with a - in them is not in the new file, and one with a + is added. A blank context
+    // line keeps its column even where git is set to print it empty, so two words a blank line parts stay apart.
     for (const line of git(
+      '-c',
+      'diff.suppressBlankEmpty=false',
       'show',
       '--root',
       '--format=',
