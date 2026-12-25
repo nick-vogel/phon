@@ -29,6 +29,18 @@ const measure = reanimated.measure
 function measureTheBubbleAs(frame: Frame): void {
   ;(reanimated as { measure: unknown }).measure = () => ({ x: 0, y: 0, ...frame })
 }
+
+/**
+ * The same, for a message that goes on under its bubble: the bubble's own view answers with
+ * `bubble`, and the view around the whole message with `message`.
+ */
+function measureTheMessageAs({ bubble, message }: { bubble: Frame; message: Frame }): void {
+  const isTheBubble = (view: { props?: { accessibilityActions?: { name: string }[] } } | null) =>
+    view?.props?.accessibilityActions?.some(({ name }) => name === 'react') === true
+  ;(reanimated as { measure: unknown }).measure = (ref: { current: never }) => {
+    return { x: 0, y: 0, ...(isTheBubble(ref.current) ? bubble : message) }
+  }
+}
 afterEach(() => {
   ;(reanimated as { measure: unknown }).measure = measure
 })
@@ -103,6 +115,26 @@ function movedBy(layer: HostElement | null): number {
     0,
   )
   return own + movedBy(layer.parent)
+}
+
+/**
+ * Where the overlay draws `element`, in window points: the `left` and `top` of each view it places
+ * around the element, added up, and the innermost one's width. Null for an element in the list.
+ */
+function whereTheOverlayDraws(
+  element: HostElement,
+): { left: number; top: number; width: unknown } | null {
+  let [left, top] = [0, 0]
+  let width: unknown
+  for (let view = element.parent; view !== null; view = view.parent) {
+    if (view.type === 'Modal') return { left, top, width }
+    const style = StyleSheet.flatten(view.props.style)
+    if (typeof style?.left !== 'number' || typeof style.top !== 'number') continue
+    left += style.left
+    top += style.top
+    width ??= style.width
+  }
+  return null
 }
 
 // The overlay used to put its top at the finger and the bar 54 points under that, so on a
@@ -189,4 +221,26 @@ test('when the message moves while the menu is open, the expanded emoji panel st
   expect(panel.height).toBeGreaterThan(BAR_HEIGHT)
   expect(panel.top).toBeGreaterThanOrEqual(0)
   expect(panel.top + panel.height).toBeLessThanOrEqual(Dimensions.get('window').height)
+})
+
+// phon#35: the pills sit under the bubble, not in it, so the lifted copy was drawn without them.
+test('the lifted message shows its reaction pills under it, and the menu opens clear of them', async () => {
+  await openChannelShowing({
+    ...textFromGrace('This is a short message'),
+    reactions: [{ emoji: '🙏', personIds: ['person-2'] }],
+  })
+  await screen.findByText('This is a short message')
+  const bubble = { pageX: 53, pageY: 286, width: 188, height: 30 }
+  const message = { pageX: 53, pageY: 286, width: 340, height: 62 }
+  measureTheMessageAs({ bubble, message })
+
+  await longPressTheBubble({ absoluteX: 120, absoluteY: 301 })
+
+  const menuTop = placedTop(await screen.findByRole('button', { name: 'Report' }))
+  const lifted = screen
+    .getAllByLabelText('🙏, 1 person', { includeHiddenElements: true })
+    .map(whereTheOverlayDraws)
+    .filter((frame) => frame !== null)
+  expect(lifted).toEqual([{ left: bubble.pageX, top: bubble.pageY + bubble.height, width: 340 }])
+  expect(menuTop).toBeGreaterThanOrEqual(message.pageY + message.height)
 })
