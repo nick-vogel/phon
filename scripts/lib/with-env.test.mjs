@@ -170,7 +170,17 @@ describe('profileArgv', () => {
   it('runs wrangler dev in the server package for dev:server', () => {
     expect(
       profileArgv({ root, execPath: NODE, profile: 'dev:server', args: ['--port', '8788'] }),
-    ).toEqual(['pnpm', '--filter', '@phon/server', 'exec', 'wrangler', 'dev', '--port', '8788'])
+    ).toEqual([
+      'pnpm',
+      '--filter',
+      '@phon/server',
+      'exec',
+      'wrangler',
+      'dev',
+      '--infer-origin-from-routes=false',
+      '--port',
+      '8788',
+    ])
   })
 
   it('runs expo start in the app package for dev:app', () => {
