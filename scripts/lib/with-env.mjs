@@ -96,6 +96,9 @@ export const PROFILES = Object.freeze({
     'exec',
     'wrangler',
     'dev',
+    // Without it the Worker sees the origin of the `api.phon.chat` route, and a local sign-in sends
+    // Planning Center there and not back to localhost (phon#40).
+    '--infer-origin-from-routes=false',
     ...args,
   ],
   'dev:app': ({ args }) => ['pnpm', '--filter', '@phon/app', 'exec', 'expo', 'start', ...args],
