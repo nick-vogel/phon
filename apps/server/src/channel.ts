@@ -61,6 +61,14 @@ export function channelObjectName(churchId: string, channelId: string): string {
   return `${churchId}:${channelId}`
 }
 
+/**
+ * What the app sends to ask whether its connection still works, and the answer
+ * (`apps/app/src/api/socket-heartbeat.ts`). Neither is a frame, and an app from before the ping
+ * drops text that is not JSON, so it takes no notice of a pong.
+ */
+const PING = 'ping'
+const PONG = 'pong'
+
 /** The close code a socket gets when its holder may no longer open the channel. */
 export const NO_LONGER_A_MEMBER = 4403
 
@@ -91,6 +99,8 @@ export class Channel extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
+    // The runtime answers each ping itself, so a sleeping channel is not woken for one.
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG))
     ctx.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS messages (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -167,7 +177,8 @@ export class Channel extends DurableObject<Env> {
    * Accepts a socket for a holder the Worker has already authenticated and checked. Only the
    * Worker can reach this object, so the holder headers are trusted here. Access is checked again
    * once the socket is accepted: a roster sync that takes the channel from the holder after the
-   * Worker's check either lands before this check or finds the socket to close.
+   * Worker's check either lands before this check or finds the socket to close. A holder let in is
+   * greeted with a pong, which tells their app that this server answers a ping.
    */
   override async fetch(request: Request): Promise<Response> {
     const holder: SocketHolder = {
@@ -194,6 +205,7 @@ export class Channel extends DurableObject<Env> {
       closeToOpenAgain(server)
       return new Response('Not found', { status: 404 })
     }
+    sendText(server, PONG)
     return new Response(null, { status: 101, webSocket: client })
   }
 
@@ -1126,10 +1138,14 @@ function closeToOpenAgain(socket: WebSocket): void {
 }
 
 function send(ws: WebSocket, frame: ServerFrame): void {
+  sendText(ws, JSON.stringify(frame))
+}
+
+function sendText(ws: WebSocket, text: string): void {
   try {
-    ws.send(JSON.stringify(frame))
+    ws.send(text)
   } catch {
-    // The socket closed between getWebSockets() and send(); it gets nothing more.
+    // The socket closed before this send, as between getWebSockets() and it; it gets nothing more.
   }
 }
 

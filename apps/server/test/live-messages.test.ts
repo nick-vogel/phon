@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { evictDurableObject, runInDurableObject } from 'cloudflare:test'
+import { env } from 'cloudflare:workers'
+import { describe, expect, it, vi } from 'vitest'
+import { channelObjectName } from '../src/channel.ts'
 import { openSocket, readHistory, seedChurch } from './support/church.ts'
 
 const ana = { personId: 'ana', name: 'Ana Ortiz' }
@@ -38,6 +41,36 @@ describe('live messages in an open channel', () => {
       message: { authorId: 'ana', body: 'Running five minutes late' },
     })
     anaSocket.close()
+  })
+})
+
+// How the app tells a live connection from one that died without closing (phon#95).
+describe("a channel connection's ping", () => {
+  it('greets the socket with a pong, so the app knows this server answers a ping', async () => {
+    const { churchId } = await seedChurch({ people: [ana], channels: [sundayTeam] })
+    const socket = await openSocket(churchId, 'ana', 'sunday-team')
+
+    await vi.waitFor(() => expect(socket.pongs()).toBe(1))
+    socket.close()
+  })
+
+  it('has the runtime answer a ping to a sleeping channel, without waking it', async () => {
+    const { churchId } = await seedChurch({ people: [ana], channels: [sundayTeam] })
+    const socket = await openSocket(churchId, 'ana', 'sunday-team')
+    await vi.waitFor(() => expect(socket.pongs()).toBe(1))
+    const channel = env.CHANNEL.getByName(channelObjectName(churchId, 'sunday-team'))
+    await evictDurableObject(channel)
+
+    socket.sendRaw('ping')
+
+    await vi.waitFor(() => expect(socket.pongs()).toBe(2))
+    // The runtime keeps this time only for a message it answered without the channel's handler.
+    const answeredByRuntime = await runInDurableObject(channel, (_instance, state) =>
+      state.getWebSockets().map((held) => state.getWebSocketAutoResponseTimestamp(held) !== null),
+    )
+    expect(answeredByRuntime).toEqual([true])
+    expect(socket.received()).toEqual([])
+    socket.close()
   })
 })
 

@@ -328,6 +328,8 @@ export interface MemberSocket {
   nextFrame(timeoutMs?: number): Promise<ServerFrame>
   /** Every frame received so far. */
   received(): ServerFrame[]
+  /** How many times the server sent its plain `pong`, which is not a frame. */
+  pongs(): number
   /** Resolves with the close code and reason once the server closes this socket. */
   closed(timeoutMs?: number): Promise<{ code: number; reason: string }>
   close(): void
@@ -357,12 +359,17 @@ export function acceptSocket(response: Response, channelId: string): MemberSocke
   socket.accept()
 
   const frames: ServerFrame[] = []
+  let pongs = 0
   let handedOut = 0
   const closing = new Promise<{ code: number; reason: string }>((resolve) => {
     socket.addEventListener('close', (event) => resolve({ code: event.code, reason: event.reason }))
   })
   const waiters: Array<() => void> = []
   socket.addEventListener('message', (event) => {
+    if (event.data === 'pong') {
+      pongs += 1
+      return
+    }
     frames.push(JSON.parse(String(event.data)) as ServerFrame)
     for (const wake of waiters.splice(0)) wake()
   })
@@ -393,6 +400,9 @@ export function acceptSocket(response: Response, channelId: string): MemberSocke
     },
     received() {
       return [...frames]
+    },
+    pongs() {
+      return pongs
     },
     closed(timeoutMs = 2000) {
       return Promise.race([
