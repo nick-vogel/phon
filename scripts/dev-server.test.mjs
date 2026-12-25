@@ -7,12 +7,13 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { expectedNames } from './lib/local-env.mjs'
+import { runFromRepoRoot } from './lib/repo-root.mjs'
 
 // phon#40. The Worker as `pnpm dev:server` serves it, run for real with invented values: the origin
 // it sees is `wrangler dev`'s to decide, from its flags and `apps/server/wrangler.jsonc` together,
 // so no test of the arguments or of the Worker alone can hold it.
 
-const REPO_ROOT = join(import.meta.dirname, '..')
+const REPO_ROOT = runFromRepoRoot()
 const EXPECTED = expectedNames(readFileSync(join(REPO_ROOT, '.env.example'), 'utf8'))
 // Nothing listens there, so whatever wrangler asks of the internet fails at once.
 const NO_INTERNET = 'http://127.0.0.1:9'
