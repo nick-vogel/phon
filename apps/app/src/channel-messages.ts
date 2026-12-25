@@ -495,10 +495,11 @@ export function toChatMessages(
 }
 
 /**
- * The authors a channel screen reads its people list again for: each one a loaded list does not
- * name, once, so a person the roster sync added after the list was read gets their name rather
- * than "Former member". The signed-in member is named by `/me`, an author already asked for in this
- * opening is not asked for again, and nobody is asked for before the first list loads.
+ * The authors and reactors a channel screen reads its people list again for: each one a loaded
+ * list does not name, once, so a person the roster sync added after the list was read gets their
+ * name rather than "Former member", on their message or in the who-reacted sheet. The signed-in
+ * member is named by `/me`, a person already asked for in this opening is not asked for again, and
+ * nobody is asked for before the first list loads.
  */
 export function unnamedAuthors(
   messages: readonly Message[],
@@ -508,9 +509,11 @@ export function unnamedAuthors(
 ): string[] {
   if (names === null) return []
   const unnamed = new Set<string>()
-  for (const { authorId } of messages) {
-    if (authorId === me.personId || names.has(authorId) || asked.has(authorId)) continue
-    unnamed.add(authorId)
+  for (const { authorId, reactions } of messages) {
+    for (const personId of [authorId, ...reactions.flatMap(({ personIds }) => personIds)]) {
+      if (personId === me.personId || names.has(personId) || asked.has(personId)) continue
+      unnamed.add(personId)
+    }
   }
   return [...unnamed]
 }

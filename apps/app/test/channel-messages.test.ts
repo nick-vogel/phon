@@ -370,6 +370,17 @@ describe('the authors the channel screen asks the people list again for', () => 
     assert.deepEqual(unnamedAuthors(messages, names, me, new Set(['dee'])), ['eli'])
   })
 
+  // phon#24: a person the roster sync added who reacts before posting.
+  it('asks for a reactor the loaded list does not name, once', () => {
+    const reactions = [
+      { emoji: '👍', personIds: ['ben', 'dee'] },
+      { emoji: '❤️', personIds: ['dee'] },
+    ]
+    assert.deepEqual(unnamedAuthors([message('m1', 'ben', { reactions })], names, me, new Set()), [
+      'dee',
+    ])
+  })
+
   it('asks for nobody before the people list loads', () => {
     assert.deepEqual(unnamedAuthors([message('m1', 'dee')], null, me, new Set()), [])
   })

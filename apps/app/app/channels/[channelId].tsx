@@ -501,8 +501,8 @@ export default function ChannelScreen() {
 
   const names = useMemo(() => channelNames(listNames, historyAuthors), [listNames, historyAuthors])
 
-  // A message from an author the people list does not name, such as a person the roster sync
-  // added after the list was read, reads the list again, once per author per opening.
+  // An author or a reactor the people list does not name, such as a person the roster sync added
+  // after the list was read, reads the list again, once per person per opening.
   useEffect(() => {
     if (me === null) return
     const authors = unnamedAuthors(messages, names, me, askedAuthors.current)
