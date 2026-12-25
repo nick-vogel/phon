@@ -16,7 +16,7 @@ sed "s#from './constants'#from './constants.mjs'#" "$DIR/placement.js" > "$TMP/p
 cat > "$TMP/run.mjs" <<'JS'
 import { getBarWidth, placeMenu } from './placement.mjs'
 const screen = { screenWidth: 402, screenHeight: 874, insets: { top: 62, bottom: 34 } }
-const opened = { pageX: 205, pageY: 450, bubbleWidth: 188, bubbleHeight: 30, touchX: 299, touchY: 465 }
+const opened = { pageX: 205, pageY: 450, bubbleWidth: 188, bubbleHeight: 30, belowHeight: 0, touchX: 299, touchY: 465 }
 const pageY = opened.pageY + 300
 let failed = false
 for (const rows of [1, 2]) {
@@ -26,6 +26,7 @@ for (const rows of [1, 2]) {
     pageY,
     bubbleWidth: 188,
     bubbleHeight: 30,
+    belowHeight: 0,
     ...screen,
     isRTL: false,
     hasReactions: true,

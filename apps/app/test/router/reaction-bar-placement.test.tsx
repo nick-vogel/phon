@@ -13,6 +13,9 @@ import { longPressTheBubble, openChannelShowing, textFromGrace } from './bubble-
 /** The reaction bar's pill, 48 points tall (the chat library's `BAR_HEIGHT`, 7.2.0). */
 const BAR_HEIGHT = 48
 
+/** One action in the menu card, 48 points tall (the chat library's `ROW_HEIGHT`, 7.2.0). */
+const CARD_ROW_HEIGHT = 48
+
 /** How long the lifted bubble waits before it measures the message again (`LiftedBubble`, 7.2.0). */
 const KEYBOARD_SETTLE_MS = 350
 
@@ -43,6 +46,19 @@ function measureTheMessageAs({ bubble, message }: { bubble: Frame; message: Fram
 }
 afterEach(() => {
   ;(reanimated as { measure: unknown }).measure = measure
+})
+
+// Reanimated's mock ends every timed animation the moment it starts. Until the test ends, this
+// stops each new one part of the way there instead, so a test sees what a phone draws then: 0 is
+// its first frame, where the value has not left its start yet. The mock's `set` calls a function
+// with the value it holds.
+const withTiming = reanimated.withTiming
+function stopGlidesAt(part: number): void {
+  ;(reanimated as { withTiming: unknown }).withTiming = (to: number) => (from: number) =>
+    from + (to - from) * part
+}
+afterEach(() => {
+  ;(reanimated as { withTiming: unknown }).withTiming = withTiming
 })
 
 // Reanimated's mock (4.7.1) works an animated style out once, at render, so a shared value set
@@ -98,7 +114,7 @@ function placedFrame(element: HostElement): { top: number; height: number } {
     const isPlaced = typeof style?.left === 'number' && style.right === undefined
     if (isPlaced && typeof style.top === 'number') {
       const height = typeof style.height === 'number' ? style.height : 0
-      return { top: style.top + movedBy(current.parent), height }
+      return { top: style.top + movedBy(current), height }
     }
     current = current.parent
   }
@@ -106,20 +122,24 @@ function placedFrame(element: HostElement): { top: number; height: number } {
 }
 
 function movedBy(layer: HostElement | null): number {
-  if (layer === null) return 0
+  return layer === null ? 0 : ownGlide(layer) + movedBy(layer.parent)
+}
+
+/** The `translateY` of one layer. */
+function ownGlide(layer: HostElement): number {
   const { transform } = StyleSheet.flatten(layer.props.style) ?? {}
   const steps: object[] = Array.isArray(transform) ? transform : []
-  const own = steps.reduce<number>(
+  return steps.reduce<number>(
     (sum, step) =>
       'translateY' in step && typeof step.translateY === 'number' ? sum + step.translateY : sum,
     0,
   )
-  return own + movedBy(layer.parent)
 }
 
 /**
  * Where the overlay draws `element`, in window points: the `left` and `top` of each view it places
- * around the element, added up, and the innermost one's width. Null for an element in the list.
+ * around the element, added up, with any glide of those views, and the innermost one's width. Null
+ * for an element in the list.
  */
 function whereTheOverlayDraws(
   element: HostElement,
@@ -131,10 +151,18 @@ function whereTheOverlayDraws(
     const style = StyleSheet.flatten(view.props.style)
     if (typeof style?.left !== 'number' || typeof style.top !== 'number') continue
     left += style.left
-    top += style.top
+    top += style.top + ownGlide(view)
     width ??= style.width
   }
   return null
+}
+
+/** Where the overlay draws the lifted copy of the message that reads `text`, in window points. */
+function liftedMessageTop(text: string): number | undefined {
+  return screen
+    .getAllByText(text, { includeHiddenElements: true })
+    .map((copy) => whereTheOverlayDraws(copy))
+    .find((frame) => frame !== null)?.top
 }
 
 // The overlay used to put its top at the finger and the bar 54 points under that, so on a
@@ -243,4 +271,100 @@ test('the lifted message shows its reaction pills under it, and the menu opens c
     .filter((frame) => frame !== null)
   expect(lifted).toEqual([{ left: bubble.pageX, top: bubble.pageY + bubble.height, width: 340 }])
   expect(menuTop).toBeGreaterThanOrEqual(message.pageY + message.height)
+})
+
+// Opened with no room above the message, the card is stacked under the bar. Once the message drops
+// there is room above it, so the card's distance from the bar changes while the popup glides. The
+// glide has to start from where the card was drawn (phon#38).
+test('when the message moves while the menu is open, the menu card does not jump before it glides', async () => {
+  await openChannelShowing(textFromGrace('This is a short message'))
+  await screen.findByText('This is a short message')
+  const opened = { pageX: 205, pageY: 60, width: 188, height: 30 }
+  measureTheBubbleAs(opened)
+  await longPressTheBubble({ absoluteX: 299, absoluteY: 75 })
+  const cardTop = placedTop(await screen.findByRole('button', { name: 'Report' }))
+
+  stopGlidesAt(0)
+  measureTheBubbleAs({ ...opened, pageY: opened.pageY + 300 })
+  await act(async () => {
+    DeviceEventEmitter.emit('keyboardDidHide', null)
+  })
+
+  expect(placedTop(screen.getByRole('button', { name: 'Report' }))).toBe(cardTop)
+})
+
+// The lifted message used to be at its new place at once, in the way of the card still gliding
+// there. The two set off together, so the card stays clear of the message all the way (phon#38).
+test('when the message moves while the menu is open, the lifted message glides with the card', async () => {
+  await openChannelShowing(textFromGrace('This is a short message'))
+  await screen.findByText('This is a short message')
+  const opened = { pageX: 205, pageY: 60, width: 188, height: 30 }
+  measureTheBubbleAs(opened)
+  await longPressTheBubble({ absoluteX: 299, absoluteY: 75 })
+  await screen.findByRole('button', { name: 'Report' })
+  const moved = { ...opened, pageY: opened.pageY + 300 }
+  measureTheBubbleAs(moved)
+
+  stopGlidesAt(0)
+  await act(async () => {
+    DeviceEventEmitter.emit('keyboardDidHide', null)
+  })
+  expect(liftedMessageTop('This is a short message')).toBe(opened.pageY)
+
+  ;(reanimated as { withTiming: unknown }).withTiming = withTiming
+  measureTheBubbleAs({ ...moved, pageY: moved.pageY + 1 })
+  await act(async () => {
+    DeviceEventEmitter.emit('keyboardDidHide', null)
+  })
+  expect(liftedMessageTop('This is a short message')).toBe(moved.pageY + 1)
+})
+
+// Near the bottom of the screen the card opens below the message, and once the message drops there
+// is only room for it above. The two would meet if they glided together, so there the message is at
+// its new place at once and the card comes down to it. A tall message can land on the card itself.
+test.each([
+  ['short', { pageX: 205, pageY: 900, width: 188, height: 30 }],
+  ['tall', { pageX: 205, pageY: 600, width: 188, height: 330 }],
+])(
+  'when a %s message drops to where the card fits only above it, the card does not cross it (phon#38)',
+  async (_, opened) => {
+    await openChannelShowing(textFromGrace('This is a short message'))
+    await screen.findByText('This is a short message')
+    measureTheBubbleAs(opened)
+    await longPressTheBubble({ absoluteX: 299, absoluteY: opened.pageY + 15 })
+    const card = await screen.findByRole('button', { name: 'Report' })
+    expect(placedTop(card)).toBeGreaterThanOrEqual(opened.pageY + opened.height)
+
+    stopGlidesAt(0.5)
+    const moved = { ...opened, pageY: opened.pageY + 300 }
+    measureTheBubbleAs(moved)
+    await act(async () => {
+      DeviceEventEmitter.emit('keyboardDidHide', null)
+    })
+
+    expect(liftedMessageTop('This is a short message')).toBe(moved.pageY)
+    const cardTop = placedTop(screen.getByRole('button', { name: 'Report' }))
+    expect(cardTop + CARD_ROW_HEIGHT).toBeLessThanOrEqual(moved.pageY)
+  },
+)
+
+// With the emoji panel already open, a message that drops near the bottom moves the panel to a new
+// place. The glide there has to start from where the panel was drawn (phon#42).
+test('when the message moves while the emoji panel is open, the panel does not jump before it glides', async () => {
+  await openChannelShowing(textFromGrace('This is a short message'))
+  await screen.findByText('This is a short message')
+  const opened = { pageX: 205, pageY: 900, width: 188, height: 30 }
+  measureTheBubbleAs(opened)
+  await longPressTheBubble({ absoluteX: 299, absoluteY: 915 })
+  await pressInThePopup(await screen.findByRole('button', { name: 'more reactions' }))
+  const panel = placedFrame(screen.getByRole('button', { name: 'more reactions' }))
+  expect(panel.height).toBeGreaterThan(BAR_HEIGHT)
+
+  stopGlidesAt(0)
+  measureTheBubbleAs({ ...opened, pageY: opened.pageY + 300 })
+  await act(async () => {
+    DeviceEventEmitter.emit('keyboardDidHide', null)
+  })
+
+  expect(placedTop(screen.getByRole('button', { name: 'more reactions' }))).toBe(panel.top)
 })
