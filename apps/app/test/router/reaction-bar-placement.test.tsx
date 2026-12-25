@@ -314,7 +314,7 @@ test('when the message moves while the menu is open, the lifted message glides w
   ;(reanimated as { withTiming: unknown }).withTiming = withTiming
   measureTheBubbleAs({ ...moved, pageY: moved.pageY + 1 })
   await act(async () => {
-    jest.advanceTimersByTime(KEYBOARD_SETTLE_MS)
+    DeviceEventEmitter.emit('keyboardDidHide', null)
   })
   expect(liftedMessageTop('This is a short message')).toBe(moved.pageY + 1)
 })
