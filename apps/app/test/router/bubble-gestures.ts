@@ -26,8 +26,10 @@ const { fireGestureHandler, getByGestureTestId } = jest.requireActual<
 const { State } = jest.requireActual<typeof import('react-native-gesture-handler')>(
   'react-native-gesture-handler/lib/module/State',
 )
-/** Gesture Handler's touch event type for a finger going down (3.3.0, `TouchEventType`). */
+/** Gesture Handler's touch event types (3.3.0, `TouchEventType`). */
 const TOUCHES_DOWN = 1
+const TOUCHES_UP = 3
+const TOUCHES_CANCEL = 4
 
 // Reanimated's mock (4.7.1) gives a shared value no `modify`, which the chat library's floating
 // day header calls once the message list is laid out. This adds it, as the real one behaves.
@@ -187,27 +189,61 @@ export function doubleTapTheBubble(): Promise<void> {
   return fireBubbleGesture('message-double-tap')
 }
 
+/** A gesture of the shown bubble, with the handler a phone sends its native events to. */
+function theGesture(testID: string) {
+  return getByGestureTestId(testID) as unknown as {
+    handlerTag: number
+    detectorCallbacks: { jsEventHandler?: (event: object) => void }
+  }
+}
+
+/** Sends the bubble's double-tap gesture one touch event about its one finger. */
+function sendTouch(eventType: number, fingersLeft: number): void {
+  const { handlerTag, detectorCallbacks } = theGesture('message-double-tap')
+  const touch = { id: 0, x: 10, y: 10, absoluteX: 100, absoluteY: 200 }
+  detectorCallbacks.jsEventHandler?.({
+    handlerTag,
+    state: State.BEGAN,
+    eventType,
+    numberOfTouches: fingersLeft,
+    allTouches: fingersLeft === 0 ? [] : [touch],
+    changedTouches: [touch],
+    pointerType: 0,
+  })
+}
+
 /**
  * A finger touching down on the shown bubble, as the bubble's double-tap gesture sees the touch
  * go down. A phone sends it the moment the finger lands, before it knows what the touch becomes.
  * Gesture Handler's test helpers fire state changes only, so this sends the touch event itself.
  */
 export function touchDownOnTheBubble(): Promise<void> {
-  const gesture = getByGestureTestId('message-double-tap') as unknown as {
-    handlerTag: number
-    detectorCallbacks: { jsEventHandler?: (event: object) => void }
-  }
-  const touch = { id: 0, x: 10, y: 10, absoluteX: 100, absoluteY: 200 }
+  return act(async () => sendTouch(TOUCHES_DOWN, 1))
+}
+
+/**
+ * The finger on the shown bubble lifting, as the bubble's double-tap gesture sees it. A phone sends
+ * it the moment the finger lifts. An iPhone holds the lift back from a button inside the bubble
+ * until the double tap can no longer happen, so there the button's press comes later than this.
+ */
+export function liftFromTheBubble(): Promise<void> {
+  return act(async () => sendTouch(TOUCHES_UP, 0))
+}
+
+/**
+ * The finger on the shown bubble starting to scroll the message list: the list takes the touch
+ * over, so the bubble's double-tap gesture ends as cancelled.
+ */
+export function startScrollingFromTheBubble(): Promise<void> {
   return act(async () => {
-    gesture.detectorCallbacks.jsEventHandler?.({
-      handlerTag: gesture.handlerTag,
-      state: State.BEGAN,
-      eventType: TOUCHES_DOWN,
-      numberOfTouches: 1,
-      allTouches: [touch],
-      changedTouches: [touch],
-      pointerType: 0,
+    const { handlerTag, detectorCallbacks } = theGesture('message-double-tap')
+    detectorCallbacks.jsEventHandler?.({
+      handlerTag,
+      oldState: State.BEGAN,
+      state: State.CANCELLED,
+      handlerData: { x: 10, y: -30, absoluteX: 100, absoluteY: 160, numberOfPointers: 0 },
     })
+    sendTouch(TOUCHES_CANCEL, 0)
   })
 }
 
@@ -230,6 +266,24 @@ export function thePhotoButton(): PhotoButton {
 export function tapThePhoto(button: PhotoButton = thePhotoButton()): Promise<void> {
   return act(async () => {
     fireGestureHandler(button, [{ pointerInside: true }, { pointerInside: true }])
+  })
+}
+
+/** A finger landing on the photo's button in the shown bubble, as the button itself sees it. */
+export function pressThePhoto(): Promise<void> {
+  return sendThePhotoButton({ oldState: State.UNDETERMINED, state: State.BEGAN })
+}
+
+/** The photo's button being told that the finger lifted inside it, which presses it. */
+export function releaseThePhoto(): Promise<void> {
+  return sendThePhotoButton({ oldState: State.BEGAN, state: State.END })
+}
+
+function sendThePhotoButton(change: { oldState: number; state: number }): Promise<void> {
+  return act(async () => {
+    const { handlerTag, detectorCallbacks } = theGesture('message-image-touchable')
+    const handlerData = { pointerInside: true, numberOfPointers: 1 }
+    detectorCallbacks.jsEventHandler?.({ handlerTag, ...change, handlerData })
   })
 }
 
