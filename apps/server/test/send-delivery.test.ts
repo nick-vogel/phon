@@ -1,7 +1,7 @@
 import { runInDurableObject } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import type { Message, ServerFrame } from '@phon/api-types'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Channel, channelObjectName } from '../src/channel.ts'
 import type { ChurchDirectory } from '../src/church-directory.ts'
 import { envWithDirectory, passThrough } from './support/bindings.ts'
@@ -11,6 +11,7 @@ import {
   openSocket,
   pinMessage,
   readHistory,
+  removeMessage,
   seedChurch,
   unpinMessage,
 } from './support/church.ts'
@@ -42,7 +43,7 @@ function channelOf(churchId: string) {
  */
 async function failDirectory(
   churchId: string,
-  calls: Array<'openersOf' | 'postAccess'> = ['openersOf', 'postAccess'],
+  calls: Array<'openersOf' | 'overseers' | 'postAccess'> = ['openersOf', 'postAccess'],
 ): Promise<() => Promise<void>> {
   const channel = channelOf(churchId)
   let real: Env | undefined
@@ -99,6 +100,42 @@ async function stored(churchId: string, count: number): Promise<Message[]> {
   }
   throw new Error(`The channel never held ${count} messages`)
 }
+
+// phon#90: the deletion is stored before the directory is asked who should hear about it.
+describe('a deletion the channel cannot send out', () => {
+  it.each([
+    { by: 'its author', delete: deleteMessage, personId: 'ana', failing: 'openersOf' as const },
+    { by: 'its author', delete: deleteMessage, personId: 'ana', failing: 'overseers' as const },
+    { by: 'a moderator', delete: removeMessage, personId: 'mo', failing: 'openersOf' as const },
+  ])(
+    'by $by answers as any other when $failing fails, is logged, and still lowers the mention counts',
+    async ({ delete: remove, personId, failing }) => {
+      const { churchId } = await seedChurch({
+        people: [ana, ben, { personId: 'mo', name: 'Mo Hart', role: 'chat-admin' }],
+        channels: [sundayTeam],
+      })
+      const anaSocket = await openSocket(churchId, 'ana', 'sunday-team')
+      anaSocket.send({ type: 'send', body: 'Ben, chairs?', mentions: ['ben'] })
+      const { message } = await nextOfType(anaSocket, 'message')
+      expect(await mentionTotal(churchId, 'ben')).toBe(1)
+      const restore = await failDirectory(churchId, [failing])
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+      const response = await remove(churchId, personId, 'sunday-team', message.id)
+
+      const lines = logged.mock.calls.map((call) => call.map(String).join(' '))
+      logged.mockRestore()
+      await restore()
+      expect(response.status).toBe(204)
+      expect(lines).toHaveLength(1)
+      expect(lines[0]).toContain(churchId)
+      expect(lines[0]).not.toContain('chairs')
+      expect((await readHistory(churchId, 'ben', 'sunday-team')).messages).toEqual([])
+      expect(await mentionTotal(churchId, 'ben')).toBe(0)
+      anaSocket.close()
+    },
+  )
+})
 
 describe('a send the channel cannot store', () => {
   it('tells the sender, by its client ID, that it was not sent, stores nothing, and keeps the socket', async () => {

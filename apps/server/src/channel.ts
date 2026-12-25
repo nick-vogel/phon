@@ -594,7 +594,8 @@ export class Channel extends DurableObject<Env> {
    * Marks a message deleted by a person, clears any pin it had, so no one sees a pin on a message
    * they cannot see, and tells every open socket at once: an admin's gets the marked message, and
    * everyone else's is told to take it out of view. Each person it @mentions who had not read it
-   * yet has the mention taken out of their unread mention total.
+   * yet has the mention taken out of their unread mention total. When the directory cannot answer
+   * it is logged and sent to no one: the deletion is stored, and the next history read shows it.
    */
   private async markDeleted(row: MessageRow, personId: string): Promise<void> {
     const deletedAt = new Date().toISOString()
@@ -629,19 +630,30 @@ export class Channel extends DurableObject<Env> {
     const holders = this.ctx
       .getWebSockets()
       .map((socket) => (socket.deserializeAttachment() as SocketHolder).personId)
-    // Asked once per delete, so a role changed while a socket was open is the current one.
-    const [reachable, overseerIds] = await Promise.all([
-      this.audience(row.church_id, row.channel_id),
-      this.env.CHURCH_DIRECTORY.getByName(row.church_id).overseers(row.church_id, holders),
+    const lowered =
       unreadBy.length === 0
         ? undefined
         : this.takeMentions(
             row.church_id,
             row.channel_id,
             unreadBy.map((mentioned) => ({ personId: mentioned, count: 1 })),
-          ),
-    ])
-    const overseers = new Set(overseerIds)
+          )
+    let reachable: () => Reader[]
+    let overseers: Set<string>
+    try {
+      // Asked once per delete, so a role changed while a socket was open is the current one.
+      const [audience, overseerIds] = await Promise.all([
+        this.audience(row.church_id, row.channel_id),
+        this.env.CHURCH_DIRECTORY.getByName(row.church_id).overseers(row.church_id, holders),
+      ])
+      reachable = audience
+      overseers = new Set(overseerIds)
+    } catch (error) {
+      console.error(`Sending a deletion in ${row.channel_id} of ${row.church_id} failed`, error)
+      return
+    } finally {
+      await lowered
+    }
     const markedForAuthor = withClientId(marked, row.client_id)
     for (const { socket, holder } of reachable()) {
       send(
