@@ -68,7 +68,41 @@ interface ServerAnswer {
   body?: unknown
 }
 
-const serverAnswers = new Map<string, ServerAnswer>()
+const serverAnswers = new Map<string, ServerAnswer | HeldRoute>()
+
+/** A route whose requests wait for the test, as on a network that never answers. */
+class HeldRoute {
+  private readonly waiting: ((answer: ServerAnswer) => void)[] = []
+
+  /** How many requests the app has sent the route since it was held. */
+  get count(): number {
+    return this.waiting.length
+  }
+
+  /** One request: it waits for its answer, and an abort ends it as it ends a real fetch. */
+  request(signal?: AbortSignal | null): Promise<ServerAnswer> {
+    return new Promise((resolve, reject) => {
+      this.waiting.push(resolve)
+      const abort = () => reject(new DOMException('Aborted', 'AbortError'))
+      if (signal?.aborted) abort()
+      signal?.addEventListener('abort', abort)
+    })
+  }
+
+  /** Answers one held request, by the order the app sent them, from 0. */
+  async answer(index: number, answer: ServerAnswer): Promise<void> {
+    const resolve = this.waiting[index]
+    if (resolve === undefined) throw new Error(`The app sent no request ${index} to answer`)
+    await act(async () => resolve(answer))
+  }
+}
+
+/** Has the fake server take `METHOD /path` and answer nothing until the test does. */
+export function holdServer(method: string, path: string): HeldRoute {
+  const route = new HeldRoute()
+  serverAnswers.set(`${method} ${path}`, route)
+  return route
+}
 
 /** A request the app sent the fake server: what it asked for, and its headers. */
 export interface ServerRequest {
@@ -99,8 +133,9 @@ globalThis.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) 
   if (url.origin === SERVER_ORIGIN) {
     serverRequests.push({ route: `${method} ${url.pathname}`, headers: new Headers(init?.headers) })
   }
-  const answer =
+  const found =
     url.origin === SERVER_ORIGIN ? serverAnswers.get(`${method} ${url.pathname}`) : undefined
+  const answer = found instanceof HeldRoute ? await found.request(init?.signal) : found
   if (answer === undefined) throw new TypeError(`Network request failed: ${url.href}`)
   return new Response(answer.body === undefined ? null : JSON.stringify(answer.body), {
     status: answer.status,

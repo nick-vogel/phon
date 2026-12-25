@@ -28,7 +28,7 @@ import {
   unpinMessage,
 } from '../../src/api/client'
 import { localGif, localImage } from '../../src/api/images'
-import { channelClosed, clearedOnOpen, NOT_LOADED_NOTICE } from '../../src/channel-close'
+import { channelClosed } from '../../src/channel-close'
 import {
   applyReactions,
   type ChannelChatMessage,
@@ -75,11 +75,15 @@ import {
   mentionQuery,
   mentionSuggestions,
 } from '../../src/mention-completion'
-import { noticeBanner } from '../../src/notice-banner'
+import {
+  type ChannelFacts,
+  type ChannelNotice,
+  noticeBanners,
+  OPENING_FACTS,
+} from '../../src/notice-banner'
 import {
   discard,
   notSent,
-  ownClientIds,
   type PendingSend,
   pendingChatMessages,
   sendingAgain,
@@ -94,12 +98,16 @@ import type { ThemeTokens } from '../../src/theme/theme'
 import { useTheme } from '../../src/theme/use-theme'
 import { Banner } from '../../src/ui/banner'
 import { HeaderIconButton } from '../../src/ui/header-icon-button'
+import {
+  type ReactionTry,
+  reactionRefused,
+  reactionsLost,
+  settleReactions,
+  tried,
+  withUnsentReactions,
+} from '../../src/unsent-reactions'
 
-type Status =
-  | { state: 'open' }
-  | { state: 'unavailable' }
-  | { state: 'not-signed-in' }
-  | { state: 'notice'; text: string; clientId?: string }
+type Access = 'open' | 'unavailable' | 'not-signed-in'
 
 /**
  * One channel: its history, its live messages, and the composer. It shows what the server sends
@@ -108,8 +116,9 @@ type Status =
  * a `reactions` frame arrives, and a posted image shows once it is downloaded. A socket that drops
  * is opened again by itself, and the screen catches up on what was sent while it was down; the
  * Reconnect button and the app coming back to the foreground skip the wait, and take again a read
- * that failed while the socket stayed open, which shows Reconnect too. The notice and Reconnect
- * show as one banner just above the composer, which rises with the keyboard. When the server closes
+ * that failed while the socket stayed open, which shows Reconnect too. What is true now shows as a
+ * banner just above the composer (`src/notice-banner.ts`), which rises with the keyboard, and any
+ * other notice under it. When the server closes
  * the socket because the person was taken out of the channel, the screen empties and shows the
  * channel as not available, and tries no more. As messages come on screen, the newest of them is
  * sent as the member's read marker (`src/read-marker.ts`), except to an admin reading by oversight.
@@ -120,6 +129,7 @@ type Status =
  * `sendWaitMs`, shows as not sent, with its text, and the history read on the reconnect settles it
  * when the server stored it after all. A not-sent message can be sent again, with the same client
  * ID, so the server stores it once, or discarded. Pending sends stay while the screen is mounted.
+ * A reaction that was not sent shows as not sent on its pill, and a tap on it sends it again.
  */
 export default function ChannelScreen() {
   const { channelId, name, canPost, oversight, leads } = useLocalSearchParams<{
@@ -149,10 +159,14 @@ export default function ChannelScreen() {
   const meId = useRef<string | null>(null)
   // What cancels each send's wait for its answer, cleared when the screen goes.
   const sendWaits = useRef(new Set<() => void>())
-  const [status, setStatus] = useState<Status>({ state: 'open' })
+  // The member's reactions the server has not answered yet, or that were not sent. Kept like the
+  // pending sends.
+  const [reactionTries, setReactionTries] = useState<readonly ReactionTry[]>([])
+  const [access, setAccess] = useState<Access>('open')
+  // The connection and the reads as they are now, and the latest notice about anything else.
+  const [facts, setFacts] = useState<ChannelFacts>(OPENING_FACTS)
+  const [notice, setNotice] = useState<ChannelNotice | null>(null)
   const [socket, setSocket] = useState<ChannelSocket | null>(null)
-  // The live socket closed on its own, and a reconnect is under way. Reconnect skips its wait.
-  const [disconnected, setDisconnected] = useState(false)
   // What Reconnect does: connect now, and take again a read that failed while the socket was open.
   const retryRef = useRef<(() => void) | null>(null)
   // The composer's text, and the people picked from the @mention list, by person ID, with the name
@@ -216,8 +230,8 @@ export default function ChannelScreen() {
       // emptied screen stays empty and stays not available.
       let evicted = false
       setMessages([])
-      setStatus({ state: 'open' })
-      setDisconnected(false)
+      setAccess('open')
+      setNotice(null)
       setDraft('')
       setPicked(new Map())
       setAsTeamAnnouncement(false)
@@ -227,6 +241,15 @@ export default function ChannelScreen() {
       setHistoryAuthors(new Map())
       setHistoryAvatars(new Map())
       askedAuthors.current = new Set()
+
+      // What this opening knows of its connection and its reads, held across its reconnects. Kept
+      // here as well as in state, so an event reads what the event before it left.
+      let known = OPENING_FACTS
+      const learn = (change: Partial<ChannelFacts>) => {
+        known = { ...known, ...change }
+        setFacts(known)
+      }
+      learn({})
 
       const schedule: Schedule = (run, ms) => {
         const timer = setTimeout(run, ms)
@@ -240,12 +263,12 @@ export default function ChannelScreen() {
         if (left || evicted) return
         if (error instanceof ServerError && error.problem === 'not-found') {
           reconnect.stop()
-          setStatus({ state: 'unavailable' })
+          setAccess('unavailable')
         } else if (error instanceof ServerError && error.problem === 'not-signed-in') {
           reconnect.stop()
-          setStatus({ state: 'not-signed-in' })
+          setAccess('not-signed-in')
         } else {
-          setStatus({ state: 'notice', text: NOT_LOADED_NOTICE })
+          stillFailing()
         }
       }
 
@@ -255,20 +278,23 @@ export default function ChannelScreen() {
           if (left) return
           meId.current = found.personId
           setMe(found)
-          loadedAgain()
+          learn({ memberFailing: false })
         },
         failed,
       })
 
       let current: { live: ChannelSocket; history: HistoryReads } | null = null
 
-      // A read that lands takes "could not be loaded" off the screen once the other read is not
-      // failing either. Under an open socket nothing else would, since no open reads again.
-      const loadedAgain = () => {
-        if (member.failing() || current?.history.failing()) return
-        setStatus((shown) =>
-          shown.state === 'notice' && shown.text === NOT_LOADED_NOTICE ? { state: 'open' } : shown,
-        )
+      // The live socket is open, as its own events say.
+      let connected = false
+
+      // A read failed. An older read that fails while a newer one is in flight says nothing yet.
+      // The history failing during a drop is the drop's to say, on a channel that is loaded.
+      const stillFailing = () => {
+        if (member.failing()) learn({ memberFailing: true })
+        if (current?.history.failing() && (connected || !known.historyLoaded)) {
+          learn({ historyFailing: true })
+        }
       }
 
       // Opens one socket and reads the history for it. The history is read once the socket is
@@ -290,8 +316,6 @@ export default function ChannelScreen() {
             if (left || evicted) return
             setMessages((shown) => mergeHistory(shown, read.messages, delivered))
             setPending((sends) => settleByHistory(sends, read.messages, meId.current))
-            const stored = ownClientIds(read.messages, meId.current)
-            setStatus((shown) => withoutSendNotice(shown, stored))
             setHistoryAuthors((named) => {
               const next = new Map(named)
               for (const { personId, name } of read.authors) next.set(personId, name)
@@ -302,10 +326,11 @@ export default function ChannelScreen() {
               for (const { personId, avatar } of read.authors) next.set(personId, avatar ?? null)
               return next
             })
-            loadedAgain()
+            learn({ historyLoaded: true, historyFailing: history.failing() })
           },
           failed,
           schedule,
+          failing: known.historyFailing,
         })
 
         const live = openChannelSocket(channelId, {
@@ -313,10 +338,9 @@ export default function ChannelScreen() {
             if (left) return
             reconnect.opened()
             history.opened()
-            setDisconnected(false)
-            setStatus((shown) =>
-              shown.state === 'notice' && clearedOnOpen(shown.text) ? { state: 'open' } : shown,
-            )
+            connected = true
+            learn({ dropped: null })
+            setNotice((shown) => (shown?.offline ? null : shown))
             member.retry()
           },
           onFrame(frame) {
@@ -325,24 +349,20 @@ export default function ChannelScreen() {
             setPending((sends) => settleByFrame(sends, frame, meId.current))
             if (frame.type === 'message' || frame.type === 'updated') {
               setMessages((shown) => mergeMessages(shown, [frame.message]))
-              const { authorId, clientId } = frame.message
-              if (authorId === meId.current && clientId !== undefined) {
-                setStatus((shown) => withoutSendNotice(shown, new Set([clientId])))
-              }
             } else if (frame.type === 'removed') {
               setMessages((shown) => removeMessage(shown, frame.messageId))
-              const { clientId } = frame
-              if (clientId !== undefined) {
-                setStatus((shown) => withoutSendNotice(shown, new Set([clientId])))
-              }
             } else if (frame.type === 'reactions') {
               setMessages((shown) => applyReactions(shown, frame.messageId, frame.reactions))
+            } else if (frame.clientId !== undefined) {
+              setNotice({ text: frame.reason, clientId: frame.clientId })
             } else {
-              setStatus({ state: 'notice', text: frame.reason, clientId: frame.clientId })
+              setNotice({ text: frame.reason, untilNextTry: true })
+              setReactionTries(reactionRefused)
             }
           },
           onClose(opened, code) {
             if (left) return
+            connected = false
             const closed = channelClosed(opened, code)
             if (closed.outcome === 'evicted') {
               evicted = true
@@ -352,14 +372,14 @@ export default function ChannelScreen() {
               readMarker.current = null
               setMessages([])
               setPending([])
+              setReactionTries([])
               setPeople([])
               setListNames(null)
               setHistoryAuthors(new Map())
               setHistoryAvatars(new Map())
               peopleList.stop()
               rereadPeople.current = null
-              setDisconnected(false)
-              setStatus({ state: 'unavailable' })
+              setAccess('unavailable')
               setSocket(null)
               channelsChanged()
               return
@@ -368,12 +388,11 @@ export default function ChannelScreen() {
             // No answer can come on a closed socket. The reconnect's history read settles each
             // send the server stored before the drop.
             setPending((sends) => notSent(sends))
-            setDisconnected(true)
-            setStatus((shown) =>
-              shown.state === 'unavailable' || shown.state === 'not-signed-in'
-                ? shown
-                : { state: 'notice', text: closed.notice },
-            )
+            setReactionTries(reactionsLost)
+            learn({ dropped: closed.notice })
+            // The drop takes the place of an older notice, but a send refused for want of a
+            // connection stays true through every try that fails.
+            setNotice((shown) => (shown?.offline ? shown : null))
             reconnect.dropped()
           },
         })
@@ -438,6 +457,7 @@ export default function ChannelScreen() {
         current?.history.stop()
         current?.live.close()
         setPending((sends) => notSent(sends))
+        setReactionTries(reactionsLost)
         setSocket(null)
       }
     }, [channelId, overseeing]),
@@ -494,8 +514,7 @@ export default function ChannelScreen() {
   useEffect(() => {
     if (me === null) return
     setPending((sends) => settleByHistory(sends, messages, me.personId))
-    const stored = ownClientIds(messages, me.personId)
-    setStatus((shown) => withoutSendNotice(shown, stored))
+    setReactionTries((tries) => settleReactions(tries, messages, me.personId))
   }, [me, messages])
 
   const chatMessages = useMemo(
@@ -504,9 +523,13 @@ export default function ChannelScreen() {
         ? []
         : [
             ...pendingChatMessages(pending, me),
-            ...toChatMessages(messages, me, names, localImages, historyAvatars),
+            ...withUnsentReactions(
+              toChatMessages(messages, me, names, localImages, historyAvatars),
+              reactionTries,
+              me.personId,
+            ),
           ],
-    [pending, messages, me, names, localImages, historyAvatars],
+    [pending, reactionTries, messages, me, names, localImages, historyAvatars],
   )
 
   // Cancels every send's wait once the screen goes.
@@ -531,13 +554,14 @@ export default function ChannelScreen() {
         }) === true
       if (!taken) {
         setPending((sends) => notSent(sends, send.clientId))
-        setStatus({
-          state: 'notice',
+        setNotice({
           text: 'Not connected. The message was not sent.',
+          offline: true,
           clientId: send.clientId,
         })
         return false
       }
+      setNotice(withoutLastRefusal)
       const timer = setTimeout(() => {
         sendWaits.current.delete(cancel)
         setPending((sends) => notSent(sends, send.clientId, send.attempt))
@@ -562,7 +586,7 @@ export default function ChannelScreen() {
         sendButtonProps={sendButtonProps}
         onSend={(message, shouldResetInputToolbar) => {
           if (socket?.isOpen() !== true) {
-            setStatus({ state: 'notice', text: 'Not connected. The message was not sent.' })
+            setNotice({ text: 'Not connected. The message was not sent.', offline: true })
             return
           }
           props.onSend?.(message, shouldResetInputToolbar)
@@ -605,10 +629,10 @@ export default function ChannelScreen() {
       const send = pending.find((candidate) => candidate.clientId === clientId)
       if (send === undefined || send.state !== 'not-sent') return
       if (socket?.isOpen() !== true) {
-        setStatus({ state: 'notice', text: 'Not connected. The message was not sent.', clientId })
+        setNotice({ text: 'Not connected. The message was not sent.', offline: true, clientId })
         return
       }
-      setStatus((shown) => withoutSendNotice(shown, new Set([clientId])))
+      setNotice((shown) => (shown?.clientId === clientId ? null : shown))
       setPending((sends) => sendingAgain(sends, clientId))
       sendOnSocket({ ...send, state: 'sending', attempt: send.attempt + 1 })
     },
@@ -639,24 +663,19 @@ export default function ChannelScreen() {
   }, [])
   const toggleTeamAnnouncement = useCallback(() => setAsTeamAnnouncement((on) => !on), [])
   const toggleUrgent = useCallback(() => setAsUrgent((on) => !on), [])
-  const reconnectShown =
-    disconnected || (status.state === 'notice' && status.text === NOT_LOADED_NOTICE)
-  const noticeText = status.state === 'notice' ? status.text : null
-  const banner = useMemo(
-    () => noticeBanner({ notice: noticeText, reconnect: reconnectShown }),
-    [noticeText, reconnectShown],
-  )
+  const banners = useMemo(() => noticeBanners(facts, notice, pending), [facts, notice, pending])
   const reconnectNow = useCallback(() => retryRef.current?.(), [])
   const renderChatFooter = useCallback(
     () => (
       <>
-        {banner && (
+        {banners.map((banner) => (
           <Banner
+            key={banner.tone}
             icon={banner.tone === 'connection' ? WifiOff : Info}
             text={banner.text}
             action={banner.reconnect ? { label: 'Reconnect', onPress: reconnectNow } : undefined}
           />
-        )}
+        ))}
         <MentionSuggestions
           suggestions={suggestions}
           onPick={(person) => {
@@ -674,7 +693,7 @@ export default function ChannelScreen() {
       </>
     ),
     [
-      banner,
+      banners,
       reconnectNow,
       suggestions,
       area,
@@ -693,12 +712,22 @@ export default function ChannelScreen() {
       if (me === null || overseeing) return
       const shown = messages.find((candidate) => candidate.id === String(message._id))
       if (shown === undefined) return
-      const sent = hasReacted(shown, me.personId, emoji)
-        ? socket?.unreact(shown.id, emoji)
-        : socket?.react(shown.id, emoji)
-      if (sent !== true) {
-        setStatus({ state: 'notice', text: 'Not connected. The reaction was not sent.' })
-      }
+      const wanted = !hasReacted(shown, me.personId, emoji)
+      const sent =
+        (wanted ? socket?.react(shown.id, emoji) : socket?.unreact(shown.id, emoji)) === true
+      setReactionTries((tries) =>
+        tried(tries, {
+          messageId: shown.id,
+          emoji,
+          wanted,
+          state: sent ? 'sending' : 'not-sent',
+        }),
+      )
+      setNotice((current) =>
+        sent
+          ? withoutLastRefusal(current)
+          : { text: 'Not connected. The reaction was not sent.', offline: true },
+      )
     },
     [me, messages, socket, overseeing],
   )
@@ -725,7 +754,7 @@ export default function ChannelScreen() {
               index === 0 ? asked : plain,
             )
           } catch (error) {
-            setStatus({ state: 'notice', text: uploadRefusal(error) })
+            setNotice({ text: uploadRefusal(error) })
             return
           }
         }
@@ -747,7 +776,7 @@ export default function ChannelScreen() {
           const uri = await localGif(gif)
           await postImage(channelId, { uri, mimeType: 'image/gif' }, '', asked)
         } catch (error) {
-          setStatus({ state: 'notice', text: uploadRefusal(error) })
+          setNotice({ text: uploadRefusal(error) })
         }
       })()
     },
@@ -805,7 +834,7 @@ export default function ChannelScreen() {
       if (me === null) return defaults
       const messageId = String(message._id)
       const clientId = message.clientId ?? ''
-      const notice = (text: string) => setStatus({ state: 'notice', text })
+      const notice = (text: string) => setNotice({ text })
       const items: Record<MessageMenuAction, MessageMenuItem> = {
         'send-again': {
           key: 'send-again',
@@ -818,7 +847,6 @@ export default function ChannelScreen() {
           destructive: true,
           onPress: () => {
             setPending((sends) => discard(sends, clientId))
-            setStatus((shown) => withoutSendNotice(shown, new Set([clientId])))
           },
         },
         delete: {
@@ -884,7 +912,7 @@ export default function ChannelScreen() {
     [me, channelId, sendAgain],
   )
 
-  if (status.state === 'unavailable') {
+  if (access === 'unavailable') {
     return (
       <View style={styles.centered}>
         <Text style={styles.centeredText}>This channel is not available</Text>
@@ -893,7 +921,7 @@ export default function ChannelScreen() {
   }
   // The server no longer takes the session: the client has cleared it, and the layout's guard is
   // taking the member to sign-in.
-  if (status.state === 'not-signed-in') return null
+  if (access === 'not-signed-in') return null
 
   return (
     <View style={styles.screen}>
@@ -950,10 +978,9 @@ export default function ChannelScreen() {
   )
 }
 
-function withoutSendNotice(shown: Status, clientIds: ReadonlySet<string>): Status {
-  return shown.state === 'notice' && shown.clientId !== undefined && clientIds.has(shown.clientId)
-    ? { state: 'open' }
-    : shown
+/** Takes off a server's refusal that names no send, once the member's next try goes out. */
+function withoutLastRefusal(shown: ChannelNotice | null): ChannelNotice | null {
+  return shown?.untilNextTry ? null : shown
 }
 
 /** What the person is told when an image they picked was not posted. */

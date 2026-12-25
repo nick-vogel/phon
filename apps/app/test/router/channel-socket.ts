@@ -23,6 +23,10 @@ export interface ChannelSocketRecorder {
   drop(): Promise<void>
   /** The phone has its connection back: every socket the screen opens from now on opens. */
   restore(): void
+  /** Every socket the screen opens from now on stays connecting until `accept`. */
+  hold(): void
+  /** The newest socket, held while connecting, opens, and so does every later one. */
+  accept(): Promise<void>
   /** The headers of each socket's upgrade, in the order the screen opened them. */
   readonly upgradeHeaders: Record<string, string>[]
   /**
@@ -40,7 +44,7 @@ const ABNORMAL_CLOSURE = 1006
  * the test calls `drop`.
  */
 export function installChannelSocket(): ChannelSocketRecorder {
-  let behaviour: 'opens' | 'never-opens' = 'opens'
+  let behaviour: 'opens' | 'never-opens' | 'holds' = 'opens'
   let refusal: string | undefined
   const sent: ClientFrame[] = []
   const upgradeHeaders: Record<string, string>[] = []
@@ -62,7 +66,7 @@ export function installChannelSocket(): ChannelSocketRecorder {
       // The screen sets its handlers after the constructor returns, as with a real socket. A
       // promise, since `renderRouter` turns on Jest's fake timers and a timer would wait on them.
       void Promise.resolve().then(() => {
-        if (this.readyState !== FakeChannelSocket.CONNECTING) return
+        if (this.readyState !== FakeChannelSocket.CONNECTING || behaviour === 'holds') return
         if (behaviour === 'opens') {
           this.readyState = FakeChannelSocket.OPEN
           this.onopen?.()
@@ -104,6 +108,18 @@ export function installChannelSocket(): ChannelSocketRecorder {
       const socket = open()
       await act(async () => {
         socket.onmessage?.({ data: JSON.stringify(frame) })
+      })
+    },
+    hold() {
+      behaviour = 'holds'
+    },
+    async accept() {
+      const socket = sockets.at(-1)
+      if (socket?.readyState !== FakeChannelSocket.CONNECTING) throw new Error('No held socket')
+      behaviour = 'opens'
+      await act(async () => {
+        socket.readyState = FakeChannelSocket.OPEN
+        socket.onopen?.()
       })
     },
     restore() {

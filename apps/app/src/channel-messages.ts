@@ -98,13 +98,15 @@ export interface HistoryReads {
   /** The socket closed without opening: read the history, unless the fallback already did. */
   neverOpened(): void
   /**
-   * The member asked again: read the history again when the latest read failed, since a socket
-   * that stays open reads it no more. Nothing while that read is in flight or once it answered.
+   * The member asked again: read the history again while it is failing, since a socket that stays
+   * open reads it no more. A read taken again that hangs does not stop another. Nothing while the
+   * first read is in flight or once a read answered.
    */
   retry(): void
   /**
-   * The latest read taken failed, and none has been taken since. An older read that answers after
-   * it does not change that, since its history is older than the one that failed.
+   * The latest read taken failed, and none taken after it has landed: a read taken again and still
+   * in flight does not change that. Neither does an older read that lands after it, since its
+   * history is older than the one that failed.
    */
   failing(): boolean
   /**
@@ -120,38 +122,44 @@ export interface HistoryReads {
  * within `historyFallbackMs` the history is read anyway, and read again if it opens later, since
  * the fallback read is older than the socket. A read that answers after a later read was applied
  * is older than what the screen shows, so neither its history nor its failure is passed on. Each
- * socket gets its own reads: a reconnect stops the dropped socket's reads and starts new ones.
+ * socket gets its own reads: a reconnect stops the dropped socket's reads and starts new ones,
+ * which `failing` tells whether the history was failing before them.
  */
 export function historyReads<T>({
   read,
   apply,
   failed,
   schedule,
+  failing = false,
 }: {
   read(): Promise<T>
   apply(history: T): void
   failed(error: unknown): void
   schedule: Schedule
+  failing?: boolean
 }): HistoryReads {
   let taken = 0
   let applied = 0
   let opened = false
   let stopped = false
-  // The latest read taken failed, and none has been taken since.
-  let latestFailed = false
+  // The newest read that failed while it was the latest one taken. 0 for one before this socket.
+  let failedAt = 0
   const take = () => {
     taken += 1
-    latestFailed = false
     const order = taken
     read().then(
       (history) => {
         if (stopped || order < applied) return
         applied = order
+        if (order > failedAt) failing = false
         apply(history)
       },
       (error: unknown) => {
         if (stopped || order < applied) return
-        if (order === taken) latestFailed = true
+        if (order === taken) {
+          failing = true
+          failedAt = order
+        }
         failed(error)
       },
     )
@@ -171,10 +179,10 @@ export function historyReads<T>({
       if (taken === 0) take()
     },
     retry() {
-      if (!stopped && latestFailed) take()
+      if (!stopped && failing) take()
     },
     failing() {
-      return latestFailed
+      return failing
     },
     stop() {
       stopped = true
@@ -187,15 +195,14 @@ export function historyReads<T>({
 export interface MemberReads {
   /** A socket opened, or the member asked again: read the member again when no read has landed. */
   retry(): void
-  /** No read has landed, the latest read taken failed, and none has been taken since. */
+  /** No read has landed, and the latest read taken failed, or failed before one now in flight. */
   failing(): boolean
 }
 
 /**
  * Reads the signed-in member for a channel screen at once. A failed read shows the same notice a
- * failed history read does, which a socket opening takes off the screen, so each open, and each
- * time the member asks again, reads the member again until a read lands: without the member the
- * screen shows no messages.
+ * failed history read does, until a read lands, so each open, and each time the member asks again,
+ * reads the member again until then: without the member the screen shows no messages.
  */
 export function memberReads<T>({
   read,
@@ -207,17 +214,18 @@ export function memberReads<T>({
   failed(error: unknown): void
 }): MemberReads {
   let loaded = false
-  // The latest read taken failed, and none has been taken since.
-  let latestFailed = false
+  let taken = 0
+  let failing = false
   const take = () => {
-    latestFailed = false
+    taken += 1
+    const order = taken
     read().then(
       (member) => {
         loaded = true
         apply(member)
       },
       (error: unknown) => {
-        latestFailed = true
+        if (order === taken) failing = true
         failed(error)
       },
     )
@@ -228,7 +236,7 @@ export function memberReads<T>({
       if (!loaded) take()
     },
     failing() {
-      return !loaded && latestFailed
+      return !loaded && failing
     },
   }
 }
@@ -361,6 +369,8 @@ export interface ChannelChatMessage extends IMessage {
   delivery?: 'sending' | 'not-sent'
   /** The client ID of a pending send, which its Send again and Discard actions name. */
   clientId?: string
+  /** The emojis the member's reaction was not sent under (`unsent-reactions.ts`), if any. */
+  unsentReactions?: readonly string[]
 }
 
 /**

@@ -54,6 +54,26 @@ describe('the reaction pills under a message', () => {
     )
   })
 
+  it('says Not sent on the pill of a reaction that was not sent, with no count when nobody is under it', () => {
+    const pills = reactionPills(
+      [
+        { emoji: '👍', userIds: ['person-2', 'person-1'] },
+        { emoji: '❤️', userIds: [] },
+        { emoji: '😮', userIds: ['person-2'] },
+      ],
+      'person-1',
+      ['👍', '❤️'],
+    )
+    assert.deepEqual(
+      pills.map(({ text, label }) => [text, label]),
+      [
+        ['2 · Not sent', '👍, 2 people, including you, Not sent'],
+        ['Not sent', '❤️, Not sent'],
+        ['1', '😮, 1 person'],
+      ],
+    )
+  })
+
   it('shows no pill for a message with no reactions', () => {
     assert.deepEqual(reactionPills([], 'person-1'), [])
   })
