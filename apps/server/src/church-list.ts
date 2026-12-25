@@ -1,9 +1,7 @@
 import type { ChurchList, ConnectedChurch } from '@phon/api-types'
 import { REGISTRY_NAME } from './church-registry.ts'
+import { byName } from './name-order.ts'
 import { methodNotAllowed, NO_STORE } from './sign-in.ts'
-
-/** A fixed locale, so the order does not move with the runtime's default locale. */
-const byName = new Intl.Collator('en')
 
 /** A church as the registry lists it, with its name `null` until one is read. */
 type RegisteredChurch = { churchId: string; name: string | null }
@@ -112,7 +110,7 @@ export async function churchListRoute(
   for (const { churchId, name } of listed) {
     if (name !== null) churches.push({ churchId, name })
   }
-  churches.sort((a, b) => byName.compare(a.name, b.name) || compare(a.churchId, b.churchId))
+  churches.sort((a, b) => byName(a, b) || compare(a.churchId, b.churchId))
   return Response.json({ churches } satisfies ChurchList, { headers: NO_STORE })
 }
 

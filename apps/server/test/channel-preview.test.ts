@@ -74,10 +74,10 @@ describe('a channel that cannot give its summary', () => {
     const lines = logged.mock.calls.map((call) => call.map(String).join(' '))
     logged.mockRestore()
     expect(channels.map(({ id, lastMessage }) => [id, lastMessage?.body])).toEqual([
-      ['staff', undefined],
       ['general', 'Coffee after service?'],
+      ['staff', undefined],
     ])
-    expect(channels[0]).toEqual({
+    expect(channels[1]).toEqual({
       id: 'staff',
       name: 'Staff',
       kind: 'private',
@@ -253,7 +253,6 @@ describe('the last message in the channel list', () => {
 })
 
 describe('the alert level in the channel list', () => {
-  // The directory sorts names as SQLite compares them, capitals first, as the channel list does.
   it("is each channel kind's default before the member picks one", async () => {
     const { churchId } = await seedChurch({
       people: [ana, ben, cy, dee],
@@ -266,10 +265,10 @@ describe('the alert level in the channel list', () => {
     }))
 
     expect(levels).toEqual([
-      { id: 'staff', alertLevel: 'every-message' },
-      { id: 'worship', alertLevel: 'mentions-and-team-announcements' },
       { id: 'announcements', alertLevel: 'every-message' },
       { id: 'general', alertLevel: 'mentions' },
+      { id: 'staff', alertLevel: 'every-message' },
+      { id: 'worship', alertLevel: 'mentions-and-team-announcements' },
     ])
   })
 

@@ -73,16 +73,6 @@ describe('the unread state in the channel list', () => {
     expect(await listChannels(churchId, 'ben')).toEqual({
       channels: [
         {
-          id: 'staff',
-          name: 'Staff',
-          kind: 'private',
-          canPost: true,
-          unread: false,
-          mentions: 0,
-          lastMessage: null,
-          alertLevel: 'every-message',
-        },
-        {
           id: 'general',
           name: 'general',
           kind: 'open',
@@ -91,6 +81,16 @@ describe('the unread state in the channel list', () => {
           mentions: 0,
           lastMessage: null,
           alertLevel: 'mentions',
+        },
+        {
+          id: 'staff',
+          name: 'Staff',
+          kind: 'private',
+          canPost: true,
+          unread: false,
+          mentions: 0,
+          lastMessage: null,
+          alertLevel: 'every-message',
         },
       ],
     })
