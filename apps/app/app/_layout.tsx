@@ -1,7 +1,8 @@
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router'
 import * as SplashScreen from 'expo-splash-screen'
 import { StatusBar } from 'expo-status-bar'
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { StyleSheet, Text, View } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { KeyboardProvider } from 'react-native-keyboard-controller'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
@@ -52,8 +53,9 @@ export default function RootLayout() {
   // Nothing shows until the stored session is read, so a signed-in member never sees sign-in flash,
   // nor until the server says whether they have seen the notice, so no channel flashes before it,
   // nor until the stored appearance is read, so a member who chose Dark never sees a light frame.
-  // The launch screen covers the wait, and every one of these loads settles on failure too. The
-  // update screen waits only for the appearance it is drawn in.
+  // The launch screen covers the wait, and every one of these loads settles on failure too, the
+  // notice's within its own time limit (phon#98). The update screen waits only for the appearance
+  // it is drawn in.
   const launching =
     !appearance.loaded ||
     (!updateRequired &&
@@ -81,11 +83,15 @@ export default function RootLayout() {
     return keepRegisteredForPush()
   }, [session.token])
 
+  // A sign-in waits for the notice again, with the launch screen long gone.
+  const [launched, setLaunched] = useState(false)
   useEffect(() => {
-    if (!launching) SplashScreen.hide()
+    if (launching) return
+    setLaunched(true)
+    SplashScreen.hide()
   }, [launching])
 
-  if (launching) return null
+  if (launching) return launched ? <Waiting /> : null
 
   if (updateRequired) {
     return (
@@ -146,3 +152,20 @@ export default function RootLayout() {
     </GestureHandlerRootView>
   )
 }
+
+/** What a sign-in after launch shows until its first screen: the channel list's own loading line. */
+function Waiting() {
+  const { mode, tokens } = useTheme()
+  return (
+    <View style={[styles.waiting, { backgroundColor: tokens.background }]}>
+      <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
+      <Text style={{ color: tokens.mutedForeground, fontSize: tokens.type.body }}>
+        Loading channels
+      </Text>
+    </View>
+  )
+}
+
+const styles = StyleSheet.create({
+  waiting: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+})
