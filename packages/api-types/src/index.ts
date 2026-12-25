@@ -267,6 +267,11 @@ export interface LastMessage {
    * The author's first name, or null when the author is no longer a current person of the church.
    */
   authorFirstName: string | null
+  /**
+   * Present only when the signed-in person wrote the message. A server from before phon#109 never
+   * sends it, and the app then shows the first name.
+   */
+  mine?: true
   /** The text, or the caption of a photo or GIF, which may be empty. */
   body: string
   /** `gif` for an image of `image/gif`, `photo` for any other image, null for a text message. */

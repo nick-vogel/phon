@@ -9,11 +9,11 @@ export interface ChannelPreview {
 
 /**
  * A channel row's preview of its newest message, or null when there is none to show (no messages
- * yet, or an oversight channel). The text is the author's first name, then the text, or `Photo` or
- * `GIF` with any caption, on one line. The time reads as a messages app's list does: the clock time
- * today, on the phone's 12 or 24 hour clock, then `Yesterday`, then the weekday for the rest of the
- * week, then the date. Both dates read on the phone's own clock. Pure, so a test runs it without a
- * phone.
+ * yet, or an oversight channel). The text is the author's first name, or `You` for the member's own
+ * message, then the text, or `Photo` or `GIF` with any caption, on one line. The time reads as a
+ * messages app's list does: the clock time today, on the phone's 12 or 24 hour clock, then
+ * `Yesterday`, then the weekday for the rest of the week, then the date. Both dates read on the
+ * phone's own clock. Pure, so a test runs it without a phone.
  */
 export function channelPreview(
   lastMessage: LastMessage | null | undefined,
@@ -21,7 +21,7 @@ export function channelPreview(
   uses24hourClock: boolean | null,
 ): ChannelPreview | null {
   if (lastMessage === null || lastMessage === undefined) return null
-  const name = lastMessage.authorFirstName
+  const name = lastMessage.mine === true ? 'You' : lastMessage.authorFirstName
   const line = oneLine(name === null ? content(lastMessage) : `${name}: ${content(lastMessage)}`)
   return { text: line, time: sentTime(new Date(lastMessage.sentAt), now, uses24hourClock) }
 }

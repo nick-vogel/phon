@@ -291,12 +291,12 @@ describe('small group sync', () => {
 
     // Bo serves on Worship and is in the same Group: he lists both kinds.
     expect((await listChannels(churchId, 'bo')).channels.map((channel) => channel.id)).toEqual([
-      'group-301',
-      'team-11',
       'announcements',
       'general',
       'off-topic',
       'prayer-requests',
+      'group-301',
+      'team-11',
     ])
     expect(await historyStatus(churchId, 'bo', 'general')).toBe(200)
     expect(await historyStatus(churchId, 'bo', 'group-301')).toBe(200)

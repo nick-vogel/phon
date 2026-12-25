@@ -35,6 +35,7 @@ import {
 } from './alerts.ts'
 import type { BadgedDevice, PushContext, PushTarget } from './expo-push.ts'
 import type { Identity } from './identity.ts'
+import { byName } from './name-order.ts'
 import {
   countsAsServing,
   creatableKinds,
@@ -361,10 +362,11 @@ export class ChurchDirectory extends DurableObject<Env> {
         `SELECT p.person_id, p.name FROM people p
          LEFT JOIN birthdates b ON b.church_id = p.church_id AND b.person_id = p.person_id
          WHERE p.church_id = ? AND p.left_at IS NULL AND b.person_id IS NULL
-         ORDER BY p.name, p.person_id`,
+         ORDER BY p.person_id`,
         identity.churchId,
       )
       .toArray()
+      .sort(byName)
     return { people: rows.map((row) => ({ personId: row.person_id, name: row.name })) }
   }
 
@@ -376,10 +378,11 @@ export class ChurchDirectory extends DurableObject<Env> {
     const rows = this.ctx.storage.sql
       .exec<{ person_id: string; name: string; role: string }>(
         `SELECT person_id, name, role FROM people WHERE church_id = ? AND left_at IS NULL
-         ORDER BY name, person_id`,
+         ORDER BY person_id`,
         identity.churchId,
       )
       .toArray()
+      .sort(byName)
     return {
       people: rows.map((row) => ({
         personId: row.person_id,
@@ -461,7 +464,7 @@ export class ChurchDirectory extends DurableObject<Env> {
            ON l.church_id = c.church_id AND l.channel_id = c.channel_id AND l.person_id = ?
          LEFT JOIN alert_levels a
            ON a.church_id = c.church_id AND a.channel_id = c.channel_id AND a.person_id = ?
-         WHERE c.church_id = ? ORDER BY c.name, c.channel_id`,
+         WHERE c.church_id = ? ORDER BY c.channel_id`,
         adultCutoff(),
         identity.personId,
         identity.personId,
@@ -469,6 +472,7 @@ export class ChurchDirectory extends DurableObject<Env> {
         identity.churchId,
       )
       .toArray()
+      .sort(byName)
     return {
       channels: rows
         .map((row) => ({
@@ -760,9 +764,9 @@ export class ChurchDirectory extends DurableObject<Env> {
       return 'not-found'
     }
     return {
-      people: this.channelMemberPeople(identity.churchId, channelId, kind).map(
-        ({ personId, name }) => ({ personId, name }),
-      ),
+      people: this.channelMemberPeople(identity.churchId, channelId, kind)
+        .map(({ personId, name }) => ({ personId, name }))
+        .sort(byName),
     }
   }
 
@@ -980,10 +984,11 @@ export class ChurchDirectory extends DurableObject<Env> {
     const rows = this.ctx.storage.sql
       .exec<{ group_type_id: string; name: string; sync_enabled: number }>(
         `SELECT group_type_id, name, sync_enabled FROM group_types
-         WHERE church_id = ? AND present = 1 ORDER BY name, group_type_id`,
+         WHERE church_id = ? AND present = 1 ORDER BY group_type_id`,
         identity.churchId,
       )
       .toArray()
+      .sort(byName)
     return {
       groupTypes: rows.map((row) => ({
         id: row.group_type_id,
@@ -2503,8 +2508,8 @@ export class ChurchDirectory extends DurableObject<Env> {
   }
 
   /**
-   * Every current person who may open a channel as a member, sorted by name, with their stored
-   * alert level for it, if any, and their quiet hours, if any.
+   * Every current person who may open a channel as a member, in person ID order, with their
+   * stored alert level for it, if any, and their quiet hours, if any.
    */
   private channelMemberPeople(
     churchId: string,
@@ -2541,7 +2546,7 @@ export class ChurchDirectory extends DurableObject<Env> {
          LEFT JOIN quiet_hours q ON q.church_id = p.church_id AND q.person_id = p.person_id
          LEFT JOIN birthdates b ON b.church_id = p.church_id AND b.person_id = p.person_id
          WHERE p.church_id = ? AND p.left_at IS NULL
-         ORDER BY p.name, p.person_id`,
+         ORDER BY p.person_id`,
         channelId,
         channelId,
         churchId,

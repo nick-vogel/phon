@@ -234,8 +234,8 @@ describe('a channel list load', () => {
 
     const listed = await listChannels(churchId, 'cy')
     expect(listed.channels.map((channel) => [channel.id, channel.mentions])).toEqual([
-      ['staff', 1],
       ['general', 0],
+      ['staff', 1],
     ])
     const second = await postMessage(churchId, 'ana', 'general', 'Cy, the keys?', ['cy'])
     expect(await badgeFor(expo, 'cy', second.id)).toBe(2)

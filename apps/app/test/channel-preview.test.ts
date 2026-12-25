@@ -41,6 +41,11 @@ describe("a channel row's preview text", () => {
     assert.equal(text(last({ image: 'gif', body: 'Yes!' })), 'Ana: GIF, Yes!')
   })
 
+  it("reads the member's own message as You, whatever it holds", () => {
+    assert.equal(text(last({ mine: true })), 'You: See you Sunday')
+    assert.equal(text(last({ mine: true, image: 'photo', body: '' })), 'You: Photo')
+  })
+
   it('reads with no name when the author is no longer in the church', () => {
     assert.equal(text(last({ authorFirstName: null })), 'See you Sunday')
   })
