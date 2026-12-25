@@ -12,8 +12,8 @@ onlyBuiltDependencies:
 # the double tap is on, it makes the message one screen-reader element with a "React" action that
 # opens the same bar, since VoiceOver and TalkBack keep the double tap (phon#18). The lifted copy of
 # a message draws a custom reactions display under its bubble, as the row does, and the bar and the
-# menu open clear of it (phon#35). When the list moves the message under the open overlay, the lifted
-# copy, the menu card and the emoji panel glide there with the bar, where they used to jump (phon#38,
-# phon#42). It is self-contained, so it can be offered upstream.
+# menu open clear of it (phon#35). When the list moves the message under the open overlay, the menu
+# card and the emoji panel glide there with the bar, where they used to jump, and the lifted copy
+# glides along unless the card has to change sides (phon#38, phon#42). It is self-contained, so it can be offered upstream.
 patchedDependencies:
   "@kesha-antonov/react-native-chat@7.2.0": patches/@kesha-antonov__react-native-chat@7.2.0.patch

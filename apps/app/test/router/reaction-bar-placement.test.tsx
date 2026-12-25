@@ -13,6 +13,9 @@ import { longPressTheBubble, openChannelShowing, textFromGrace } from './bubble-
 /** The reaction bar's pill, 48 points tall (the chat library's `BAR_HEIGHT`, 7.2.0). */
 const BAR_HEIGHT = 48
 
+/** One action in the menu card, 48 points tall (the chat library's `ROW_HEIGHT`, 7.2.0). */
+const CARD_ROW_HEIGHT = 48
+
 /** How long the lifted bubble waits before it measures the message again (`LiftedBubble`, 7.2.0). */
 const KEYBOARD_SETTLE_MS = 350
 
@@ -46,12 +49,13 @@ afterEach(() => {
 })
 
 // Reanimated's mock ends every timed animation the moment it starts. Until the test ends, this
-// stops each new one on its first frame instead, where the value has not left its start yet, so a
-// test sees what a phone draws as a glide begins. The mock's `set` calls a function with the
-// value it holds.
+// stops each new one part of the way there instead, so a test sees what a phone draws then: 0 is
+// its first frame, where the value has not left its start yet. The mock's `set` calls a function
+// with the value it holds.
 const withTiming = reanimated.withTiming
-function stopGlidesOnTheirFirstFrame(): void {
-  ;(reanimated as { withTiming: unknown }).withTiming = () => (current: number) => current
+function stopGlidesAt(part: number): void {
+  ;(reanimated as { withTiming: unknown }).withTiming = (to: number) => (from: number) =>
+    from + (to - from) * part
 }
 afterEach(() => {
   ;(reanimated as { withTiming: unknown }).withTiming = withTiming
@@ -280,7 +284,7 @@ test('when the message moves while the menu is open, the menu card does not jump
   await longPressTheBubble({ absoluteX: 299, absoluteY: 75 })
   const cardTop = placedTop(await screen.findByRole('button', { name: 'Report' }))
 
-  stopGlidesOnTheirFirstFrame()
+  stopGlidesAt(0)
   measureTheBubbleAs({ ...opened, pageY: opened.pageY + 300 })
   await act(async () => {
     DeviceEventEmitter.emit('keyboardDidHide', null)
@@ -301,7 +305,7 @@ test('when the message moves while the menu is open, the lifted message glides w
   const moved = { ...opened, pageY: opened.pageY + 300 }
   measureTheBubbleAs(moved)
 
-  stopGlidesOnTheirFirstFrame()
+  stopGlidesAt(0)
   await act(async () => {
     DeviceEventEmitter.emit('keyboardDidHide', null)
   })
@@ -315,6 +319,35 @@ test('when the message moves while the menu is open, the lifted message glides w
   expect(liftedMessageTop('This is a short message')).toBe(moved.pageY + 1)
 })
 
+// Near the bottom of the screen the card opens below the message, and once the message drops there
+// is only room for it above. The two would meet if they glided together, so there the message is at
+// its new place at once and the card comes down to it. A tall message can land on the card itself.
+test.each([
+  ['short', { pageX: 205, pageY: 900, width: 188, height: 30 }],
+  ['tall', { pageX: 205, pageY: 600, width: 188, height: 330 }],
+])(
+  'when a %s message drops to where the card fits only above it, the card does not cross it (phon#38)',
+  async (_, opened) => {
+    await openChannelShowing(textFromGrace('This is a short message'))
+    await screen.findByText('This is a short message')
+    measureTheBubbleAs(opened)
+    await longPressTheBubble({ absoluteX: 299, absoluteY: opened.pageY + 15 })
+    const card = await screen.findByRole('button', { name: 'Report' })
+    expect(placedTop(card)).toBeGreaterThanOrEqual(opened.pageY + opened.height)
+
+    stopGlidesAt(0.5)
+    const moved = { ...opened, pageY: opened.pageY + 300 }
+    measureTheBubbleAs(moved)
+    await act(async () => {
+      DeviceEventEmitter.emit('keyboardDidHide', null)
+    })
+
+    expect(liftedMessageTop('This is a short message')).toBe(moved.pageY)
+    const cardTop = placedTop(screen.getByRole('button', { name: 'Report' }))
+    expect(cardTop + CARD_ROW_HEIGHT).toBeLessThanOrEqual(moved.pageY)
+  },
+)
+
 // With the emoji panel already open, a message that drops near the bottom moves the panel to a new
 // place. The glide there has to start from where the panel was drawn (phon#42).
 test('when the message moves while the emoji panel is open, the panel does not jump before it glides', async () => {
@@ -327,7 +360,7 @@ test('when the message moves while the emoji panel is open, the panel does not j
   const panel = placedFrame(screen.getByRole('button', { name: 'more reactions' }))
   expect(panel.height).toBeGreaterThan(BAR_HEIGHT)
 
-  stopGlidesOnTheirFirstFrame()
+  stopGlidesAt(0)
   measureTheBubbleAs({ ...opened, pageY: opened.pageY + 300 })
   await act(async () => {
     DeviceEventEmitter.emit('keyboardDidHide', null)

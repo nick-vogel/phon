@@ -580,7 +580,7 @@ index 9fe163fa60daf6878a032f06268e5ea84f153a16..e25c0d619c2f5603aa17a38a1acda0a9
        height: BAR_HEIGHT + (panelHeight - BAR_HEIGHT) * t,
        transform: [{
 diff --git a/lib/components/ContextMenu/index.js b/lib/components/ContextMenu/index.js
-index b5e2acbac722deff06a1d39e3bc659cd90e3aa3a..e1b4ad21e2009e5f020e6c02a154b3028e27101e 100644
+index b5e2acbac722deff06a1d39e3bc659cd90e3aa3a..1113943ed6592bf0e11a8340387c75293641f02b 100644
 --- a/lib/components/ContextMenu/index.js
 +++ b/lib/components/ContextMenu/index.js
 @@ -1,6 +1,6 @@
@@ -596,7 +596,7 @@ index b5e2acbac722deff06a1d39e3bc659cd90e3aa3a..e1b4ad21e2009e5f020e6c02a154b302
  };
  
 +// Where a part of the overlay goes when the list moves the message under it, from where that part
-+// opened. Every part glides on one timing, so none of them jumps or crosses the message on the way.
++// opened. The parts share one timing, so two of them that glide keep their order on the way.
 +const useGlide = (to, isAtOnce) => {
 +  const glide = useSharedValue(0);
 +  useEffect(() => {
@@ -624,17 +624,19 @@ index b5e2acbac722deff06a1d39e3bc659cd90e3aa3a..e1b4ad21e2009e5f020e6c02a154b302
      touchX: touchX ?? pageX + bubbleWidth / 2,
      touchY: touchY ?? pageY + bubbleHeight / 2
    };
-@@ -209,14 +221,17 @@ export const ContextMenu = t0 => {
+@@ -209,14 +221,19 @@ export const ContextMenu = t0 => {
      containerLeft,
      containerWidth,
      containerTop,
 +    movedBy,
++    changesSide,
      followDy,
      barLeft,
      pillTop,
      menuLeft,
 +    openMenuTop,
      menuTop,
++    isCardInTheWay,
      panelWidth,
      panelHeight,
      panelLeft,
@@ -642,7 +644,7 @@ index b5e2acbac722deff06a1d39e3bc659cd90e3aa3a..e1b4ad21e2009e5f020e6c02a154b302
      panelTop,
      flightTarget
    } = placeMenu({
-@@ -225,6 +240,7 @@ export const ContextMenu = t0 => {
+@@ -225,6 +242,7 @@ export const ContextMenu = t0 => {
      pageY,
      bubbleWidth,
      bubbleHeight,
@@ -650,7 +652,7 @@ index b5e2acbac722deff06a1d39e3bc659cd90e3aa3a..e1b4ad21e2009e5f020e6c02a154b302
      screenWidth,
      screenHeight,
      insets,
-@@ -235,23 +251,17 @@ export const ContextMenu = t0 => {
+@@ -235,23 +253,20 @@ export const ContextMenu = t0 => {
      menuWidth,
      reactionTarget
    });
@@ -672,11 +674,14 @@ index b5e2acbac722deff06a1d39e3bc659cd90e3aa3a..e1b4ad21e2009e5f020e6c02a154b302
 -  }
 -  useEffect(t14, t15);
 +  const followY = useGlide(followDy, !isMounted);
-+  const menuShift = useGlide(menuTop - openMenuTop, !isMounted);
++  const menuShift = useGlide(menuTop - openMenuTop, !isMounted || isCardInTheWay);
 +  const panelShift = useGlide(panelTop - openPanelTop, !isMounted);
-+  // A pick makes the list slide the message, and `BubbleMenu` measures it each frame, so the copy
++  // The message glides with the card while the card stays on its side of it. Where the card has to
++  // change sides, the two would cross, so the message is there at once and the card comes to it. A
++  // card that the message lands on takes its new distance from the bar at once, which clears it. A
++  // pick makes the list slide the message, and `BubbleMenu` measures it each frame, so the copy
 +  // keeps to it then.
-+  const previewY = useGlide(movedBy, !isMounted || !!flight);
++  const previewY = useGlide(movedBy, !isMounted || changesSide || !!flight);
 +  const previewStyle = useAnimatedStyle(() => ({
 +    transform: [{
 +      translateY: previewY.value
@@ -685,7 +690,7 @@ index b5e2acbac722deff06a1d39e3bc659cd90e3aa3a..e1b4ad21e2009e5f020e6c02a154b302
    const followStyle = useAnimatedStyle(() => ({
      transform: [{
        translateY: followY.value
-@@ -329,16 +339,17 @@ export const ContextMenu = t0 => {
+@@ -329,16 +344,17 @@ export const ContextMenu = t0 => {
      t19 = $[37];
    }
    let t20;
@@ -708,7 +713,7 @@ index b5e2acbac722deff06a1d39e3bc659cd90e3aa3a..e1b4ad21e2009e5f020e6c02a154b302
      $[42] = styles.preview;
      $[43] = t20;
    } else {
-@@ -373,15 +384,16 @@ export const ContextMenu = t0 => {
+@@ -373,15 +389,16 @@ export const ContextMenu = t0 => {
      t24 = $[50];
    }
    let t25;
@@ -728,7 +733,7 @@ index b5e2acbac722deff06a1d39e3bc659cd90e3aa3a..e1b4ad21e2009e5f020e6c02a154b302
      $[58] = onMenuLayout;
      $[59] = reveal;
      $[60] = revealMs;
-@@ -392,8 +404,8 @@ export const ContextMenu = t0 => {
+@@ -392,8 +409,8 @@ export const ContextMenu = t0 => {
      t25 = $[63];
    }
    let t26;
@@ -739,7 +744,7 @@ index b5e2acbac722deff06a1d39e3bc659cd90e3aa3a..e1b4ad21e2009e5f020e6c02a154b302
      $[64] = barIn;
      $[65] = barLeft;
      $[66] = barWidth;
-@@ -409,7 +421,8 @@ export const ContextMenu = t0 => {
+@@ -409,7 +426,8 @@ export const ContextMenu = t0 => {
      $[76] = onAccessoryLayout;
      $[77] = panelHeight;
      $[78] = panelLeft;
@@ -750,7 +755,7 @@ index b5e2acbac722deff06a1d39e3bc659cd90e3aa3a..e1b4ad21e2009e5f020e6c02a154b302
      $[81] = pillTop;
      $[82] = quickEmojis;
 diff --git a/lib/components/ContextMenu/placement.d.ts b/lib/components/ContextMenu/placement.d.ts
-index 48d4dec41931d6dd0d43caa013097f5a64e25346..463db051d037cfbb0bc35be0df605249c5e91f9e 100644
+index 48d4dec41931d6dd0d43caa013097f5a64e25346..0caaf310a2f410fbc8ad7ae70678032d4120d0de 100644
 --- a/lib/components/ContextMenu/placement.d.ts
 +++ b/lib/components/ContextMenu/placement.d.ts
 @@ -6,6 +6,7 @@ export interface MenuAnchor {
@@ -770,7 +775,7 @@ index 48d4dec41931d6dd0d43caa013097f5a64e25346..463db051d037cfbb0bc35be0df605249
      screenWidth: number;
      screenHeight: number;
      insets: {
-@@ -34,19 +37,26 @@ export interface MenuPlacementInput {
+@@ -34,19 +37,30 @@ export interface MenuPlacementInput {
      /** The picked reaction's pill, relative to the bubble, once it is known. */
      reactionTarget?: ReactionTarget;
  }
@@ -782,6 +787,8 @@ index 48d4dec41931d6dd0d43caa013097f5a64e25346..463db051d037cfbb0bc35be0df605249
      containerTop: number;
 +    /** How far the message has moved since the overlay opened. */
 +    movedBy: number;
++    /** Whether the card goes from one side of the message to the other after it. */
++    changesSide: boolean;
 +    /** How far the layer with the bar and the card moves after it. */
      followDy: number;
      barLeft: number;
@@ -790,6 +797,8 @@ index 48d4dec41931d6dd0d43caa013097f5a64e25346..463db051d037cfbb0bc35be0df605249
 +    /** The card's top in that layer as the overlay opened, and now. */
 +    openMenuTop: number;
      menuTop: number;
++    /** Whether the card changes sides from a place the message now covers. */
++    isCardInTheWay: boolean;
      panelWidth: number;
      panelHeight: number;
      panelLeft: number;
@@ -799,7 +808,7 @@ index 48d4dec41931d6dd0d43caa013097f5a64e25346..463db051d037cfbb0bc35be0df605249
      flightTarget: FlightTarget;
  };
 diff --git a/lib/components/ContextMenu/placement.js b/lib/components/ContextMenu/placement.js
-index 49371d0e20d7c900ef28624d9cba6dd753d41a3e..778e2fa670cc44883424ee1e995c23273e9e6c85 100644
+index 49371d0e20d7c900ef28624d9cba6dd753d41a3e..2cff3548c9d655ee5723bba31841ca4e3e046f3a 100644
 --- a/lib/components/ContextMenu/placement.js
 +++ b/lib/components/ContextMenu/placement.js
 @@ -1,4 +1,4 @@
@@ -865,7 +874,7 @@ index 49371d0e20d7c900ef28624d9cba6dd753d41a3e..778e2fa670cc44883424ee1e995c2327
    screenWidth,
    screenHeight,
    insets,
-@@ -71,26 +115,35 @@ export const placeMenu = ({
+@@ -71,26 +115,42 @@ export const placeMenu = ({
      containerWidth,
      containerHeight,
      hasReactions,
@@ -886,6 +895,11 @@ index 49371d0e20d7c900ef28624d9cba6dd753d41a3e..778e2fa670cc44883424ee1e995c2327
 -  const followDy = movedBy === 0 ? 0 : placeTop(box, openAnchor.touchY + movedBy, pageY, bubbleHeight) - containerTop;
 +  const followed = movedBy === 0 ? opened : placeBlocks(box, openAnchor.touchY + movedBy, pageY, bubbleHeight + belowHeight);
 +  const followDy = followed.top - containerTop;
++
++  // Whether the card (or with no card, the bar) goes from one side of the message to the other.
++  const isBelow = (placed, messageTop) => placed.top + (hasMenu ? placed.menuOffset : BAR_OFFSET) >= messageTop;
++  const wasBelow = isBelow(opened, openAnchor.pageY);
++  const changesSide = wasBelow !== isBelow(followed, pageY);
  
    // The bar keeps to the container's far side, the card to its near side.
    const barLeft = isRTL ? containerLeft : containerLeft + containerWidth - barWidth;
@@ -894,6 +908,8 @@ index 49371d0e20d7c900ef28624d9cba6dd753d41a3e..778e2fa670cc44883424ee1e995c2327
 -  const menuTop = hasReactions ? containerTop + BAR_OFFSET + BAR_TO_MENU : containerTop;
 +  const openMenuTop = containerTop + opened.menuOffset;
 +  const menuTop = containerTop + followed.menuOffset;
++  // Then the card can glide only from a place that is already on its new side of the message.
++  const isCardInTheWay = changesSide && (wasBelow ? openMenuTop + menuHeight > pageY : openMenuTop < pageY + bubbleHeight + belowHeight);
  
    // The expanded panel keeps the bar's top and far side, moving up if it would not fit.
    const panelWidth = Math.min(Math.max(barWidth, PANEL_COLUMNS * 40 + BAR_INSET * 2), screenWidth - SIDE_INSET * 2);
@@ -906,17 +922,19 @@ index 49371d0e20d7c900ef28624d9cba6dd753d41a3e..778e2fa670cc44883424ee1e995c2327
  
    // The reaction is applied first and the emoji flies to its pill under the
    // message at its live position: a first reaction grows the bubble, so the target follows it.
-@@ -107,14 +160,17 @@ export const placeMenu = ({
+@@ -107,14 +167,19 @@ export const placeMenu = ({
      containerLeft,
      containerWidth,
      containerTop,
 +    movedBy,
++    changesSide,
      followDy,
      barLeft,
      pillTop,
      menuLeft,
 +    openMenuTop,
      menuTop,
++    isCardInTheWay,
      panelWidth,
      panelHeight,
      panelLeft,
