@@ -59,7 +59,10 @@ export async function channelList(env: Env, identity: Identity): Promise<Channel
     channels: summaries.map(({ summary, lastPost }) =>
       lastPost === undefined
         ? summary
-        : { ...summary, lastMessage: lastPost === null ? null : named(lastPost, names) },
+        : {
+            ...summary,
+            lastMessage: lastPost === null ? null : named(lastPost, names, identity.personId),
+          },
     ),
   }
 }
@@ -80,10 +83,22 @@ async function setMentionTotal(
   }
 }
 
-/** A last post with its author's first name, which is null when they are not a current person. */
-function named({ authorId, ...post }: LastPost, names: Map<string, string>): LastMessage {
+/**
+ * A last post with its author's first name, which is null when they are not a current person, marked
+ * when the reader wrote it. The author's person ID stays here.
+ */
+function named(
+  { authorId, ...post }: LastPost,
+  names: Map<string, string>,
+  readerId: string,
+): LastMessage {
   const name = names.get(authorId)
-  return { authorFirstName: name === undefined ? null : firstName(name), ...post }
+  const last: LastMessage = {
+    authorFirstName: name === undefined ? null : firstName(name),
+    ...post,
+  }
+  if (authorId === readerId) last.mine = true
+  return last
 }
 
 /** The first whitespace-separated word of a stored full name: `Ben` for `Ben Okafor`. */
