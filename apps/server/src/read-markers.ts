@@ -17,8 +17,9 @@ import type { Identity } from './identity.ts'
  * `unread`, `mentions` and `lastMessage` from the channel's object, one call per channel, and the
  * `alertLevel` the directory answers. The last messages' authors are named in one more call to the
  * directory, and the person's unread mention total is set there to the sum of their `mentions`.
- * An oversight channel is passed through as the directory answers it. Null when the directory does
- * not know the person.
+ * An oversight channel is passed through as the directory answers it, and so is a channel whose
+ * object cannot give its summary: the failure is logged, and the mention total is left as it was,
+ * since the sum would be short. Null when the directory does not know the person.
  */
 export async function channelList(env: Env, identity: Identity): Promise<ChannelList | null> {
   const directory = env.CHURCH_DIRECTORY.getByName(identity.churchId)
@@ -26,21 +27,29 @@ export async function channelList(env: Env, identity: Identity): Promise<Channel
   if (list === null) return null
   const summaries = await Promise.all(
     list.channels.map(async (summary) => {
-      if (summary.oversight === true) return { summary, lastPost: null }
-      const { lastMessage, ...unread } = await env.CHANNEL.getByName(
-        channelObjectName(identity.churchId, summary.id),
-      ).summaryFor(identity.churchId, summary.id, identity.personId)
-      return { summary: { ...summary, ...unread }, lastPost: lastMessage }
+      if (summary.oversight === true) return { summary }
+      try {
+        const { lastMessage, ...unread } = await env.CHANNEL.getByName(
+          channelObjectName(identity.churchId, summary.id),
+        ).summaryFor(identity.churchId, summary.id, identity.personId)
+        return { summary: { ...summary, ...unread }, lastPost: lastMessage }
+      } catch (error) {
+        console.error(
+          `Reading the summary of ${summary.id} in ${identity.churchId} for a channel list failed`,
+          error,
+        )
+        return { summary, failed: true }
+      }
     }),
   )
-  await setMentionTotal(
-    directory,
-    identity,
-    summaries.reduce((total, { summary }) => total + (summary.mentions ?? 0), 0),
-  )
-  const authorIds = summaries.flatMap(({ lastPost }) =>
-    lastPost === null ? [] : [lastPost.authorId],
-  )
+  if (!summaries.some(({ failed }) => failed)) {
+    await setMentionTotal(
+      directory,
+      identity,
+      summaries.reduce((total, { summary }) => total + (summary.mentions ?? 0), 0),
+    )
+  }
+  const authorIds = summaries.flatMap(({ lastPost }) => (lastPost ? [lastPost.authorId] : []))
   const names = new Map(
     (authorIds.length === 0 ? [] : await directory.authorNames(identity.churchId, authorIds)).map(
       ({ personId, name }) => [personId, name],
@@ -48,7 +57,7 @@ export async function channelList(env: Env, identity: Identity): Promise<Channel
   )
   return {
     channels: summaries.map(({ summary, lastPost }) =>
-      summary.oversight === true
+      lastPost === undefined
         ? summary
         : { ...summary, lastMessage: lastPost === null ? null : named(lastPost, names) },
     ),
