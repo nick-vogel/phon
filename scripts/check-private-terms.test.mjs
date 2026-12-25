@@ -9,6 +9,11 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 // the real list stays outside the repository, since it names what it guards (.claude/rules/public-repository.md).
 const SCRIPT = fileURLToPath(new URL('./check-private-terms.mjs', import.meta.url))
 const TERMS = ['# a comment', '', 'Example Fellowship', 'word:EXF', 'retired-host-01'].join('\n')
+// Made-up addresses in the ranges a tailnet uses, built here so that this file passes the check itself.
+const IPV4 = [100, 64, 0, 7].join('.')
+const IPV6 = ['fd7a', '115c', 'a1e0', '', '4a'].join(':')
+const HOLDS_IPV4 = 'holds an IP address outside the documentation ranges'
+const HOLDS_IPV6 = 'holds an IPv6 address outside 2001:db8::/32'
 
 let dir
 afterEach(async () => {
@@ -446,11 +451,188 @@ describe('pnpm check:private', () => {
     expect(result.stderr).toContain('notes.md holds the term on line 5')
   })
 
-  it('skips with a note, exit 0, where no terms file exists, as in a contributor clone', async () => {
+  it('skips the terms with a note, exit 0, where no terms file exists, as in a contributor clone', async () => {
     await scratch()
     await commit('notes.md', 'Example Fellowship\n')
     const result = check([], { terms: join(dir, 'no-such-terms.txt') })
     expect(result.status).toBe(0)
     expect(result.stderr).toContain('no private terms file')
+  })
+
+  describe('IP addresses', () => {
+    // Writes one line for each case, and gives each case beside whether the tree check named its line for `holds`.
+    const named = async (cases, holds) => {
+      await scratch()
+      await commit('cases.md', `${cases.join('\n')}\n`)
+      const lines = check([]).stderr.split('\n')
+      return cases.map((text, index) => [
+        text,
+        lines.includes(`check:private: cases.md:${index + 1} ${holds}`),
+      ])
+    }
+    const all = (cases, found) => cases.map((text) => [text, found])
+
+    it('fails an IPv4 or IPv6 address in every mode, with no terms file too, and never prints it', async () => {
+      for (const [address, holds] of [
+        [IPV4, HOLDS_IPV4],
+        [IPV6, HOLDS_IPV6],
+      ]) {
+        const first = await scratch()
+        const message = `Reach the box\n\nIt is on ${address}.`
+        const sha = (await commit('hosts.md', `clean\nOn ${address}.\n`, message)).slice(0, 7)
+        const terms = join(dir, 'no-such-terms.txt')
+        const tree = check([], { terms })
+        const range = check(['--range', `${first}..HEAD`], { terms })
+        const stdin = check(['--stdin'], { terms, input: `Fix the box\n\nSee ${address}` })
+        expect(tree.stderr).toContain(`hosts.md:2 ${holds}`)
+        expect(range.stderr).toContain(`commit ${sha}, hosts.md ${holds}`)
+        expect(range.stderr).toContain(`commit ${sha}'s message ${holds}`)
+        expect(stdin.stderr).toContain(`stdin ${holds}`)
+        for (const result of [tree, range, stdin]) {
+          expect(result.status).toBe(1)
+          expect(result.stderr).not.toContain(address)
+        }
+        await rm(dir, { recursive: true, force: true })
+      }
+    })
+
+    it('passes the documentation ranges, loopback, version and section numbers, and what only looks like IPv6', async () => {
+      const allowed = [
+        'Hosts 192.0.2.10, 198.51.100.7 and 203.0.113.255, in 192.0.2.0/24.',
+        'The server on 127.0.0.1:3000 listens on 0.0.0.0, and 240.0.0.0/4 is reserved.',
+        'Mozilla/5.0 Chrome/141.0.0.0 Safari/537.36',
+        'Version 1.2.3.4.5 and 1.2.3, and 300.1.1.1.',
+        'Versions v10.0.0.1.2, v1.10.0.0.1, V1.2.3.4, v1.10.0.0.1-beta and 10.0.0.1.2.',
+        'See https://www.rfc-editor.org/rfc/rfc5246#section-7.4.1.2 and section 7.4.1.2, or OpenID Connect Core 3.1.3.7.',
+        'The preview on https://192.0.2.10.nip.io, and "up\\n192.0.2.10".',
+        'Hosts 2001:db8::7, [2001:DB8:0:1::2]:443 and 2001:db8:1:2:3:4:5:6, in 2001:db8::/32.',
+        'The server on http://[::1]:3000 listens on ::, and ::ffff:127.0.0.1 and fe80::1%lo0 are loopback.',
+        'A mapped example is ::ffff:203.0.113.7, or ::FFFF:203.0.113.7.',
+        'An SPF record holds ip6:2001:db8::7, and a string "web 2001:db8::7\\n2001:db8::8\\n".',
+        'It masks ::add-mask::2001:db8::7 and warns ::error line=1::$TEXT.',
+        'li::before, a::after, std::fs, $1::uuid[] and now()::date, at 12:34:56.',
+        'A key 0a:1b:2c:3d:4e:5f:60:71:82:93:a4:b5:c6:d7:e8:f9 and a MAC 00:00:5e:00:53:01.',
+      ]
+      const first = await scratch()
+      await commit('notes.md', `${allowed.join('\n')}\n`, allowed.join('\n'))
+      for (const result of [
+        check([]),
+        check(['--range', `${first}..HEAD`]),
+        check(['--stdin'], { input: allowed.join('\n') }),
+      ])
+        expect([result.status, result.stderr]).toEqual([0, ''])
+      // The same shapes with one number changed are found, so the lines above were read.
+      const close = [`Chrome ${IPV4}`, `on node2.${IPV4}`, `intersection ${IPV4}`, `::ffff:${IPV4}`]
+      expect(await named(close, HOLDS_IPV4)).toEqual(all(close, true))
+    })
+
+    it('fails an IPv4 address right after a string escape, and one that is part of a name, a path or a URL', async () => {
+      const cases = [
+        `up\\n${IPV4}`,
+        `"web\\t${IPV4}\\n"`,
+        `up\\r\\n${IPV4}\\r\\n`,
+        `up\\u000a${IPV4}`,
+        `up\\\\n${IPV4}`,
+        `https://example.com/${IPV4}`,
+        `ssh root@${IPV4}`,
+        `http://${IPV4}:8080`,
+        `docs/${IPV4}-notes.md`,
+        `https://app.${IPV4}.nip.io/api`,
+        `https://api-v2.${IPV4}.nip.io`,
+        `\\\\v2.${IPV4}\\share`,
+        `worker-2.${IPV4}`,
+        `host_${IPV4}`,
+        `${IPV4}_prod`,
+        `${IPV4}.log`,
+        `${IPV4}.1-a.nip.io`,
+        `The box is ${IPV4}.Restart it.`,
+      ]
+      expect(await named(cases, HOLDS_IPV4)).toEqual(all(cases, true))
+    })
+
+    it('fails an IPv6 address however it is written: in full, in capitals, with a port, a key or a zone, or beside a word or an escape', async () => {
+      const full = ['fd7a', '115c', 'a1e0', '0', '0', '0', '0', '4a'].join(':')
+      const short = ['fd12', '', '4a'].join(':')
+      const cases = [
+        full,
+        IPV6.toUpperCase(),
+        `${IPV6}/128`,
+        `[${full}]:443`,
+        `${full}:443`,
+        `ip6:${full}`,
+        `addr:${IPV6},`,
+        `${IPV6}%en0`,
+        `box_${IPV6}_old`,
+        `up\\n${full}`,
+        `up\\n${short}`,
+        `up\\t${full}\\n`,
+        `up\\u000a${full}`,
+        `x${full}:443`,
+        `${full}th`,
+        `echo "::add-mask::${IPV6}"`,
+        `::error::${short}`,
+        `on ${IPV6}: down`,
+        ['fe80', '', '1c2d'].join(':'),
+        ['', '', 'ffff', IPV4].join(':'),
+      ]
+      expect(await named(cases, HOLDS_IPV6)).toEqual(all(cases, true))
+    })
+
+    it('fails a file whose name holds an address, and does not print the name in any finding', async () => {
+      const first = await scratch()
+      await commit(`${IPV4}.md`, `Example Fellowship on ${IPV4}\n`)
+      const tree = check([])
+      const range = check(['--range', `${first}..HEAD`])
+      expect(tree.stderr).toContain(`path (a name that holds an address) ${HOLDS_IPV4}`)
+      expect(tree.stderr).toContain('(a name that holds an address):1 holds the term on line 3')
+      expect(range.stderr).toContain(`, path (a name that holds an address) ${HOLDS_IPV4}`)
+      for (const result of [tree, range]) {
+        expect(result.status).toBe(1)
+        expect(result.stderr).not.toContain(IPV4)
+      }
+    })
+
+    it('reads, in a range, only the lines a commit adds, and not a line a merge takes from main', async () => {
+      const lines = (first, last) => `${first}\n${'same\n'.repeat(3)}${last}\n`
+      await scratch()
+      await commit('notes.md', lines(`on ${IPV4}`, 'end'))
+      const before = git('rev-parse', 'HEAD')
+      await commit('notes.md', lines(`on ${IPV4}`, 'other end'))
+      expect(check(['--range', `${before}..HEAD`]).status).toBe(0)
+
+      await commit('notes.md', 'one\ntwo\n')
+      git('checkout', '-q', '-b', 'side')
+      await commit('notes.md', 'one\nside\n')
+      git('checkout', '-q', 'main')
+      await commit('notes.md', `on ${IPV4}\ntwo\n`)
+      git('checkout', '-q', 'side')
+      const resolve = async (text) => {
+        spawnSync('git', ['merge', '-q', '--no-commit', '--no-ff', 'main'], { cwd: dir })
+        return commit('notes.md', text, 'Merge main')
+      }
+      await resolve(`on ${IPV4}\nside\n`)
+      expect(check(['--range', 'main..side']).status).toBe(0)
+      git('reset', '-q', '--hard', 'side~1')
+      const merge = (await resolve(`on ${IPV4}\nside ${IPV6}\n`)).slice(0, 7)
+      const own = check(['--range', 'main..side'])
+      expect(own.stderr.trim()).toBe(`check:private: commit ${merge}, notes.md ${HOLDS_IPV6}`)
+    })
+
+    it('reads a long run of digits, dots, hex digits and colons in linear time, and still fails an address after it', () => {
+      for (const [run, address, holds] of [
+        ['1.'.repeat(200_000), IPV4, HOLDS_IPV4],
+        ['1'.repeat(400_000), IPV4, HOLDS_IPV4],
+        ['a:'.repeat(200_000), IPV6, HOLDS_IPV6],
+        [':'.repeat(400_000), IPV6, HOLDS_IPV6],
+      ]) {
+        const result = check(['--stdin'], {
+          cwd: tmpdir(),
+          input: `${run} ${address}`,
+          timeout: 10_000,
+        })
+        expect(result.signal).toBeNull()
+        expect(result.stderr).toContain(`stdin ${holds}`)
+      }
+    })
   })
 })
