@@ -6,10 +6,14 @@ import {
   doubleTapTheBubble,
   elementsOfferingTheAction,
   holdTheUiThread,
+  liftFromTheBubble,
   longPressTheBubble,
   openChannelShowing,
   performTheAction,
   photoFromGrace,
+  pressThePhoto,
+  releaseThePhoto,
+  startScrollingFromTheBubble,
   tapTheLink,
   tapThePhoto,
   textFromGrace,
@@ -17,6 +21,23 @@ import {
   thePhotoButton,
   touchDownOnTheBubble,
 } from './bubble-gestures'
+
+/** Lets `ms` pass, as the time between two things a finger does. */
+function wait(ms: number): Promise<void> {
+  return act(async () => {
+    jest.advanceTimersByTime(ms)
+  })
+}
+
+/** A finger that taps the photo for `heldFor`, on an iPhone, which tells its button 300 ms late. */
+async function tapThePhotoOnAnIPhone(heldFor: number): Promise<void> {
+  await touchDownOnTheBubble()
+  await pressThePhoto()
+  await wait(heldFor)
+  await liftFromTheBubble()
+  await wait(300)
+  await releaseThePhoto()
+}
 
 // What these tests cannot observe, and the Simulator walk that covers them: see `startApp`.
 // Real gesture timing, haptics, VoiceOver/TalkBack rotors, and reaction-flight animations are
@@ -188,6 +209,67 @@ describe('double tap and long press', () => {
       jest.advanceTimersByTime(1000)
     })
     expect(screen.queryByTestId('media-viewer-pager')).not.toBeOnTheScreen()
+  })
+
+  test('a tap whose lift the iPhone held back for the double-tap window opens the photo viewer at once', async () => {
+    await openChannelShowing(photoFromGrace())
+    await screen.findByTestId('message-image')
+
+    await tapThePhotoOnAnIPhone(60)
+    await wait(20)
+
+    expect(screen.getByTestId('media-viewer-pager')).toBeOnTheScreen()
+  })
+
+  test('a slow tap on a photo opens the photo viewer on an iPhone, and one held as long as a long press does not', async () => {
+    await openChannelShowing(photoFromGrace())
+    await screen.findByTestId('message-image')
+
+    await tapThePhotoOnAnIPhone(450)
+    await wait(1000)
+    expect(screen.queryByTestId('media-viewer-pager')).not.toBeOnTheScreen()
+
+    await tapThePhotoOnAnIPhone(250)
+    await wait(20)
+    expect(screen.getByTestId('media-viewer-pager')).toBeOnTheScreen()
+  })
+
+  test('a tap on a photo and then a scroll that starts on the bubble does not open the photo viewer, and the next tap does', async () => {
+    await openChannelShowing(photoFromGrace())
+    await screen.findByTestId('message-image')
+
+    await tapThePhoto()
+    await wait(220)
+    await touchDownOnTheBubble()
+    await wait(50)
+    await startScrollingFromTheBubble()
+    await wait(1000)
+    expect(screen.queryByTestId('media-viewer-pager')).not.toBeOnTheScreen()
+
+    await tapThePhotoOnAnIPhone(60)
+    await wait(20)
+    expect(screen.getByTestId('media-viewer-pager')).toBeOnTheScreen()
+  })
+
+  test('a tap whose lift the iPhone held back until a scroll began does not open the photo viewer, and the next tap does', async () => {
+    await openChannelShowing(photoFromGrace())
+    await screen.findByTestId('message-image')
+
+    await touchDownOnTheBubble()
+    await pressThePhoto()
+    await wait(60)
+    await liftFromTheBubble()
+    await wait(220)
+    await touchDownOnTheBubble()
+    await wait(50)
+    await startScrollingFromTheBubble()
+    await releaseThePhoto()
+    await wait(1000)
+    expect(screen.queryByTestId('media-viewer-pager')).not.toBeOnTheScreen()
+
+    await tapThePhotoOnAnIPhone(60)
+    await wait(20)
+    expect(screen.getByTestId('media-viewer-pager')).toBeOnTheScreen()
   })
 
   test('a single tap on a link opens it once the double-tap window has passed', async () => {

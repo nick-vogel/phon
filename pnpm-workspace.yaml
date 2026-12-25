@@ -14,6 +14,9 @@ onlyBuiltDependencies:
 # a message draws a custom reactions display under its bubble, as the row does, and the bar and the
 # menu open clear of it (phon#35). When the list moves the message under the open overlay, the menu
 # card and the emoji panel glide there with the bar, where they used to jump, and the lifted copy
-# glides along unless the card has to change sides (phon#38, phon#42). It is self-contained, so it can be offered upstream.
+# glides along unless the card has to change sides (phon#38, phon#42). iOS holds a finger's lift back
+# from a photo until the double tap has failed, so the double-tap window counts from the real lift
+# (phon#28), and a scroll that starts inside it drops the tap (phon#29). It is self-contained, so it
+# can be offered upstream.
 patchedDependencies:
   "@kesha-antonov/react-native-chat@7.2.0": patches/@kesha-antonov__react-native-chat@7.2.0.patch

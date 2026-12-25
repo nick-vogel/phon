@@ -193,7 +193,7 @@ index 0c33639af9e903c138bfb1c64c54be9e4aa618a4..0734691dedcdf8abbda036b2bc9b6d58
  //# sourceMappingURL=PressableBubbleRow.d.ts.map
 \ No newline at end of file
 diff --git a/lib/Bubble/PressableBubbleRow.js b/lib/Bubble/PressableBubbleRow.js
-index c9959c244cadbb5fe610c21b260a771502e86950..1c117eb2b9d13ab8e495bcdb399839b58d83b51b 100644
+index c9959c244cadbb5fe610c21b260a771502e86950..90a213b511293a5aeab3979ef5d3735328621304 100644
 --- a/lib/Bubble/PressableBubbleRow.js
 +++ b/lib/Bubble/PressableBubbleRow.js
 @@ -1,9 +1,10 @@
@@ -204,7 +204,7 @@ index c9959c244cadbb5fe610c21b260a771502e86950..1c117eb2b9d13ab8e495bcdb399839b5
  import { GestureDetector, useExclusiveGestures, useLongPressGesture, useTapGesture } from 'react-native-gesture-handler';
  import Animated, { runOnJS } from 'react-native-reanimated';
 -import { PRESS_HOLD_MS } from '../components/messagePress';
-+import { DOUBLE_TAP_MS, DoubleTapWindowContext, PRESS_HOLD_MS, TAP_HOLD_MS } from '../components/messagePress';
++import { DOUBLE_TAP_MS, DoubleTapWindowContext, IS_LIFT_HELD_BACK, PRESS_HOLD_MS, TAP_HOLD_MS } from '../components/messagePress';
 +import { useLabels } from '../hooks/useLabels';
  /** The original bubble while the long-press overlay shows its lifted copy. */
  export const hiddenStyle = {
@@ -224,7 +224,7 @@ index c9959c244cadbb5fe610c21b260a771502e86950..1c117eb2b9d13ab8e495bcdb399839b5
      measureBubble,
      context,
      currentMessage,
-@@ -64,6 +66,37 @@ export const PressableBubbleRow = t0 => {
+@@ -64,6 +66,57 @@ export const PressableBubbleRow = t0 => {
      t4 = $[6];
    }
    const tapGesture = useTapGesture(t4);
@@ -232,8 +232,8 @@ index c9959c244cadbb5fe610c21b260a771502e86950..1c117eb2b9d13ab8e495bcdb399839b5
 +  // `onDoubleTap`, and the single tap waits for it to fail. A tap on a photo, a link or a button
 +  // inside the bubble waits too, through `DoubleTapWindowContext`: it acts once the double-tap
 +  // window has passed, and a second tap before then opens the overlay instead. A finger that lands
-+  // inside the window holds the waiting tap until it lifts, as a second tap may be held a while,
-+  // and a long-press from that finger opens the overlay instead too.
++  // inside the window ends the waiting tap: a second tap or a long-press from it opens the overlay,
++  // and a scroll opens nothing.
 +  const pendingPress = useRef(undefined);
 +  const cancelPendingPress = useCallback(() => {
 +    clearTimeout(pendingPress.current?.timer);
@@ -250,11 +250,31 @@ index c9959c244cadbb5fe610c21b260a771502e86950..1c117eb2b9d13ab8e495bcdb399839b5
 +      }, delay)
 +    };
 +  }, []);
-+  const holdPendingPress = useCallback(() => {
++  // The last finger on the bubble, as the double-tap gesture sees it at once. Where a button hears
++  // of a lift late, its press cannot tell from its own time when the finger lifted, so this does.
++  const lastTouch = useRef({
++    downAt: undefined,
++    liftedAt: undefined,
++    followsTap: false
++  });
++  const noteTouchDown = useCallback(at => {
++    if (IS_LIFT_HELD_BACK) {
++      lastTouch.current = {
++        downAt: at,
++        liftedAt: undefined,
++        followsTap: at - lastTouch.current.liftedAt < DOUBLE_TAP_MS
++      };
++    }
++    // The waiting tap acts no more, but it still waits, so a second tap finds it and opens the overlay.
 +    if (pendingPress.current !== undefined) {
-+      runPendingPressAfter(pendingPress.current.action, TAP_HOLD_MS);
++      runPendingPressAfter(() => {}, TAP_HOLD_MS);
 +    }
 +  }, [runPendingPressAfter]);
++  const noteTouchUp = useCallback(at => {
++    if (IS_LIFT_HELD_BACK) {
++      lastTouch.current.liftedAt = at;
++    }
++  }, []);
 +  const openOnLongPress = useCallback((touchX, touchY) => {
 +    cancelPendingPress();
 +    onLongPressStart(touchX, touchY);
@@ -262,7 +282,7 @@ index c9959c244cadbb5fe610c21b260a771502e86950..1c117eb2b9d13ab8e495bcdb399839b5
    let t5;
    if ($[7] !== measureBubble) {
      t5 = () => {
-@@ -75,11 +108,11 @@ export const PressableBubbleRow = t0 => {
+@@ -75,11 +128,11 @@ export const PressableBubbleRow = t0 => {
      t5 = $[8];
    }
    let t6;
@@ -277,7 +297,7 @@ index c9959c244cadbb5fe610c21b260a771502e86950..1c117eb2b9d13ab8e495bcdb399839b5
      $[10] = t6;
    } else {
      t6 = $[10];
-@@ -100,14 +133,87 @@ export const PressableBubbleRow = t0 => {
+@@ -100,14 +153,100 @@ export const PressableBubbleRow = t0 => {
      t7 = $[13];
    }
    const longPressGesture = useLongPressGesture(t7);
@@ -297,7 +317,7 @@ index c9959c244cadbb5fe610c21b260a771502e86950..1c117eb2b9d13ab8e495bcdb399839b5
 +    }, TAP_HOLD_MS);
 +    onDoubleTap?.(touchX, touchY);
 +  }, [cancelPendingPress, onDoubleTap]);
-+  const deferPress = useMemo(() => onDoubleTap ? action => {
++  const deferPress = useMemo(() => onDoubleTap ? (action, holdMs) => {
 +    if (justOpened.current !== undefined) {
 +      return;
 +    }
@@ -305,8 +325,16 @@ index c9959c244cadbb5fe610c21b260a771502e86950..1c117eb2b9d13ab8e495bcdb399839b5
 +      openOnDoubleTap();
 +      return;
 +    }
++    const {
++      downAt,
++      liftedAt = Date.now(),
++      followsTap
++    } = lastTouch.current;
++    if (followsTap || liftedAt - downAt >= holdMs) {
++      return;
++    }
 +    measureBubble();
-+    runPendingPressAfter(action, DOUBLE_TAP_MS);
++    runPendingPressAfter(action, liftedAt + DOUBLE_TAP_MS - Date.now());
 +  } : undefined, [measureBubble, onDoubleTap, openOnDoubleTap, runPendingPressAfter]);
 +  // Gesture Handler runs these callbacks on the UI thread. The Worklets plugin converts a config
 +  // it can see passed to `useTapGesture`, not one built inside `useMemo`, so each says it is one.
@@ -325,14 +353,19 @@ index c9959c244cadbb5fe610c21b260a771502e86950..1c117eb2b9d13ab8e495bcdb399839b5
 +    onTouchesDown: () => {
 +      "worklet";
 +
-+      runOnJS(holdPendingPress)();
++      runOnJS(noteTouchDown)(Date.now());
++    },
++    onTouchesUp: () => {
++      "worklet";
++
++      runOnJS(noteTouchUp)(Date.now());
 +    },
 +    onActivate: event_1 => {
 +      "worklet";
 +
 +      runOnJS(openOnDoubleTap)(event_1.absoluteX, event_1.absoluteY);
 +    }
-+  }), [holdPendingPress, measureBubble, onDoubleTap, openOnDoubleTap]);
++  }), [measureBubble, noteTouchDown, noteTouchUp, onDoubleTap, openOnDoubleTap]);
 +  const doubleTapGesture = useTapGesture(doubleTapConfig);
 +  const gesture = useExclusiveGestures(longPressGesture, doubleTapGesture, tapGesture);
 +  // A screen reader keeps the double tap for itself, so where a double tap opens the overlay the
@@ -959,7 +992,7 @@ index bc2cdecfd8defb17d82e761a998580ec9c354250..0e2dfc57b58dde467a64e394f08ab3ae
       * Where the finger was, in window coordinates. The menu opens beside it; without it
       * the menu opens beside the bubble's middle.
 diff --git a/lib/components/TouchableOpacity.js b/lib/components/TouchableOpacity.js
-index 3a7740d0b35eef1d7ace7118c98eedb85cd886b4..1ccddf7b037f7d611aead5749d7c9a69837f3db4 100644
+index 3a7740d0b35eef1d7ace7118c98eedb85cd886b4..c0251b2f0ded6bd2ae588d0c32cd4dc6a9be0bdc 100644
 --- a/lib/components/TouchableOpacity.js
 +++ b/lib/components/TouchableOpacity.js
 @@ -1,8 +1,9 @@
@@ -969,7 +1002,7 @@ index 3a7740d0b35eef1d7ace7118c98eedb85cd886b4..1ccddf7b037f7d611aead5749d7c9a69
  import { StyleSheet } from 'react-native';
  import { BaseButton } from 'react-native-gesture-handler';
  import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
-+import { DoubleTapWindowContext } from './messagePress';
++import { DoubleTapWindowContext, IS_LIFT_HELD_BACK, suppressPressAfterHold } from './messagePress';
  // Built on gesture-handler's `BaseButton`, not the `Touchable` 3.0 recommends in
  // its place. `Touchable` handles the press natively, outside the gesture system,
  // so a bubble's long-press could no longer win over a photo or play button
@@ -978,62 +1011,77 @@ index 3a7740d0b35eef1d7ace7118c98eedb85cd886b4..1ccddf7b037f7d611aead5749d7c9a69
  // long-press the way it always did.
  export const TouchableOpacity = t0 => {
 -  const $ = _c(33);
-+  const $ = _c(34);
++  const $ = _c(35);
    let buttonStyle;
    let children;
    let onPress;
-@@ -42,6 +43,8 @@ export const TouchableOpacity = t0 => {
+@@ -42,6 +43,11 @@ export const TouchableOpacity = t0 => {
      t1 = $[6];
    }
    const activeOpacity = t1 === undefined ? 0.2 : t1;
 +  // Inside a bubble whose double tap is on, the press waits out the double-tap window.
 +  const deferPress = useContext(DoubleTapWindowContext);
++  // Where the lift is held back, the button's own long-press timer would take a slow tap for a hold
++  // and drop it. The bubble knows when the finger lifted, so there it judges the hold.
++  const holdMs = IS_LIFT_HELD_BACK && deferPress && rest.onLongPress === suppressPressAfterHold.onLongPress ? rest.delayLongPress : undefined;
    const opacity = useSharedValue(1);
    const isAnimationInFinished = useSharedValue(false);
    const pressOutTimeout = useRef(undefined);
-@@ -114,11 +117,16 @@ export const TouchableOpacity = t0 => {
+@@ -114,11 +120,17 @@ export const TouchableOpacity = t0 => {
      opacity: opacity.get()
    }));
    let t7;
 -  if ($[19] !== onPress) {
-+  if ($[19] !== onPress || $[33] !== deferPress) {
++  if ($[19] !== onPress || $[33] !== deferPress || $[34] !== holdMs) {
      t7 = () => {
 -      onPress?.();
 +      if (deferPress) {
-+        deferPress(() => onPress?.());
++        deferPress(() => onPress?.(), holdMs);
 +      } else {
 +        onPress?.();
 +      }
      };
      $[19] = onPress;
 +    $[33] = deferPress;
++    $[34] = holdMs;
      $[20] = t7;
    } else {
      t7 = $[20];
+@@ -145,7 +157,7 @@ export const TouchableOpacity = t0 => {
+   }
+   let t10;
+   if ($[27] !== buttonStyle || $[28] !== handleActiveStateChange || $[29] !== handlePress || $[30] !== rest || $[31] !== t9) {
+-    t10 = <BaseButton {...rest} style={buttonStyle} onPress={handlePress} onActiveStateChange={handleActiveStateChange}>{t9}</BaseButton>;
++    t10 = <BaseButton {...rest} onLongPress={holdMs === undefined ? rest.onLongPress : undefined} style={buttonStyle} onPress={handlePress} onActiveStateChange={handleActiveStateChange}>{t9}</BaseButton>;
+     $[27] = buttonStyle;
+     $[28] = handleActiveStateChange;
+     $[29] = handlePress;
 diff --git a/lib/components/messagePress.d.ts b/lib/components/messagePress.d.ts
-index 26d7220d1855fa2e9d75fd44d76957a97c28229f..4a8a53021ad49429d93c867960e1f8bd6d2d6df0 100644
+index 26d7220d1855fa2e9d75fd44d76957a97c28229f..322a0c450c15ded57c337aff46758df5fb98c3e7 100644
 --- a/lib/components/messagePress.d.ts
 +++ b/lib/components/messagePress.d.ts
-@@ -1,4 +1,13 @@
+@@ -1,4 +1,14 @@
 +import React from 'react';
  export declare const PRESS_HOLD_MS = 400;
 +export declare const DOUBLE_TAP_MS = 300;
 +export declare const TAP_HOLD_MS = 500;
++export declare const IS_LIFT_HELD_BACK: boolean;
 +/**
 + * Given inside a bubble whose double tap is on: it runs a single tap's action once the double-tap
-+ * window has passed, unless a second tap comes first, which opens the overlay instead. Absent
-+ * anywhere else, where a tap acts at once.
++ * window has passed, unless a second tap comes first, which opens the overlay instead. A tap held
++ * for `holdMs` or longer does nothing. Absent anywhere else, where a tap acts at once.
 + */
-+export declare const DoubleTapWindowContext: React.Context<((action: () => void) => void) | undefined>;
++export declare const DoubleTapWindowContext: React.Context<((action: () => void, holdMs?: number) => void) | undefined>;
  /**
   * Spread onto a tappable inside a bubble (photo, location card, play button...).
   * Holding it as long as the message long-press takes counts as a long-press, so
 diff --git a/lib/components/messagePress.js b/lib/components/messagePress.js
-index d9ebd031c94aa4868966305be38a6326fede1549..58f843e1beeda187d16085f91f61ab564f8bb477 100644
+index d9ebd031c94aa4868966305be38a6326fede1549..eab3a9e22e075879e7610e7d95cebd221b3d3f3a 100644
 --- a/lib/components/messagePress.js
 +++ b/lib/components/messagePress.js
-@@ -1,6 +1,20 @@
+@@ -1,6 +1,24 @@
 +import { createContext } from 'react';
++import { Platform } from 'react-native';
 +
  // The long-press fires after the system long-press timeout (400ms), with no
  // shrink or lift on the way - the message stays where it is and the menu opens beside the finger.
@@ -1044,10 +1092,13 @@ index d9ebd031c94aa4868966305be38a6326fede1549..58f843e1beeda187d16085f91f61ab56
 +// The longest a tap may be held and still count as a tap (Gesture Handler's Tap default
 +// `maxDuration`). The second tap of a double tap lands inside the window, then may lift this late.
 +export const TAP_HOLD_MS = 500;
++// iOS tells a button inside a bubble that the finger lifted only once the bubble's double tap has
++// failed: the whole window later, or when a second finger starts to scroll. Android tells it at once.
++export const IS_LIFT_HELD_BACK = Platform.OS === 'ios';
 +/**
 + * Given inside a bubble whose double tap is on: it runs a single tap's action once the double-tap
-+ * window has passed, unless a second tap comes first, which opens the overlay instead. Absent
-+ * anywhere else, where a tap acts at once.
++ * window has passed, unless a second tap comes first, which opens the overlay instead. A tap held
++ * for `holdMs` or longer does nothing. Absent anywhere else, where a tap acts at once.
 + */
 +export const DoubleTapWindowContext = /*#__PURE__*/createContext(undefined);
  const noop = () => {};
