@@ -1,6 +1,7 @@
 import type { ServerFrame } from '@phon/api-types'
 import { noteUpdateRequiredMessage } from '../update-required.ts'
 import type { ChannelSocketHandlers } from './channel-socket'
+import { PONG, socketHeartbeat } from './socket-heartbeat.ts'
 
 /** What a channel socket's platform events do, and the app's own close. */
 export interface ChannelSocketEvents {
@@ -17,13 +18,29 @@ export interface ChannelSocketEvents {
  * platform socket. Once the app closes the socket, nothing of it reaches the screen: Android cannot
  * cancel an upgrade still connecting, so a socket the app closed then can still open, and that
  * socket is closed again as it opens rather than taken for the live one.
+ *
+ * `ping` asks the server for a pong. A connection that stops answering has died without closing
+ * (`socketHeartbeat`): the screen is told it dropped, and nothing more of the socket reaches it.
  */
 export function channelSocketEvents(
   handlers: ChannelSocketHandlers,
   closeSocket: () => void,
+  ping: () => void,
 ): ChannelSocketEvents {
   let opened = false
   let closedByApp = false
+  const close = () => {
+    closedByApp = true
+    heartbeat.stop()
+    closeSocket()
+  }
+  const heartbeat = socketHeartbeat({
+    ping,
+    dead() {
+      close()
+      handlers.onClose(true, undefined)
+    },
+  })
   return {
     opened() {
       if (closedByApp) {
@@ -35,6 +52,8 @@ export function channelSocketEvents(
     },
     message(data) {
       if (closedByApp || typeof data !== 'string') return
+      heartbeat.heard(data)
+      if (data === PONG) return
       let frame: ServerFrame
       try {
         frame = JSON.parse(data) as ServerFrame
@@ -44,13 +63,11 @@ export function channelSocketEvents(
       handlers.onFrame(frame)
     },
     closed(code, reason) {
+      heartbeat.stop()
       // A refused upgrade never opens, and only its reason carries the status.
       if (!opened && reason !== undefined) noteUpdateRequiredMessage(reason)
       if (!closedByApp) handlers.onClose(opened, code)
     },
-    close() {
-      closedByApp = true
-      closeSocket()
-    },
+    close,
   }
 }

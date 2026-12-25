@@ -2,13 +2,14 @@ import type { ClientFrame, ServerFrame } from '@phon/api-types'
 import { serverHeaders } from './app-version'
 import { channelSocketEvents } from './channel-socket-events'
 import { socketOrigin } from './config'
+import { PING } from './socket-heartbeat'
 
 export interface ChannelSocketHandlers {
   /** The server accepted the socket, so every message stored from now on comes as a frame. */
   onOpen(): void
   onFrame(frame: ServerFrame): void
   /**
-   * The socket closed without the app asking. `opened` is false when it never connected at all.
+   * The socket closed without the app asking, or its connection died without closing. `opened` is false when it never connected at all.
    * `code` is the close code, when the platform reports one: the server sends `NO_LONGER_A_MEMBER`
    * when it takes the person out of the channel, which `channelClosed` tells apart from a drop.
    */
@@ -53,7 +54,13 @@ export function openChannelSocket(
     null,
     { headers: serverHeaders() },
   )
-  const events = channelSocketEvents(handlers, () => socket.close(1000, 'left the channel'))
+  const events = channelSocketEvents(
+    handlers,
+    () => socket.close(1000, 'left the channel'),
+    () => {
+      if (socket.readyState === WebSocket.OPEN) socket.send(PING)
+    },
+  )
   socket.onopen = () => events.opened()
   socket.onmessage = (event) => events.message(event.data)
   socket.onclose = (event) => events.closed(event.code, event.reason)

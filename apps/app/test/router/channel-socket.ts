@@ -27,6 +27,13 @@ export interface ChannelSocketRecorder {
   hold(): void
   /** The newest socket, held while connecting, opens, and so does every later one. */
   accept(): Promise<void>
+  /**
+   * The newest socket's connection dies without closing: it stays open, and nothing the server
+   * sends reaches the phone. Every socket the screen opens after it works.
+   */
+  goSilent(): void
+  /** How many pings the screen sent, on any of its sockets. */
+  pings(): number
   /** The headers of each socket's upgrade, in the order the screen opened them. */
   readonly upgradeHeaders: Record<string, string>[]
   /**
@@ -41,11 +48,13 @@ const ABNORMAL_CLOSURE = 1006
 
 /**
  * Replaces the global `WebSocket` with the fake. Each socket opens, as the server accepts it, until
- * the test calls `drop`.
+ * the test calls `drop`. The server greets each socket with a `pong` and answers each `ping` with
+ * one.
  */
 export function installChannelSocket(): ChannelSocketRecorder {
   let behaviour: 'opens' | 'never-opens' | 'holds' = 'opens'
   let refusal: string | undefined
+  let pings = 0
   const sent: ClientFrame[] = []
   const upgradeHeaders: Record<string, string>[] = []
   const sockets: FakeChannelSocket[] = []
@@ -56,6 +65,7 @@ export function installChannelSocket(): ChannelSocketRecorder {
     static readonly CLOSING = 2
     static readonly CLOSED = 3
     readyState = FakeChannelSocket.CONNECTING
+    silent = false
     onopen: (() => void) | null = null
     onmessage: ((event: { data: unknown }) => void) | null = null
     onclose: ((event: { code?: number; reason?: string }) => void) | null = null
@@ -68,8 +78,7 @@ export function installChannelSocket(): ChannelSocketRecorder {
       void Promise.resolve().then(() => {
         if (this.readyState !== FakeChannelSocket.CONNECTING || behaviour === 'holds') return
         if (behaviour === 'opens') {
-          this.readyState = FakeChannelSocket.OPEN
-          this.onopen?.()
+          this.accepted()
         } else {
           this.readyState = FakeChannelSocket.CLOSED
           this.onclose?.({ code: ABNORMAL_CLOSURE, reason: refusal })
@@ -77,7 +86,18 @@ export function installChannelSocket(): ChannelSocketRecorder {
       })
     }
 
+    accepted() {
+      this.readyState = FakeChannelSocket.OPEN
+      this.onopen?.()
+      this.onmessage?.({ data: 'pong' })
+    }
+
     send(data: string) {
+      if (data === 'ping') {
+        pings += 1
+        if (!this.silent) void Promise.resolve().then(() => this.onmessage?.({ data: 'pong' }))
+        return
+      }
       sent.push(JSON.parse(data) as ClientFrame)
     }
 
@@ -110,6 +130,10 @@ export function installChannelSocket(): ChannelSocketRecorder {
         socket.onmessage?.({ data: JSON.stringify(frame) })
       })
     },
+    goSilent() {
+      open().silent = true
+    },
+    pings: () => pings,
     hold() {
       behaviour = 'holds'
     },
@@ -118,8 +142,7 @@ export function installChannelSocket(): ChannelSocketRecorder {
       if (socket?.readyState !== FakeChannelSocket.CONNECTING) throw new Error('No held socket')
       behaviour = 'opens'
       await act(async () => {
-        socket.readyState = FakeChannelSocket.OPEN
-        socket.onopen?.()
+        socket.accepted()
       })
     },
     restore() {
