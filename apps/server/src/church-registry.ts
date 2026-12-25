@@ -107,6 +107,22 @@ export class ChurchRegistry extends DurableObject<Env> {
     }
   }
 
+  /**
+   * Lists these tokens for a church again, after a release that took a newer claim with it. A token
+   * listed for any church is left alone: a claim that landed since then decides.
+   */
+  restoreDevices(tokens: string[], churchId: string): void {
+    for (const token of tokens) {
+      this.ctx.storage.sql.exec(
+        `INSERT INTO device_churches (token, church_id)
+         SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM device_churches WHERE token = ?)`,
+        token,
+        churchId,
+        token,
+      )
+    }
+  }
+
   /** The tokens of `tokens` listed for a church, in the order given. */
   ownedBy(churchId: string, tokens: string[]): string[] {
     const owned = new Set<string>()
