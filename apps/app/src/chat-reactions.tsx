@@ -117,7 +117,8 @@ function ReactionPill({
               if (nativeEvent.actionName === SHOW_REACTORS.name) onShowReactors(message)
             }
       }
-      hitSlop={tokens.spacing.xs}
+      // Half the row's gap, so two neighbours' touch areas meet in it and neither takes the other's tap.
+      hitSlop={tokens.spacing.xs / 2}
       style={({ pressed }) => [styles.pill, isMine && styles.chosen, pressed && styles.pressed]}
     >
       {({ pressed }) => {

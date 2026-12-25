@@ -1,6 +1,10 @@
 import type { ChannelHistory, ChannelList, ChannelPeople, Member, Message } from '@phon/api-types'
+import { render } from '@testing-library/react-native'
 import { fireEvent, screen, within } from 'expo-router/testing-library'
+import { StyleSheet } from 'react-native'
 import { saveSession } from '../../src/api/session'
+import { toChatMessages } from '../../src/channel-messages'
+import { reactionsDisplay } from '../../src/chat-reactions'
 import { markUrgentSetupSeen } from '../../src/urgent-setup'
 import { installChannelSocket } from './channel-socket'
 import { layOutChat } from './chat-layout'
@@ -293,4 +297,41 @@ test('an open who-reacted sheet closes when its message is marked deleted', asyn
 
   expect(screen.getByText('Deleted', { includeHiddenElements: true })).toBeTruthy()
   expect(screen.queryByLabelText('Who reacted')).toBeNull()
+})
+
+// phon#26: where two pills' touch areas overlap, the later pill takes the tap, whichever is nearer.
+test("neighbouring reaction pills' touch areas do not overlap, side by side or on wrapped rows", async () => {
+  const reacted: Message = {
+    ...message('message-1', 'person-2', 'Who is bringing the coffee?', 1),
+    reactions: [
+      { emoji: '👍', personIds: ['person-2'] },
+      { emoji: '❤️', personIds: ['person-3'] },
+    ],
+  }
+  const [shown] = toChatMessages([reacted], MEMBER)
+  if (shown === undefined) throw new Error('No chat message was made')
+  const Reactions = reactionsDisplay({ readOnly: false, onShowReactors: () => {} })
+  await render(
+    <Reactions
+      message={shown}
+      reactions={shown.reactions ?? []}
+      currentUserId={MEMBER.personId}
+      position="left"
+    />,
+  )
+  const first = screen.getByRole('button', { name: '👍, 1 person' })
+  const second = screen.getByRole('button', { name: '❤️, 1 person' })
+  const row = first.parent
+  expect(second.parent).toBe(row)
+  const { gap = 0, columnGap = gap, rowGap = gap } = StyleSheet.flatten(row?.props.style)
+  const reach = (pill: typeof first, side: 'top' | 'right' | 'bottom' | 'left'): number => {
+    const { hitSlop } = pill.props
+    return typeof hitSlop === 'number' ? hitSlop : (hitSlop?.[side] ?? 0)
+  }
+
+  const overlap = {
+    sideBySide: Math.max(0, reach(first, 'right') + reach(second, 'left') - columnGap),
+    wrappedRows: Math.max(0, reach(first, 'bottom') + reach(second, 'top') - rowGap),
+  }
+  expect(overlap).toEqual({ sideBySide: 0, wrappedRows: 0 })
 })
