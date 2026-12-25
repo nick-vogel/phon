@@ -123,6 +123,34 @@ test('phon#100: a pull that fails says so above the list, until a load lands', a
   expect(screen.getByRole('button', { name: /^Welcome/ })).toBeOnTheScreen()
 })
 
+test('phon#100: a pull that another load overtook still says that the list could not be loaded', async () => {
+  // React Native's Jest preset mocks `AppState`, so the listeners the app gave it are here.
+  const listening = AppState.addEventListener as jest.Mock
+  listening.mockClear()
+  await saveSession('test-session')
+  await markUrgentSetupSeen()
+  answerServer('GET', NOTICE_PATH, { status: 200, body: { seen: true } })
+  answerServer('GET', '/me', { status: 200, body: MEMBER })
+  answerServer('GET', '/channels', { status: 200, body: CHANNELS })
+  await startApp({ initialUrl: '/' })
+  await screen.findByRole('button', { name: /^Welcome/ })
+  const lists = holdServer('GET', '/channels')
+
+  await act(async () => {
+    const [list] = screen.container.queryAll((element) => element.type === 'RCTScrollView')
+    list?.props.refreshControl.props.onRefresh()
+  })
+  await act(async () => {
+    for (const [event, listener] of listening.mock.calls) if (event === 'change') listener('active')
+  })
+  expect(lists.count).toBe(2)
+  await lists.answer(0, failure)
+  await lists.answer(1, failure)
+
+  expect(await screen.findByText(LIST_FAILED)).toBeOnTheScreen()
+  expect(screen.getByRole('button', { name: /^Welcome/ })).toBeOnTheScreen()
+})
+
 test('phon#100: a list that never loaded still shows its error', async () => {
   await saveSession('test-session')
   await markUrgentSetupSeen()

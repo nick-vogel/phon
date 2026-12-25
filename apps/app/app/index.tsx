@@ -130,7 +130,9 @@ export default function ChannelList() {
   // Focus, the foreground, a push and a pull can each start a load while another runs: only the
   // newest one's answer is drawn.
   const loads = useRef(0)
-  const refresh = useCallback(async ({ pulled = false }: { pulled?: boolean } = {}) => {
+  // A pull waits for its list until a load lands: a load that overtakes it answers for it.
+  const pullWaits = useRef(false)
+  const refresh = useCallback(async () => {
     loads.current += 1
     const current = loads.current
     getMe()
@@ -144,6 +146,7 @@ export default function ChannelList() {
       const list = await getChannels()
       if (current === loads.current) {
         setLoad({ state: 'loaded', channels: list.channels })
+        pullWaits.current = false
         setPullFailure(null)
         void showMentionBadge(list.channels, setAppBadgeCount, Platform.OS)
       }
@@ -153,7 +156,7 @@ export default function ChannelList() {
       // A list that has loaded stays, and the next load brings it up to date. A member who pulled
       // for one is told it failed.
       setLoad((shown) => (shown.state === 'loaded' ? shown : { state: 'failed', message }))
-      if (pulled) setPullFailure(message)
+      if (pullWaits.current) setPullFailure(message)
     }
   }, [])
 
@@ -182,7 +185,8 @@ export default function ChannelList() {
     setRefreshing(true)
     // A pull also picks up a role an admin changed since the member was loaded.
     forgetMe()
-    await refresh({ pulled: true })
+    pullWaits.current = true
+    await refresh()
     setRefreshing(false)
   }, [refresh])
 
