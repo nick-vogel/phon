@@ -58,7 +58,7 @@ const KIND_ICONS: Record<ChannelKind, LucideIcon> = {
  * load, and the return from a channel), while in view when a push arrives, and, even under another
  * screen, when the app comes to the foreground or a channel on top sends a read marker, so a row's
  * unread state, badge and preview stay current. Each load also sets the app icon's badge to the
- * list's unread mentions; a failed load leaves it as it was.
+ * list's unread mentions; a failed load leaves the badge, and a list that has loaded, as it was.
  */
 export default function ChannelList() {
   const router = useRouter()
@@ -143,7 +143,11 @@ export default function ChannelList() {
         void showMentionBadge(list.channels, setAppBadgeCount, Platform.OS)
       }
     } catch (error) {
-      if (current === loads.current) setLoad({ state: 'failed', message: describe(error) })
+      if (current !== loads.current) return
+      // A list that has loaded stays: the next load brings it up to date.
+      setLoad((shown) =>
+        shown.state === 'loaded' ? shown : { state: 'failed', message: describe(error) },
+      )
     }
   }, [])
 
