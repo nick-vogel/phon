@@ -509,7 +509,7 @@ describe('the history read once a dropped socket connects again', () => {
 })
 
 /** A history read the test answers by hand, and a fallback timer the test fires by hand. */
-function harness() {
+function harness({ failing = false }: { failing?: boolean } = {}) {
   const reads: { answer(history: string): void; fail(error: unknown): void }[] = []
   const applied: string[] = []
   const failures: unknown[] = []
@@ -528,6 +528,7 @@ function harness() {
         timer.cancelled = true
       }
     },
+    failing,
   })
   /** Fires every fallback timer that is still set, as the clock passing its time would. */
   const elapse = () => {
@@ -661,7 +662,7 @@ describe("the channel screen's history reads", () => {
     assert.deepEqual(applied, ['caught up'])
   })
 
-  it('does not read again when asked while the read is in flight, after it answered, or once stopped', async () => {
+  it('does not read again when asked while the first read is in flight, after it answered, or once stopped', async () => {
     const { controller, reads } = harness()
     controller.retry()
     assert.equal(reads.length, 0)
@@ -683,7 +684,7 @@ describe("the channel screen's history reads", () => {
   })
 
   // The screen keeps "could not be loaded" up while this is true, and takes it off once it is not.
-  it('is failing from a failed read until a read is taken again, and not once that one lands', async () => {
+  it('is failing from a failed read until one taken after it lands, and reads again when asked meanwhile', async () => {
     const { controller, reads } = harness()
     controller.opened()
     assert.equal(controller.failing(), false)
@@ -691,8 +692,29 @@ describe("the channel screen's history reads", () => {
     await settle()
     assert.equal(controller.failing(), true)
     controller.retry()
+    assert.equal(controller.failing(), true)
+    // The read taken again hangs, so asking once more takes another.
+    controller.retry()
+    assert.equal(reads.length, 3)
+    reads[2]?.answer('caught up')
+    await settle()
     assert.equal(controller.failing(), false)
-    reads[1]?.answer('caught up')
+  })
+
+  it('is not failing when an older read fails while a newer one is in flight', async () => {
+    const { controller, reads, elapse } = harness()
+    elapse()
+    controller.opened()
+    reads[0]?.fail(new Error('down'))
+    await settle()
+    assert.equal(controller.failing(), false)
+  })
+
+  it('stays failing across a reconnect until a read on the new socket lands', async () => {
+    const { controller, reads } = harness({ failing: true })
+    controller.opened()
+    assert.equal(controller.failing(), true)
+    reads[0]?.answer('caught up')
     await settle()
     assert.equal(controller.failing(), false)
   })
@@ -739,7 +761,6 @@ describe("the channel screen's member read", () => {
     assert.deepEqual(applied, ['me'])
   })
 
-  // The open takes the failed read's notice off the screen, so the read has to be taken again.
   it('reads the member again when a socket opens after the read failed', async () => {
     const { controller, reads, applied, failures } = memberHarness()
     const error = new Error('offline')
@@ -774,17 +795,23 @@ describe("the channel screen's member read", () => {
   })
 
   // The screen keeps "could not be loaded" up while this is true, and takes it off once it is not.
-  it('is failing from a failed read until the member is read again, and not once a read lands', async () => {
+  it('is failing from a failed read until a read lands, and not when only an older read failed', async () => {
     const { controller, reads } = memberHarness()
     assert.equal(controller.failing(), false)
     reads[0]?.fail(new Error('offline'))
     await settle()
     assert.equal(controller.failing(), true)
     controller.retry()
-    assert.equal(controller.failing(), false)
+    assert.equal(controller.failing(), true)
     reads[1]?.answer('me')
     await settle()
     assert.equal(controller.failing(), false)
+
+    const older = memberHarness()
+    older.controller.retry()
+    older.reads[0]?.fail(new Error('offline'))
+    await settle()
+    assert.equal(older.controller.failing(), false)
   })
 })
 

@@ -17,27 +17,34 @@ export interface ReactionPill {
    * takes the reaction back.
    */
   isMine: boolean
-  /** What a screen reader reads for the pill: its emoji, its count, and whether the member is in it. */
+  /** What the pill reads after its emoji: its count, and that the member's tap was not sent. */
+  text: string
+  /** What a screen reader reads: its emoji, its count, whether the member is in it, and not sent. */
   label: string
 }
 
 /**
  * The pills for a message's reactions, one per emoji in the order the server sent them, for the
- * member whose person ID is `personId`. A pill shows a count, never who reacted.
+ * member whose person ID is `personId`. A pill shows a count, never who reacted. An emoji in
+ * `unsent` is one whose tap was not sent, so its pill says so, in the words a message not sent
+ * carries, and a tap on it tries again. With nobody under it yet, it shows no count.
  */
 export function reactionPills(
   reactions: readonly MessageReaction[],
   personId: string,
+  unsent: readonly string[] = [],
 ): ReactionPill[] {
   return reactions.map(({ emoji, userIds }) => {
     const count = userIds.length
     const isMine = userIds.some((userId) => String(userId) === personId)
-    const people = peopleCount(count)
+    const notSent = unsent.includes(emoji) ? ['Not sent'] : []
+    const people = count === 0 ? [] : [peopleCount(count)]
     return {
       emoji,
       count,
       isMine,
-      label: isMine ? `${emoji}, ${people}, including you` : `${emoji}, ${people}`,
+      text: [...(count === 0 ? [] : [String(count)]), ...notSent].join(' · '),
+      label: [emoji, ...people, ...(isMine ? ['including you'] : []), ...notSent].join(', '),
     }
   })
 }

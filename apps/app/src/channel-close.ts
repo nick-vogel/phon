@@ -20,20 +20,6 @@ export const NOT_CONNECTED_NOTICE = 'Live messages could not connect'
 export const NOT_LOADED_NOTICE = 'This channel could not be loaded'
 
 /**
- * Whether a socket opening again takes a notice off the channel screen. A drop's notice goes, and
- * so does a failed read's, since the socket that opens reads the channel again, and the member when
- * that read failed, and shows its own failure if a read fails again. Any other notice, such as a
- * send refused while the socket was down, stays.
- */
-export function clearedOnOpen(notice: string): boolean {
-  return (
-    notice === DISCONNECTED_NOTICE ||
-    notice === NOT_CONNECTED_NOTICE ||
-    notice === NOT_LOADED_NOTICE
-  )
-}
-
-/**
  * Decides what an unasked close means. `opened` is whether the socket ever connected, and `code`
  * is the close code, when the platform reports one.
  */

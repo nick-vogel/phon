@@ -13,7 +13,8 @@ import { REACTION_PILL_COLOURS } from './ui/reaction-pill-colours'
 
 /**
  * Phon's reactions display, the chat library's `reactions.renderReactions`: a row of pills under
- * the bubble, one per emoji with the count of people under it (`reactionPills`), never who
+ * the bubble, one per emoji with the count of people under it (`reactionPills`), and Not sent on
+ * one whose tap did not go out, never who
  * reacted; a long press lists who did (`src/reactors-sheet.tsx`). The row lines up with its bubble's side and wraps onto more rows when it does not fit.
  * The emoji and the count are never cut or shrunk, so they grow with Dynamic Type. Every colour
  * comes from the theme (`REACTION_PILL_COLOURS`). Each pill registers its emoji's box with the
@@ -71,6 +72,7 @@ function ReactionPill({
   emoji,
   count,
   isMine,
+  text,
   label,
   message,
   styles,
@@ -97,6 +99,8 @@ function ReactionPill({
       if (pillRefs.get(emoji) === emojiRef) pillRefs.delete(emoji)
     }
   }, [pillRefs, emoji, emojiRef])
+  // A pill for a reaction not sent can have nobody under it, so there is nobody to list.
+  const noReactors = readOnly || count === 0
   return (
     <Pressable
       accessibilityRole="button"
@@ -104,10 +108,10 @@ function ReactionPill({
       accessibilityState={{ selected: isMine, disabled: readOnly }}
       disabled={readOnly}
       onPress={readOnly ? undefined : () => onReactionPress?.(emoji)}
-      onLongPress={readOnly ? undefined : () => onShowReactors(message)}
-      accessibilityActions={readOnly ? undefined : [SHOW_REACTORS]}
+      onLongPress={noReactors ? undefined : () => onShowReactors(message)}
+      accessibilityActions={noReactors ? undefined : [SHOW_REACTORS]}
       onAccessibilityAction={
-        readOnly
+        noReactors
           ? undefined
           : ({ nativeEvent }) => {
               if (nativeEvent.actionName === SHOW_REACTORS.name) onShowReactors(message)
@@ -132,7 +136,7 @@ function ReactionPill({
                 textStyle={styles.emoji}
               />
             </Animated.View>
-            <Text style={[styles.count, { color }]}>{count}</Text>
+            <Text style={[styles.count, { color }]}>{text}</Text>
           </>
         )
       }}
@@ -155,7 +159,7 @@ function ReactionPillRow({
 }) {
   const { tokens } = useTheme()
   const styles = useMemo(() => pillStyles(tokens), [tokens])
-  const pills = reactionPills(reactions, String(currentUserId ?? ''))
+  const pills = reactionPills(reactions, String(currentUserId ?? ''), message.unsentReactions)
   return (
     <View style={[styles.row, position === 'left' ? styles.left : styles.right]}>
       {pills.map((pill) => (

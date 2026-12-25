@@ -71,7 +71,7 @@ export function settleByHistory(
   return pending.filter((send) => !stored.has(send.clientId))
 }
 
-export function ownClientIds(history: readonly Message[], meId: string | null): Set<string> {
+function ownClientIds(history: readonly Message[], meId: string | null): Set<string> {
   return new Set(
     history.flatMap((message) =>
       message.authorId === meId && message.clientId !== undefined ? [message.clientId] : [],
