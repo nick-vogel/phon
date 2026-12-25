@@ -118,7 +118,9 @@ const terms = (listExists ? readFileSync(termsFile, 'utf8') : '')
 // of the text after it.
 const stringEscape =
   /\\(?:(?:x1[bB]|u001[bB]|033|e)\[[0-9;]*m|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|[abefnrtv0])/g
-const withoutEscapes = (text) => text.replace(stringEscape, ' ')
+// What the IPv4 check reads in place of an escape, so it knows that a number there may still be part of a name.
+const escaped = '\0'
+const withoutEscapes = (text) => text.replace(stringEscape, escaped)
 // The text with its percent-encoded ASCII characters read, as a URL inside another URL's query holds them
 // (`http%3A%2F%2F<ip>%3A8081`), and those of a URL encoded twice.
 const percentDecoded = (text) => {
@@ -130,10 +132,15 @@ const percentDecoded = (text) => {
   return decoded
 }
 
-// A dotted quad is exactly four numbers in a row within a run of dotted labels, so a fifth number on either side makes
-// it a longer dotted number, and a label holding a letter is a name beside it, as in `node1.<ip>.nip.io`. A number at
-// the end of a row that `-`, `_` or a letter joins to a name may be part of that name instead (`worker-2.<ip>`,
-// `<ip>.1-a.nip.io`), so the row is read both with and without it. A run's first label `v1` is a version mark whose
+const isQuad = (labels) =>
+  labels.length === 4 && labels.every((label) => label.length <= 3 && Number(label) <= 255)
+
+// A dotted quad is exactly four numbers in a row within a run of dotted labels, or five where the last can be a port,
+// as macOS prints an address in `netstat` and `tcpdump` (`192.0.2.1.443`). A longer row is no address, and a label
+// holding a letter is a name beside it, as in `node1.<ip>.nip.io`. A number at the end of a row that `-`, `_` or a
+// letter joins to a name may be part of that name instead (`worker-2.<ip>`, `<ip>.1-a.nip.io`), so the row is read both
+// with and without it. Five numbers after a name are the name's number and an address where the last four can be one,
+// not an address and its port (`web-1.<ip>`, `web.1.<ip>`). A run's first label `v1` is a version mark whose
 // number counts as one of the row's (`v1.10.0.0.1`), unless something that joins a host name or a path comes before it.
 // One straight after a browser's product token in a user agent, such as `Chrome/`, is a version, and one after
 // `section-`, `section ` or a standard's name is a section of it.
@@ -143,6 +150,9 @@ const joinsName = /[-_\p{L}\p{N}]/u
 const joinsHost = /[-_/@\\\p{L}\p{N}]/u
 const numbersNoHost =
   /\b(?:(?:Chrome|Chromium|CriOS|Edg|HeadlessChrome|OPR)\/|[Ss]ection[- ]|OpenID Connect Core )$/
+// Two made-up versions that a commit on `main` holds without a "v". They pass as they stand, so that a branch that takes
+// `main` in passes too. Write a new one with a "v" instead of adding it here.
+const versionsOnMain = new Set(['1.2.3.4.5', '10.0.0.1.2'])
 const dottedQuads = function* (text) {
   for (const { 0: run, index } of text.matchAll(dottedRun)) {
     const labels = run.split('.')
@@ -155,19 +165,22 @@ const dottedQuads = function* (text) {
         continue
       }
       if (from < 0) continue
-      const heads = from === 0 && joinsName.test(before) ? [0, 1] : [from]
+      const joined = from === 0 && (joinsName.test(before) || before === escaped)
+      const named = joined || (from > 0 && at - from === 5)
+      const heads = named ? [from, from + 1] : [from]
       const tails =
         at === labels.length && joinsName.test(text[index + run.length] ?? '') ? [at, at - 1] : [at]
       for (const head of heads) {
         for (const tail of tails) {
-          const quad = labels.slice(head, tail)
-          if (
-            quad.length === 4 &&
-            !(head === 0 && marked) &&
-            quad.every((label) => label.length <= 3) &&
-            !(head === 0 && numbersNoHost.test(text.slice(Math.max(0, index - 30), index)))
-          )
-            yield quad.map(Number)
+          const quad = labels.slice(head, Math.min(tail, head + 4))
+          if (!isQuad(quad) || tail - head > 5 || (head === 0 && marked)) continue
+          if (tail - head === 5) {
+            if (Number(labels[tail - 1]) > 65535) continue
+            if (versionsOnMain.has(labels.slice(head, tail).join('.'))) continue
+            if (named && head === from && isQuad(labels.slice(head + 1, tail))) continue
+          }
+          if (head === 0 && numbersNoHost.test(text.slice(Math.max(0, index - 30), index))) continue
+          yield quad.map(Number)
         }
       }
       from = -1
@@ -185,13 +198,14 @@ const allowedIPv4 = ([a, b, c, d]) =>
 const holdsIPv4 = (text) => {
   // Read as it is too, since a backslash can part a Windows path, as in `\\v2.<ip>\share`.
   for (const each of new Set([text, withoutEscapes(text), withoutEscapes(percentDecoded(text))]))
-    for (const quad of dottedQuads(each))
-      if (quad.every((octet) => octet <= 255) && !allowedIPv4(quad)) return true
+    for (const quad of dottedQuads(each)) if (!allowedIPv4(quad)) return true
   return false
 }
 
-// A run of hex digits and colons, with the dotted quad that may end an IPv6 address, as in `::ffff:127.0.0.1`.
-const colonRun = /[0-9A-Fa-f:]{2,}(?:(?:\.\d{1,3}){3}(?![\p{L}\p{N}]|\.\d))?/gu
+// A run of hex digits and colons, with the dotted quad that may end an IPv6 address, as in `::ffff:127.0.0.1`. After
+// `::ffff:` a port may follow the quad after a dot.
+const colonRun =
+  /[0-9A-Fa-f:]{2,}(?:(?:\.\d{1,3}){3}(?![\p{L}\p{N}]|\.\d)|(?<=::[Ff]{4}:\d{1,3})(?:\.\d{1,3}){3}(?=\.\d{1,5}(?![\p{L}\p{N}]|\.\d)))?/gu
 const joinsWord = /[\p{L}\p{N}]/u
 // A run without its last part, or its first: a port, a key (`ip6:<address>`), or the start of a word.
 const withoutTail = (run) => run.slice(0, run.lastIndexOf(':') + 1).replace(/(?<!:):$/, '')
