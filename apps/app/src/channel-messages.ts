@@ -359,7 +359,7 @@ export interface ChannelChatMessage extends IMessage {
   mentionsMe: boolean
   /**
    * The author's photo URL, or null for initials. Its own field, not the library's `user.avatar`,
-   * so the library never draws or loads it: the screen's `renderAvatar` does.
+   * so the library never draws or loads it: the screen's `renderBubble` does.
    */
   avatar: string | null
   /**

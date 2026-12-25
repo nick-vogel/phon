@@ -335,3 +335,54 @@ test("neighbouring reaction pills' touch areas do not overlap, side by side or o
   }
   expect(overlap).toEqual({ sideBySide: 0, wrappedRows: 0 })
 })
+
+// phon#34: the avatar was raised above the time line only, so it sat beside the pills. Jest lays
+// nothing out, so this reports the pill row's height as a phone does and reads how far the avatar
+// is raised. That it then lines up with the bubble is for the Simulator walk.
+test('the avatar beside a message is raised above its reaction pills, however many rows they take', async () => {
+  const history: ChannelHistory = {
+    messages: [
+      message('message-1', 'person-3', 'No reactions here', 1),
+      {
+        ...message('message-2', 'person-2', 'Who is bringing the coffee?', 2),
+        reactions: [{ emoji: '👍', personIds: ['person-3'] }],
+      },
+    ],
+    authors: [
+      { personId: 'person-2', name: 'Bea Example', avatar: null },
+      { personId: 'person-3', name: 'Cal Example', avatar: null },
+    ],
+  }
+  installChannelSocket()
+  await saveSession('test-session')
+  await markUrgentSetupSeen()
+  answerServer('GET', '/me/oversight-notice', { status: 200, body: { seen: true } })
+  answerServer('GET', '/me', { status: 200, body: MEMBER })
+  answerServer('GET', '/channels', { status: 200, body: CHANNELS })
+  answerServer('GET', '/channels/channel-1/messages', { status: 200, body: history })
+  answerServer('GET', '/channels/channel-1/people', { status: 200, body: PEOPLE })
+  await startApp({ initialUrl: '/' })
+  await fireEvent.press(await screen.findByText('Welcome'))
+  await screen.findByRole('button', { name: 'Send' })
+  await layOutChat()
+
+  const pillRow = screen.getByRole('button', { name: '👍, 1 person' }).parent
+  if (pillRow === null) throw new Error('The pill is in no row')
+  for (const height of [32, 64]) {
+    await fireEvent(pillRow, 'layout', {
+      nativeEvent: { layout: { x: 0, y: 0, width: 340, height } },
+    })
+    expect(avatarRaisedBy('BE') - avatarRaisedBy('CE')).toBe(height)
+  }
+})
+
+/** How far above the bottom of its row the avatar with these initials is raised, in points. */
+function avatarRaisedBy(initials: string): number {
+  let view = screen.getByText(initials, { includeHiddenElements: true }).parent
+  for (; view !== null; view = view.parent) {
+    const { bottom, marginBottom } = StyleSheet.flatten(view.props.style) ?? {}
+    const raised = bottom ?? marginBottom
+    if (typeof raised === 'number') return raised
+  }
+  throw new Error(`The avatar ${initials} is raised by nothing`)
+}

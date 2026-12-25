@@ -933,8 +933,9 @@ export default function ChannelScreen() {
           `reply={{ isEnabled: false }}` removes swipe-to-reply and the long-press Reply item: a send
           frame carries only text, so a reply would post bare with the quote the member saw dropped.
           The bubbles draw the layout `toChatMessages` decided: `isAvatarVisibleForEveryMessage`
-          has the library call `renderAvatar` on every row so that layout decides, and the
-          library's own name and time inside the bubble are off, since the bubble draws both.
+          has the library call `renderAvatar` on every row, which keeps the avatar's space there,
+          and the library's own name and time inside the bubble are off, since the bubble draws the
+          name, the avatar and the time.
           The GIF control sits in the field's emoji slot (`onPressEmoji`), so the library's emoji
           panel is off; the system keyboard has its own emoji key. `listProps` passes the rows
           on screen to the read marker. */}
