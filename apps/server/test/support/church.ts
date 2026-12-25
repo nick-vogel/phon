@@ -1,4 +1,5 @@
-import { exports } from 'cloudflare:workers'
+import { runInDurableObject } from 'cloudflare:test'
+import { env, exports } from 'cloudflare:workers'
 import type {
   AlertLevel,
   BirthdateRequestList,
@@ -19,6 +20,7 @@ import type {
   Role,
   ServerFrame,
 } from '@phon/api-types'
+import { type Channel, channelObjectName } from '../../src/channel.ts'
 import type { ChurchSeed } from '../../src/church-directory.ts'
 import { ADULT_BIRTHDATE } from './people.ts'
 
@@ -484,6 +486,20 @@ export function postImage(
     method: 'POST',
     body: form,
   })
+}
+
+/**
+ * Makes a channel's summaries throw, as stored mentions the database cannot read would. No route
+ * does this. The channel holds a message first.
+ */
+export async function breakSummaries(churchId: string, channelId: string): Promise<void> {
+  await runInDurableObject(
+    env.CHANNEL.getByName(channelObjectName(churchId, channelId)),
+    (channel: Channel) => {
+      const { sql } = (channel as unknown as { ctx: DurableObjectState }).ctx.storage
+      sql.exec("UPDATE messages SET mentions = '{'")
+    },
+  )
 }
 
 /** Fetches an image as a person, through `GET /channels/:channelId/images/:imageId`. */

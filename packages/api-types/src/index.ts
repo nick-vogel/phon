@@ -219,7 +219,8 @@ export type Role = 'member' | 'chat-admin' | 'admin'
 
 /**
  * One channel as the channel bar shows it. A channel the signed-in person reads through oversight
- * (`oversight: true`) carries only `id`, `name`, `kind`, `canPost` and `oversight`.
+ * (`oversight: true`) carries only `id`, `name`, `kind`, `canPost` and `oversight`. One of their own
+ * whose messages the server could not read carries no `unread`, `mentions` or `lastMessage`.
  */
 export interface ChannelSummary {
   id: string

@@ -35,6 +35,7 @@ import { noteUpdateRequired, serverFetch, serverHeaders } from './app-version'
 import { apiOrigin } from './config'
 import { imagePart } from './image-part'
 import { authorizationHeader, bearerToken, clearSession, subscribeSession } from './session'
+import { NOTICE_LIMIT_MS, withinLimit } from './time-limit'
 
 /**
  * What went wrong with a server call, as the server said it. The app shows it and decides nothing
@@ -77,7 +78,10 @@ const REFUSALS: Record<number, ServerProblem> = {
  * One authenticated call. A 401 clears the session; any other refusal becomes a `ServerError`.
  * Answers the response, for the caller to read.
  */
-async function call(path: string, init: { method: string; body?: unknown }): Promise<Response> {
+async function call(
+  path: string,
+  init: { method: string; body?: unknown; signal?: AbortSignal },
+): Promise<Response> {
   const token = bearerToken()
   let response: Response
   try {
@@ -88,6 +92,7 @@ async function call(path: string, init: { method: string; body?: unknown }): Pro
           ? authorizationHeader()
           : { ...authorizationHeader(), 'Content-Type': 'application/json' },
       ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+      ...(init.signal === undefined ? {} : { signal: init.signal }),
     })
   } catch (error) {
     throw new ServerError('unavailable', `${path} could not be reached: ${String(error)}`)
@@ -125,8 +130,8 @@ function checked<R extends { status: number; ok: boolean }>(
   return response
 }
 
-async function get<T>(path: string): Promise<T> {
-  return (await (await call(path, { method: 'GET' })).json()) as T
+async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
+  return (await (await call(path, { method: 'GET', signal })).json()) as T
 }
 
 let me: Promise<Member> | null = null
@@ -370,14 +375,24 @@ export function getOversightLog(): Promise<OversightLog> {
   return get<OversightLog>('/oversight')
 }
 
-/** Whether the signed-in person has seen the oversight notice. */
+/**
+ * Whether the signed-in person has seen the oversight notice. The launch waits for it, so it fails
+ * when no answer comes within `NOTICE_LIMIT_MS`.
+ */
 export function getOversightNotice(): Promise<OversightNotice> {
-  return get<OversightNotice>('/me/oversight-notice')
+  return withinLimit(NOTICE_LIMIT_MS, (signal) =>
+    get<OversightNotice>('/me/oversight-notice', signal),
+  )
 }
 
-/** Records that the signed-in person saw the oversight notice. */
+/**
+ * Records that the signed-in person saw the oversight notice. It fails within `NOTICE_LIMIT_MS`
+ * too, so the notice's button can be tapped again. A repeat records nothing twice.
+ */
 export async function acknowledgeOversightNotice(): Promise<void> {
-  await call('/me/oversight-notice', { method: 'PUT' })
+  await withinLimit(NOTICE_LIMIT_MS, (signal) =>
+    call('/me/oversight-notice', { method: 'PUT', signal }),
+  )
 }
 
 /** The signed-in person's quiet hours, or null for none. */

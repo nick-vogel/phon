@@ -1,11 +1,12 @@
 import { runInDurableObject } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { type Channel, channelObjectName } from '../src/channel.ts'
 import type { ChurchDirectory } from '../src/church-directory.ts'
 import type { ExpoPushMessage } from '../src/expo-push.ts'
 import {
   asMember,
+  breakSummaries,
   deleteMessage,
   enterBirthdate,
   listChannels,
@@ -242,6 +243,21 @@ describe('a channel list load', () => {
     await listChannels(churchId, 'cy')
     const third = await postMessage(churchId, 'ana', 'general', 'Cy, the van?', ['cy'])
     expect(await badgeFor(expo, 'cy', third.id)).toBe(3)
+  })
+
+  // phon#99: the sum is short when a channel cannot count its mentions.
+  it('leaves the total as it was when one channel cannot give its summary', async () => {
+    const expo = fakeExpoPush()
+    const churchId = await church()
+    await postMessage(churchId, 'ana', 'staff', 'Cy, the budget?', ['cy'])
+    await breakSummaries(churchId, 'staff')
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    await listChannels(churchId, 'cy')
+
+    logged.mockRestore()
+    const next = await postMessage(churchId, 'ana', 'general', 'Cy, the keys?', ['cy'])
+    expect(await badgeFor(expo, 'cy', next.id)).toBe(2)
   })
 })
 

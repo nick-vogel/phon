@@ -1,7 +1,8 @@
 import { env } from 'cloudflare:workers'
 import type { ChannelSummary, ImagePosted } from '@phon/api-types'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
+  breakSummaries,
   deleteMessage,
   imageBytes,
   listChannels,
@@ -55,6 +56,42 @@ async function summaryOf(
   if (summary === undefined) throw new Error(`${personId} does not list ${channelId}`)
   return summary
 }
+
+// phon#99: the list is the app's home screen, so one broken channel must not take it down.
+describe('a channel that cannot give its summary', () => {
+  it('still shows in the list, with no preview, beside the others, and the failure is logged without what anyone wrote', async () => {
+    const { churchId } = await seedChurch({
+      people: [ana, ben, cy, dee],
+      channels: [general, staff],
+    })
+    await postMessage(churchId, 'ben', 'general', 'Coffee after service?')
+    await postMessage(churchId, 'ben', 'staff', 'The budget is late')
+    await breakSummaries(churchId, 'staff')
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    const { channels } = await listChannels(churchId, 'cy')
+
+    const lines = logged.mock.calls.map((call) => call.map(String).join(' '))
+    logged.mockRestore()
+    expect(channels.map(({ id, lastMessage }) => [id, lastMessage?.body])).toEqual([
+      ['staff', undefined],
+      ['general', 'Coffee after service?'],
+    ])
+    expect(channels[0]).toEqual({
+      id: 'staff',
+      name: 'Staff',
+      kind: 'private',
+      canPost: true,
+      alertLevel: 'every-message',
+    })
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain('staff')
+    expect(lines[0]).toContain(churchId)
+    for (const written of ['The budget is late', 'Staff', 'Ben', 'Cy Park']) {
+      expect(lines[0]).not.toContain(written)
+    }
+  })
+})
 
 describe('the last message in the channel list', () => {
   it('is null for a channel with no messages', async () => {

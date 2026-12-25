@@ -58,7 +58,8 @@ const KIND_ICONS: Record<ChannelKind, LucideIcon> = {
  * load, and the return from a channel), while in view when a push arrives, and, even under another
  * screen, when the app comes to the foreground or a channel on top sends a read marker, so a row's
  * unread state, badge and preview stay current. Each load also sets the app icon's badge to the
- * list's unread mentions; a failed load leaves it as it was.
+ * list's unread mentions; a failed load leaves the badge, and a list that has loaded, as it was,
+ * and a pull that fails says so above the list.
  */
 export default function ChannelList() {
   const router = useRouter()
@@ -67,6 +68,8 @@ export default function ChannelList() {
   const [load, setLoad] = useState<ChannelListLoad>({ state: 'loading' })
   const [me, setMe] = useState<Member | null>(null)
   const [refreshing, setRefreshing] = useState(false)
+  // What a pull that failed says above a list that has loaded, until a load lands.
+  const [pullFailure, setPullFailure] = useState<string | null>(null)
 
   const styles = useMemo(
     () =>
@@ -85,6 +88,7 @@ export default function ChannelList() {
           fontSize: tokens.type.body,
           textAlign: 'center',
         },
+        pullFailure: { paddingHorizontal: tokens.spacing.xl, paddingTop: tokens.spacing.lg },
         emptyTitle: {
           color: tokens.foreground,
           fontSize: tokens.type.title3,
@@ -126,6 +130,8 @@ export default function ChannelList() {
   // Focus, the foreground, a push and a pull can each start a load while another runs: only the
   // newest one's answer is drawn.
   const loads = useRef(0)
+  // A pull waits for its list until a load lands: a load that overtakes it answers for it.
+  const pullWaits = useRef(false)
   const refresh = useCallback(async () => {
     loads.current += 1
     const current = loads.current
@@ -140,10 +146,17 @@ export default function ChannelList() {
       const list = await getChannels()
       if (current === loads.current) {
         setLoad({ state: 'loaded', channels: list.channels })
+        pullWaits.current = false
+        setPullFailure(null)
         void showMentionBadge(list.channels, setAppBadgeCount, Platform.OS)
       }
     } catch (error) {
-      if (current === loads.current) setLoad({ state: 'failed', message: describe(error) })
+      if (current !== loads.current) return
+      const message = describe(error)
+      // A list that has loaded stays, and the next load brings it up to date. A member who pulled
+      // for one is told it failed.
+      setLoad((shown) => (shown.state === 'loaded' ? shown : { state: 'failed', message }))
+      if (pullWaits.current) setPullFailure(message)
     }
   }, [])
 
@@ -172,6 +185,7 @@ export default function ChannelList() {
     setRefreshing(true)
     // A pull also picks up a role an admin changed since the member was loaded.
     forgetMe()
+    pullWaits.current = true
     await refresh()
     setRefreshing(false)
   }, [refresh])
@@ -216,6 +230,11 @@ export default function ChannelList() {
         />
       }
     >
+      {pullFailure !== null && view.kind !== 'failed' && (
+        <Text style={[styles.note, styles.pullFailure]} accessibilityLiveRegion="polite">
+          {pullFailure}
+        </Text>
+      )}
       {view.kind === 'loading' && (
         <View style={styles.centred}>
           <Text style={styles.note}>Loading channels</Text>
