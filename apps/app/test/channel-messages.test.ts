@@ -171,6 +171,20 @@ describe('the marks line on a message', () => {
   })
 })
 
+describe('the reactions on a message', () => {
+  const reactions = [{ emoji: '👍', personIds: ['cy'] }]
+
+  // phon#25: the server refuses a reaction to a deleted message, which only an admin still sees.
+  it('shows none on a message an admin sees marked as deleted', () => {
+    const [shown] = toChatMessages(
+      [message('m1', 'ben', { deleted, reactions })],
+      signedIn('ana', true),
+    )
+    assert.equal(shown?.deleted, true)
+    assert.deepEqual(shown?.reactions, [])
+  })
+})
+
 describe("the author's name on a message", () => {
   const me = { ...signedIn('cy', false), name: 'Cy Doe' }
   const names = new Map([
@@ -368,6 +382,17 @@ describe('the authors the channel screen asks the people list again for', () => 
   it('does not ask again for an author already asked for in this opening', () => {
     const messages = [message('m1', 'dee'), message('m2', 'eli')]
     assert.deepEqual(unnamedAuthors(messages, names, me, new Set(['dee'])), ['eli'])
+  })
+
+  // phon#24: a person the roster sync added who reacts before posting.
+  it('asks for a reactor the loaded list does not name, once', () => {
+    const reactions = [
+      { emoji: '👍', personIds: ['ben', 'dee'] },
+      { emoji: '❤️', personIds: ['dee'] },
+    ]
+    assert.deepEqual(unnamedAuthors([message('m1', 'ben', { reactions })], names, me, new Set()), [
+      'dee',
+    ])
   })
 
   it('asks for nobody before the people list loads', () => {

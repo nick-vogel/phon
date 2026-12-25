@@ -59,7 +59,7 @@ export function settleReactions(
 /**
  * The chat rows with each reaction that was not sent on its message, so its pill says so
  * (`reactionPills`). One nobody else used gets a pill with nobody under it. A row with none is
- * passed on as it is.
+ * passed on as it is, and so is a deleted message, which shows no reactions (`toChatMessages`).
  */
 export function withUnsentReactions(
   rows: ChannelChatMessage[],
@@ -69,6 +69,7 @@ export function withUnsentReactions(
   const unsent = tries.filter(({ state }) => state === 'not-sent')
   if (unsent.length === 0) return rows
   return rows.map((row) => {
+    if (row.deleted) return row
     const reactions = row.reactions ?? []
     const emojis = unsent
       .filter(({ messageId, emoji, wanted }) => {

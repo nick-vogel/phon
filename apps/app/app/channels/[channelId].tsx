@@ -501,8 +501,8 @@ export default function ChannelScreen() {
 
   const names = useMemo(() => channelNames(listNames, historyAuthors), [listNames, historyAuthors])
 
-  // A message from an author the people list does not name, such as a person the roster sync
-  // added after the list was read, reads the list again, once per author per opening.
+  // An author or a reactor the people list does not name, such as a person the roster sync added
+  // after the list was read, reads the list again, once per person per opening.
   useEffect(() => {
     if (me === null) return
     const authors = unnamedAuthors(messages, names, me, askedAuthors.current)
@@ -799,11 +799,14 @@ export default function ChannelScreen() {
     setReactorsOf(String(message._id))
   }, [])
   // The sheet lists the message's reactions as the screen holds them now, so a `reactions` frame
-  // that arrives while it is open changes it. It closes when the message goes or has no reactions.
+  // that arrives while it is open changes it. It closes when the message goes, is marked deleted
+  // (which only an admin still sees), or has no reactions.
   const reactors = useMemo(() => {
     if (reactorsOf === null || me === null) return null
     const shown = messages.find((candidate) => candidate.id === reactorsOf)
-    if (shown === undefined || shown.reactions.length === 0) return null
+    if (shown === undefined || shown.deleted !== undefined || shown.reactions.length === 0) {
+      return null
+    }
     return reactorNames(shown.reactions, me, names)
   }, [reactorsOf, me, messages, names])
   // A sheet closed that way is closed for good: a later reaction to the message does not reopen it.
@@ -930,8 +933,9 @@ export default function ChannelScreen() {
           `reply={{ isEnabled: false }}` removes swipe-to-reply and the long-press Reply item: a send
           frame carries only text, so a reply would post bare with the quote the member saw dropped.
           The bubbles draw the layout `toChatMessages` decided: `isAvatarVisibleForEveryMessage`
-          has the library call `renderAvatar` on every row so that layout decides, and the
-          library's own name and time inside the bubble are off, since the bubble draws both.
+          has the library call `renderAvatar` on every row, which keeps the avatar's space there,
+          and the library's own name and time inside the bubble are off, since the bubble draws the
+          name, the avatar and the time.
           The GIF control sits in the field's emoji slot (`onPressEmoji`), so the library's emoji
           panel is off; the system keyboard has its own emoji key. `listProps` passes the rows
           on screen to the read marker. */}

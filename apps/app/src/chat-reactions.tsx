@@ -2,7 +2,14 @@ import { type MessageReactionsDisplayProps, ReactionIcon } from '@kesha-antonov/
 // The library's pill registry, which its main entry does not export. The package has no exports
 // map, so its file path reaches it.
 import { ReactionPillRefsContext } from '@kesha-antonov/react-native-chat/lib/Reactions/pillRegistry'
-import { useContext, useLayoutEffect, useMemo } from 'react'
+import {
+  type ComponentRef,
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import Animated, { useAnimatedRef } from 'react-native-reanimated'
 import type { ChannelChatMessage } from './channel-messages'
@@ -59,6 +66,12 @@ function pillStyles(tokens: ThemeTokens) {
 
 /** The screen-reader action on each pill that opens the who-reacted sheet, as a long press does. */
 const SHOW_REACTORS = { name: 'showReactors', label: 'Show who reacted' } as const
+
+/**
+ * Takes the height of the pill row under a bubble, each time it is laid out, so the avatar can sit
+ * beside the bubble rather than beside the pills (`src/chat-bubbles.tsx`).
+ */
+export const PillRowHeight = createContext<((height: number) => void) | null>(null)
 
 type PillStyles = ReturnType<typeof pillStyles>
 
@@ -117,7 +130,8 @@ function ReactionPill({
               if (nativeEvent.actionName === SHOW_REACTORS.name) onShowReactors(message)
             }
       }
-      hitSlop={tokens.spacing.xs}
+      // Half the row's gap, so two neighbours' touch areas meet in it and neither takes the other's tap.
+      hitSlop={tokens.spacing.xs / 2}
       style={({ pressed }) => [styles.pill, isMine && styles.chosen, pressed && styles.pressed]}
     >
       {({ pressed }) => {
@@ -160,8 +174,19 @@ function ReactionPillRow({
   const { tokens } = useTheme()
   const styles = useMemo(() => pillStyles(tokens), [tokens])
   const pills = reactionPills(reactions, String(currentUserId ?? ''), message.unsentReactions)
+  const row = useRef<ComponentRef<typeof View>>(null)
+  const onHeight = useContext(PillRowHeight)
+  // Read before the frame is drawn, so the avatar never shows beside the pills first. `onLayout`
+  // follows a change that renders nothing here, such as a new text size.
+  useLayoutEffect(() => {
+    row.current?.measure((_x, _y, _width, height) => onHeight?.(height))
+  })
   return (
-    <View style={[styles.row, position === 'left' ? styles.left : styles.right]}>
+    <View
+      ref={row}
+      onLayout={({ nativeEvent }) => onHeight?.(nativeEvent.layout.height)}
+      style={[styles.row, position === 'left' ? styles.left : styles.right]}
+    >
       {pills.map((pill) => (
         <ReactionPill
           key={pill.emoji}

@@ -359,7 +359,7 @@ export interface ChannelChatMessage extends IMessage {
   mentionsMe: boolean
   /**
    * The author's photo URL, or null for initials. Its own field, not the library's `user.avatar`,
-   * so the library never draws or loads it: the screen's `renderAvatar` does.
+   * so the library never draws or loads it: the screen's `renderBubble` does.
    */
   avatar: string | null
   /**
@@ -449,7 +449,8 @@ function grouped(a: Message | undefined, b: Message | undefined): boolean {
  * Until then the bubble shows the caption, or "Image" when it has none. Each message carries its
  * author's photo: the member's own from `/me`, anyone else's from `avatars`, by person ID, which
  * the history reads fill. An author none of them named, or one sent with no photo, as a minor is,
- * carries null and shows initials.
+ * carries null and shows initials. A deleted message, which the server sends to admins only, carries
+ * no reactions, since the server refuses one to it.
  */
 export function toChatMessages(
   messages: readonly Message[],
@@ -480,10 +481,10 @@ export function toChatMessages(
         pinned: message.pinned !== undefined,
         mentionsMe: message.authorId !== me.personId && message.mentions.includes(me.personId),
         avatar: own ? (me.avatar ?? null) : (avatars.get(message.authorId) ?? null),
-        reactions: message.reactions.map(({ emoji, personIds }) => ({
-          emoji,
-          userIds: personIds,
-        })),
+        reactions:
+          message.deleted === undefined
+            ? message.reactions.map(({ emoji, personIds }) => ({ emoji, userIds: personIds }))
+            : [],
       }
       const image = message.image === null ? undefined : localImages.get(message.image.id)
       if (image !== undefined) chatMessage.image = image
@@ -495,10 +496,11 @@ export function toChatMessages(
 }
 
 /**
- * The authors a channel screen reads its people list again for: each one a loaded list does not
- * name, once, so a person the roster sync added after the list was read gets their name rather
- * than "Former member". The signed-in member is named by `/me`, an author already asked for in this
- * opening is not asked for again, and nobody is asked for before the first list loads.
+ * The authors and reactors a channel screen reads its people list again for: each one a loaded
+ * list does not name, once, so a person the roster sync added after the list was read gets their
+ * name rather than "Former member", on their message or in the who-reacted sheet. The signed-in
+ * member is named by `/me`, a person already asked for in this opening is not asked for again, and
+ * nobody is asked for before the first list loads.
  */
 export function unnamedAuthors(
   messages: readonly Message[],
@@ -508,9 +510,11 @@ export function unnamedAuthors(
 ): string[] {
   if (names === null) return []
   const unnamed = new Set<string>()
-  for (const { authorId } of messages) {
-    if (authorId === me.personId || names.has(authorId) || asked.has(authorId)) continue
-    unnamed.add(authorId)
+  for (const { authorId, reactions } of messages) {
+    for (const personId of [authorId, ...reactions.flatMap(({ personIds }) => personIds)]) {
+      if (personId === me.personId || names.has(personId) || asked.has(personId)) continue
+      unnamed.add(personId)
+    }
   }
   return [...unnamed]
 }

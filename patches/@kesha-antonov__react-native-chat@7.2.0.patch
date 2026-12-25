@@ -1,8 +1,27 @@
 diff --git a/lib/Bubble/BubbleMenu.d.ts b/lib/Bubble/BubbleMenu.d.ts
-index 7de6edfd6168076e2971f039e1c3be10b89230ec..74ec7f77e60a5b8a5949da4e0964063f70c539c7 100644
+index 7de6edfd6168076e2971f039e1c3be10b89230ec..577020e489732dd4981a36755869104151e059e0 100644
 --- a/lib/Bubble/BubbleMenu.d.ts
 +++ b/lib/Bubble/BubbleMenu.d.ts
-@@ -31,7 +31,8 @@ export declare function useBubbleMenu(): {
+@@ -12,10 +12,18 @@ interface PickerAnchor {
+     pageY: number;
+     bubbleWidth: number;
+     bubbleHeight: number;
++    /** The space under the bubble that belongs to the message, from the bubble's left edge. */
++    below?: {
++        left: number;
++        width: number;
++        height: number;
++    };
+ }
+ /** The long-press overlay's state: open or not, where the bubble and the finger were. */
+ export declare function useBubbleMenu(): {
+     bubbleContainerRef: AnimatedRef<Animated.View>;
++    /** The whole message: the bubble, and a custom reactions display under it. */
++    messageContainerRef: AnimatedRef<Animated.View>;
+     pillRefs: ReactionPillRefs;
+     reactionTarget: ReactionTarget | undefined;
+     measureReaction: (emoji: string) => void;
+@@ -31,7 +39,8 @@ export declare function useBubbleMenu(): {
      setIsLifted: React.Dispatch<React.SetStateAction<boolean>>;
      open: (touchX?: number, touchY?: number) => void;
      close: () => void;
@@ -13,10 +32,26 @@ index 7de6edfd6168076e2971f039e1c3be10b89230ec..74ec7f77e60a5b8a5949da4e0964063f
  export type BubbleMenuState = ReturnType<typeof useBubbleMenu>;
  /**
 diff --git a/lib/Bubble/BubbleMenu.js b/lib/Bubble/BubbleMenu.js
-index 70f005a8f4ddedaed61c3543ff8d63346b05ffca..7716be543b5369d7b0ed1a2f4a91194064b9e720 100644
+index 70f005a8f4ddedaed61c3543ff8d63346b05ffca..f5e1e33c3d746c93b7bd17beb744b3a3c18428e8 100644
 --- a/lib/Bubble/BubbleMenu.js
 +++ b/lib/Bubble/BubbleMenu.js
-@@ -99,7 +99,9 @@ export function useBubbleMenu() {
+@@ -1,5 +1,6 @@
+ import { c as _c } from "react/compiler-runtime";
+ import React, { useCallback, useMemo, useState } from 'react';
++import { View } from 'react-native';
+ import { measure, runOnJS, runOnUI, useAnimatedRef } from 'react-native-reanimated';
+ import { ContextMenu } from '../components/ContextMenu';
+ import { impactHaptic } from '../components/haptics';
+@@ -54,6 +55,8 @@ const findReactionTarget = (pillRefs, emoji, bubbleRef, onMeasured, framesLeft =
+ export function useBubbleMenu() {
+   const $ = _c(20);
+   const bubbleContainerRef = useAnimatedRef();
++  // The whole message: the bubble, and a custom reactions display under it.
++  const messageContainerRef = useAnimatedRef();
+   const [isPickerVisible, setIsPickerVisible] = useState(false);
+   const [hasOpenedMenu, setHasOpenedMenu] = useState(false);
+   if (isPickerVisible && !hasOpenedMenu) {
+@@ -99,19 +102,30 @@ export function useBubbleMenu() {
    const close = t2;
    let t3;
    if ($[3] !== bubbleContainerRef) {
@@ -27,8 +62,20 @@ index 70f005a8f4ddedaed61c3543ff8d63346b05ffca..7716be543b5369d7b0ed1a2f4a911940
        runOnUI(() => {
          "worklet";
  
-@@ -112,6 +114,9 @@ export function useBubbleMenu() {
-             bubbleHeight: frame.height
+         const frame = measure(bubbleContainerRef);
+         if (frame) {
++          const message = measure(messageContainerRef);
+           runOnJS(setPickerAnchor)({
+             pageX: frame.pageX,
+             pageY: frame.pageY,
+             bubbleWidth: frame.width,
+-            bubbleHeight: frame.height
++            bubbleHeight: frame.height,
++            below: message ? {
++              left: message.pageX - frame.pageX,
++              width: message.width,
++              height: Math.max(0, message.pageY + message.height - frame.pageY - frame.height)
++            } : undefined
            });
          }
 +        if (onMeasured) {
@@ -37,6 +84,91 @@ index 70f005a8f4ddedaed61c3543ff8d63346b05ffca..7716be543b5369d7b0ed1a2f4a911940
        })();
      };
      $[3] = bubbleContainerRef;
+@@ -137,6 +151,7 @@ export function useBubbleMenu() {
+   if ($[8] !== bubbleContainerRef || $[9] !== hasOpenedMenu || $[10] !== isLifted || $[11] !== isPickerVisible || $[12] !== measureBubble || $[13] !== measureReaction || $[14] !== pickerAnchor || $[15] !== pillRefs || $[16] !== reactionTarget || $[17] !== t5 || $[18] !== touchPoint) {
+     t6 = {
+       bubbleContainerRef,
++      messageContainerRef,
+       pillRefs,
+       reactionTarget,
+       measureReaction,
+@@ -177,7 +192,7 @@ function _temp() {
+  * backdrop.
+  */
+ export function BubbleMenu(t0) {
+-  const $ = _c(52);
++  const $ = _c(54);
+   const {
+     bubble,
+     layout,
+@@ -253,7 +268,22 @@ export function BubbleMenu(t0) {
+   } else {
+     t3 = $[17];
+   }
+-  const messagePreview = t3;
++  // A custom reactions display sits under the bubble, outside its body, so the lifted copy draws it
++  // again there, as wide as in the row so it wraps the same. It is a picture of the message, so a
++  // screen reader skips it: its buttons are the row's.
++  const renderReactions = reactions?.renderReactions;
++  const {
++    below
++  } = pickerAnchor;
++  const hasReactionsBelow = !!(renderReactions && reactionsDisplay && below);
++  const messagePreview = useMemo(() => t3 && hasReactionsBelow ? <>{t3}<View style={{
++      position: 'absolute',
++      top: pickerAnchor.bubbleHeight,
++      left: below.left,
++      width: below.width,
++      alignItems: layout.visualPosition === 'left' ? 'flex-start' : 'flex-end'
++    }} accessibilityElementsHidden={true} importantForAccessibility="no-hide-descendants">{renderComponentOrElement(renderReactions, reactionsDisplay)}</View></> : t3, [t3, hasReactionsBelow, below, pickerAnchor.bubbleHeight, layout.visualPosition, renderReactions, reactionsDisplay]);
++  const belowHeight = hasReactionsBelow ? below.height : 0;
+   if (hasMenu) {
+     let t4;
+     if ($[18] !== chosenReactions || $[19] !== reactions || $[20] !== selectReaction) {
+@@ -273,8 +303,8 @@ export function BubbleMenu(t0) {
+     }
+     const reactionsRow = t4;
+     let t5;
+-    if ($[22] !== close || $[23] !== isPickerVisible || $[24] !== layout.visualPosition || $[25] !== menuItems || $[26] !== messagePreview || $[27] !== pickerAnchor || $[28] !== reactionTarget || $[29] !== reactionsRow || $[30] !== touchPoint) {
+-      t5 = <ContextMenu visible={isPickerVisible} items={menuItems} onDismiss={close} position={layout.visualPosition} {...pickerAnchor} {...touchPoint} reactionTarget={reactionTarget} reactions={reactionsRow} messagePreview={messagePreview} />;
++    if ($[22] !== close || $[23] !== isPickerVisible || $[24] !== layout.visualPosition || $[25] !== menuItems || $[26] !== messagePreview || $[27] !== pickerAnchor || $[28] !== reactionTarget || $[29] !== reactionsRow || $[30] !== touchPoint || $[52] !== belowHeight) {
++      t5 = <ContextMenu visible={isPickerVisible} items={menuItems} onDismiss={close} position={layout.visualPosition} {...pickerAnchor} belowHeight={belowHeight} {...touchPoint} reactionTarget={reactionTarget} reactions={reactionsRow} messagePreview={messagePreview} />;
+       $[22] = close;
+       $[23] = isPickerVisible;
+       $[24] = layout.visualPosition;
+@@ -284,6 +314,7 @@ export function BubbleMenu(t0) {
+       $[28] = reactionTarget;
+       $[29] = reactionsRow;
+       $[30] = touchPoint;
++      $[52] = belowHeight;
+       $[31] = t5;
+     } else {
+       t5 = $[31];
+@@ -300,7 +331,7 @@ export function BubbleMenu(t0) {
+   const t8 = reactions.renderReactionIcon;
+   let pickerProps;
+   let t9;
+-  if ($[32] !== close || $[33] !== currentMessage || $[34] !== isPickerVisible || $[35] !== messagePreview || $[36] !== pickerAnchor || $[37] !== position || $[38] !== reactionTarget || $[39] !== reactions.pickerContainerStyle || $[40] !== reactions.pickerEmojiStyle || $[41] !== reactions.renderExpandedPicker || $[42] !== reactions.renderReactionIcon || $[43] !== reactions.renderReactionPicker || $[44] !== selectReaction || $[45] !== t4 || $[46] !== touchPoint) {
++  if ($[32] !== close || $[33] !== currentMessage || $[34] !== isPickerVisible || $[35] !== messagePreview || $[36] !== pickerAnchor || $[37] !== position || $[38] !== reactionTarget || $[39] !== reactions.pickerContainerStyle || $[40] !== reactions.pickerEmojiStyle || $[41] !== reactions.renderExpandedPicker || $[42] !== reactions.renderReactionIcon || $[43] !== reactions.renderReactionPicker || $[44] !== selectReaction || $[45] !== t4 || $[46] !== touchPoint || $[53] !== belowHeight) {
+     t9 = Symbol.for("react.early_return_sentinel");
+     bb0: {
+       pickerProps = {
+@@ -311,6 +342,7 @@ export function BubbleMenu(t0) {
+         onDismiss: close,
+         position,
+         ...pickerAnchor,
++        belowHeight,
+         ...touchPoint,
+         reactionTarget,
+         pickerContainerStyle: t5,
+@@ -339,6 +371,7 @@ export function BubbleMenu(t0) {
+     $[44] = selectReaction;
+     $[45] = t4;
+     $[46] = touchPoint;
++    $[53] = belowHeight;
+     $[47] = pickerProps;
+     $[48] = t9;
+   } else {
 diff --git a/lib/Bubble/PressableBubbleRow.d.ts b/lib/Bubble/PressableBubbleRow.d.ts
 index 0c33639af9e903c138bfb1c64c54be9e4aa618a4..0734691dedcdf8abbda036b2bc9b6d5875057d2d 100644
 --- a/lib/Bubble/PressableBubbleRow.d.ts
@@ -237,7 +369,7 @@ index c9959c244cadbb5fe610c21b260a771502e86950..1c117eb2b9d13ab8e495bcdb399839b5
    } else {
      t9 = $[17];
 diff --git a/lib/Bubble/index.js b/lib/Bubble/index.js
-index 9f03a68f3af5d53dde3d2ea26d16d148fa54aab8..d41318d70f1fa3a89affbbd8242b64db6bade89f 100644
+index 9f03a68f3af5d53dde3d2ea26d16d148fa54aab8..34a9d01731e05ee0bddc5d3ac0ea5dbe68f79188 100644
 --- a/lib/Bubble/index.js
 +++ b/lib/Bubble/index.js
 @@ -20,7 +20,7 @@ export * from './types';
@@ -245,7 +377,7 @@ index 9f03a68f3af5d53dde3d2ea26d16d148fa54aab8..d41318d70f1fa3a89affbbd8242b64db
   */
  export const Bubble = props => {
 -  const $ = _c(118);
-+  const $ = _c(122);
++  const $ = _c(123);
    const {
      currentMessage,
      position,
@@ -278,7 +410,7 @@ index 9f03a68f3af5d53dde3d2ea26d16d148fa54aab8..d41318d70f1fa3a89affbbd8242b64db
        $[84] = t22;
      } else {
        t22 = $[84];
-@@ -342,11 +346,22 @@ export const Bubble = props => {
+@@ -342,14 +346,26 @@ export const Bubble = props => {
      } else {
        t24 = $[95];
      }
@@ -296,16 +428,131 @@ index 9f03a68f3af5d53dde3d2ea26d16d148fa54aab8..d41318d70f1fa3a89affbbd8242b64db
      let t25;
 -    if ($[96] !== containerStyleList || $[97] !== reactionsBelow || $[98] !== t22 || $[99] !== t23 || $[100] !== t24) {
 -      t25 = <Animated.View style={containerStyleList}>{t22}{t23}{reactionsBelow}{t24}</Animated.View>;
-+    if ($[96] !== containerStyleList || $[97] !== t26 || $[98] !== t22 || $[99] !== t23 || $[100] !== t24) {
-+      t25 = <Animated.View style={containerStyleList}>{t22}{t23}{t26}{t24}</Animated.View>;
++    if ($[96] !== containerStyleList || $[97] !== t26 || $[98] !== t22 || $[99] !== t23 || $[100] !== t24 || $[122] !== menu.messageContainerRef) {
++      t25 = <Animated.View style={containerStyleList} ref={menu.messageContainerRef}>{t22}{t23}{t26}{t24}</Animated.View>;
        $[96] = containerStyleList;
 -      $[97] = reactionsBelow;
 +      $[97] = t26;
        $[98] = t22;
        $[99] = t23;
        $[100] = t24;
++      $[122] = menu.messageContainerRef;
+       $[101] = t25;
+     } else {
+       t25 = $[101];
+diff --git a/lib/Reactions/ReactionPicker.js b/lib/Reactions/ReactionPicker.js
+index 35ca1e21aad49f99713dd600f9975ccd445c1b42..debd25a334be16f546a4bcf712e72632d521e683 100644
+--- a/lib/Reactions/ReactionPicker.js
++++ b/lib/Reactions/ReactionPicker.js
+@@ -11,7 +11,7 @@ const NO_ITEMS = [];
+  * otherwise.
+  */
+ export const ReactionPicker = props => {
+-  const $ = _c(20);
++  const $ = _c(21);
+   const {
+     visible,
+     emojis,
+@@ -22,6 +22,7 @@ export const ReactionPicker = props => {
+     pageY,
+     bubbleWidth,
+     bubbleHeight,
++    belowHeight,
+     touchX,
+     touchY,
+     pickerContainerStyle,
+@@ -54,8 +55,8 @@ export const ReactionPicker = props => {
+   }
+   const reactions = t1;
+   let t2;
+-  if ($[7] !== bubbleHeight || $[8] !== bubbleWidth || $[9] !== messagePreview || $[10] !== onDismiss || $[11] !== pageX || $[12] !== pageY || $[13] !== position || $[14] !== reactionTarget || $[15] !== reactions || $[16] !== touchX || $[17] !== touchY || $[18] !== visible) {
+-    t2 = <ContextMenu visible={visible} items={NO_ITEMS} onDismiss={onDismiss} position={position} pageX={pageX} pageY={pageY} bubbleWidth={bubbleWidth} bubbleHeight={bubbleHeight} touchX={touchX} touchY={touchY} reactionTarget={reactionTarget} reactions={reactions} messagePreview={messagePreview} />;
++  if ($[7] !== bubbleHeight || $[8] !== bubbleWidth || $[9] !== messagePreview || $[10] !== onDismiss || $[11] !== pageX || $[12] !== pageY || $[13] !== position || $[14] !== reactionTarget || $[15] !== reactions || $[16] !== touchX || $[17] !== touchY || $[18] !== visible || $[20] !== belowHeight) {
++    t2 = <ContextMenu visible={visible} items={NO_ITEMS} onDismiss={onDismiss} position={position} pageX={pageX} pageY={pageY} bubbleWidth={bubbleWidth} bubbleHeight={bubbleHeight} belowHeight={belowHeight} touchX={touchX} touchY={touchY} reactionTarget={reactionTarget} reactions={reactions} messagePreview={messagePreview} />;
+     $[7] = bubbleHeight;
+     $[8] = bubbleWidth;
+     $[9] = messagePreview;
+@@ -68,6 +69,7 @@ export const ReactionPicker = props => {
+     $[16] = touchX;
+     $[17] = touchY;
+     $[18] = visible;
++    $[20] = belowHeight;
+     $[19] = t2;
+   } else {
+     t2 = $[19];
+diff --git a/lib/Reactions/types.d.ts b/lib/Reactions/types.d.ts
+index 1cac3e600a6a13ffcfb93f460c038b958829142e..58da0d64f19d40a2189f44e275f6d84faa4575b8 100644
+--- a/lib/Reactions/types.d.ts
++++ b/lib/Reactions/types.d.ts
+@@ -76,6 +76,8 @@ export interface ReactionPickerProps<TMessage extends IMessage> {
+     bubbleWidth?: number;
+     /** Measured height of the bubble container */
+     bubbleHeight?: number;
++    /** How far the message goes on under its bubble; pass it to `ContextMenu` so the bar opens clear of it. */
++    belowHeight?: number;
+     /** Where the finger was, in window coordinates; the bar opens beside it. */
+     touchX?: number;
+     touchY?: number;
+diff --git a/lib/components/ContextMenu/index.js b/lib/components/ContextMenu/index.js
+index b5e2acbac722deff06a1d39e3bc659cd90e3aa3a..ba77f6cdb956edaf85f9251335be9a5a3d1ddff1 100644
+--- a/lib/components/ContextMenu/index.js
++++ b/lib/components/ContextMenu/index.js
+@@ -45,6 +45,7 @@ export const ContextMenu = t0 => {
+     pageY: t2,
+     bubbleWidth: t3,
+     bubbleHeight: t4,
++    belowHeight = 0,
+     touchX,
+     touchY,
+     reactions,
+@@ -97,6 +98,7 @@ export const ContextMenu = t0 => {
+     pageY,
+     bubbleWidth,
+     bubbleHeight,
++    belowHeight,
+     touchX: touchX ?? pageX + bubbleWidth / 2,
+     touchY: touchY ?? pageY + bubbleHeight / 2
+   };
+@@ -225,6 +227,7 @@ export const ContextMenu = t0 => {
+     pageY,
+     bubbleWidth,
+     bubbleHeight,
++    belowHeight,
+     screenWidth,
+     screenHeight,
+     insets,
+diff --git a/lib/components/ContextMenu/placement.d.ts b/lib/components/ContextMenu/placement.d.ts
+index 48d4dec41931d6dd0d43caa013097f5a64e25346..36a7844c6cbb4ff24013b677ee286169786aa115 100644
+--- a/lib/components/ContextMenu/placement.d.ts
++++ b/lib/components/ContextMenu/placement.d.ts
+@@ -6,6 +6,7 @@ export interface MenuAnchor {
+     pageY: number;
+     bubbleWidth: number;
+     bubbleHeight: number;
++    belowHeight: number;
+     touchX: number;
+     touchY: number;
+ }
+@@ -20,6 +21,8 @@ export interface MenuPlacementInput {
+     pageY: number;
+     bubbleWidth: number;
+     bubbleHeight: number;
++    /** How far the message goes on under its bubble, 0 when it ends with it. */
++    belowHeight: number;
+     screenWidth: number;
+     screenHeight: number;
+     insets: {
+@@ -34,7 +37,7 @@ export interface MenuPlacementInput {
+     /** The picked reaction's pill, relative to the bubble, once it is known. */
+     reactionTarget?: ReactionTarget;
+ }
+-export declare const placeMenu: ({ openAnchor, pageX, pageY, bubbleWidth, bubbleHeight, screenWidth, screenHeight, insets, isRTL, hasReactions, barWidth, rowCount, menuWidth, reactionTarget, }: MenuPlacementInput) => {
++export declare const placeMenu: ({ openAnchor, pageX, pageY, bubbleWidth, bubbleHeight, belowHeight, screenWidth, screenHeight, insets, isRTL, hasReactions, barWidth, rowCount, menuWidth, reactionTarget, }: MenuPlacementInput) => {
+     hasMenu: boolean;
+     containerLeft: number;
+     containerWidth: number;
 diff --git a/lib/components/ContextMenu/placement.js b/lib/components/ContextMenu/placement.js
-index 49371d0e20d7c900ef28624d9cba6dd753d41a3e..e08b70626663424186b7b4c3bc416c6bbc01ab83 100644
+index 49371d0e20d7c900ef28624d9cba6dd753d41a3e..334a8a0c2ca118bc4d6fddc62725ab77d9fe36ef 100644
 --- a/lib/components/ContextMenu/placement.js
 +++ b/lib/components/ContextMenu/placement.js
 @@ -1,4 +1,4 @@
@@ -314,7 +561,7 @@ index 49371d0e20d7c900ef28624d9cba6dd753d41a3e..e08b70626663424186b7b4c3bc416c6b
  
  /** Where the pressed message is, and where the finger was, in window coordinates. */
  
-@@ -39,6 +39,49 @@ const placeTop = (box, touchAt, messageTop, messageHeight) => {
+@@ -39,12 +39,56 @@ const placeTop = (box, touchAt, messageTop, messageHeight) => {
    }
    return top;
  };
@@ -364,7 +611,14 @@ index 49371d0e20d7c900ef28624d9cba6dd753d41a3e..e08b70626663424186b7b4c3bc416c6b
  export const placeMenu = ({
    openAnchor,
    pageX,
-@@ -71,26 +114,31 @@ export const placeMenu = ({
+   pageY,
+   bubbleWidth,
+   bubbleHeight,
++  belowHeight,
+   screenWidth,
+   screenHeight,
+   insets,
+@@ -71,26 +115,32 @@ export const placeMenu = ({
      containerWidth,
      containerHeight,
      hasReactions,
@@ -376,13 +630,14 @@ index 49371d0e20d7c900ef28624d9cba6dd753d41a3e..e08b70626663424186b7b4c3bc416c6b
 +    cardMaxBottom: screenHeight - insets.bottom - BOTTOM_CLEARANCE
    };
 -  const containerTop = placeTop(box, openAnchor.touchY, openAnchor.pageY, openAnchor.bubbleHeight);
-+  const opened = placeBlocks(box, openAnchor.touchY, openAnchor.pageY, openAnchor.bubbleHeight);
++  // The lit message is the bubble and what it draws under it, so neither block covers its reactions.
++  const opened = placeBlocks(box, openAnchor.touchY, openAnchor.pageY, openAnchor.bubbleHeight + openAnchor.belowHeight);
 +  const containerTop = opened.top;
  
    // How far the message has moved since the overlay opened, kept on screen.
    const movedBy = pageY - openAnchor.pageY;
 -  const followDy = movedBy === 0 ? 0 : placeTop(box, openAnchor.touchY + movedBy, pageY, bubbleHeight) - containerTop;
-+  const followed = movedBy === 0 ? opened : placeBlocks(box, openAnchor.touchY + movedBy, pageY, bubbleHeight);
++  const followed = movedBy === 0 ? opened : placeBlocks(box, openAnchor.touchY + movedBy, pageY, bubbleHeight + belowHeight);
 +  const followDy = followed.top - containerTop;
  
    // The bar keeps to the container's far side, the card to its near side.
@@ -401,6 +656,22 @@ index 49371d0e20d7c900ef28624d9cba6dd753d41a3e..e08b70626663424186b7b4c3bc416c6b
  
    // The reaction is applied first and the emoji flies to its pill under the
    // message at its live position: a first reaction grows the bubble, so the target follows it.
+diff --git a/lib/components/ContextMenu/types.d.ts b/lib/components/ContextMenu/types.d.ts
+index bc2cdecfd8defb17d82e761a998580ec9c354250..0e2dfc57b58dde467a64e394f08ab3aed4f9e5df 100644
+--- a/lib/components/ContextMenu/types.d.ts
++++ b/lib/components/ContextMenu/types.d.ts
+@@ -36,6 +36,11 @@ export interface ContextMenuProps {
+     pageY?: number;
+     bubbleWidth?: number;
+     bubbleHeight?: number;
++    /**
++     * How far the message goes on under its bubble, such as a custom reactions display, so the
++     * menu opens clear of it.
++     */
++    belowHeight?: number;
+     /**
+      * Where the finger was, in window coordinates. The menu opens beside it; without it
+      * the menu opens beside the bubble's middle.
 diff --git a/lib/components/TouchableOpacity.js b/lib/components/TouchableOpacity.js
 index 3a7740d0b35eef1d7ace7118c98eedb85cd886b4..1ccddf7b037f7d611aead5749d7c9a69837f3db4 100644
 --- a/lib/components/TouchableOpacity.js

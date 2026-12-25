@@ -71,6 +71,14 @@ describe("the member's reactions that were not sent", () => {
     ])
   })
 
+  // phon#25: the server refuses a try on a deleted message too, so its pill could only fail again.
+  it('shows no pill for one on a message marked as deleted', () => {
+    const gone = { at: '2026-12-01T09:05:00.000Z', by: 'person-2' }
+    const rows = toChatMessages([{ ...message([]), deleted: gone }], ME)
+    const [shown] = withUnsentReactions(rows, [reaction()], ME.personId)
+    assert.deepEqual(shown?.reactions, [])
+  })
+
   it("settles a reaction once the server's set agrees with it, whichever way it went", () => {
     const mine = [message([{ emoji: '👍', personIds: ['person-1'] }])]
     const none = [message([])]
