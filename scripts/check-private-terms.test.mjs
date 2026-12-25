@@ -502,8 +502,12 @@ describe('pnpm check:private', () => {
         'The server on 127.0.0.1:3000 listens on 0.0.0.0, and 240.0.0.0/4 is reserved.',
         'Mozilla/5.0 Chrome/141.0.0.0 Safari/537.36',
         'Version 1.2.3.4.5 and 1.2.3, and 300.1.1.1.',
+        'Version 1.2.3.4.5.6, and 1.2.3.4.70000.',
         'Versions v10.0.0.1.2, v1.10.0.0.1, V1.2.3.4, v1.10.0.0.1-beta and 10.0.0.1.2.',
-        'See https://www.rfc-editor.org/rfc/rfc5246#section-7.4.1.2 and section 7.4.1.2, or OpenID Connect Core 3.1.3.7.',
+        'A version of five numbers written with a "v", as in v100.64.0.7.443.',
+        'See https://www.rfc-editor.org/rfc/rfc5246#section-7.4.1.2 and section 7.4.1.2.1, or OpenID Connect Core 3.1.3.7.',
+        'tcp4  0  0  192.0.2.10.52311  198.51.100.7.443  ESTABLISHED, and ::ffff:192.0.2.10.443.',
+        'Hosts web-1.192.0.2.10, web_1.192.0.2.10.443, web.1.192.0.2.10 and "up\\n1.192.0.2.10".',
         'The preview on https://192.0.2.10.nip.io, and "up\\n192.0.2.10".',
         'Hosts 2001:db8::7, [2001:DB8:0:1::2]:443 and 2001:db8:1:2:3:4:5:6, in 2001:db8::/32.',
         'The server on http://[::1]:3000 listens on ::, and ::ffff:127.0.0.1 and fe80::1%lo0 are loopback.',
@@ -576,6 +580,30 @@ describe('pnpm check:private', () => {
         ['', '', 'ffff', IPV4].join(':'),
       ]
       expect(await named(cases, HOLDS_IPV6)).toEqual(all(cases, true))
+    })
+
+    it('fails an address with its port after a dot, as macOS netstat prints it, beside an allowed one or a name too', async () => {
+      const cases = [
+        `tcp4  0  0  ${IPV4}.52311  192.0.2.10.443  ESTABLISHED`,
+        `tcp4  0  0  192.0.2.10.52311  ${IPV4}.443  ESTABLISHED`,
+        `udp4  0  0  ${IPV4}.53  *.*`,
+        `IP ${IPV4}.65535 > 192.0.2.10.443: Flags [S]`,
+        `Version ${[1, 2, 3, 4, 6].join('.')}, with no "v"`,
+        `Version ${[10, 0, 0, 1, 3].join('.')}, with no "v"`,
+        `host-${IPV4}.443`,
+        `host-${IPV4}.80`,
+        `web-1.${IPV4}.80`,
+        `web.1.${IPV4}`,
+        `node1.${IPV4}.80`,
+        `up\\n${IPV4}.443\\n`,
+        `${encodeURIComponent('\\\\')}v2.${IPV4}`,
+        `${IPV4}.443_old`,
+        `::ffff:${IPV4}.443`,
+      ]
+      expect(await named(cases, HOLDS_IPV4)).toEqual(all(cases, true))
+      await rm(dir, { recursive: true, force: true })
+      const ipv6 = [`tcp6  0  0  ${IPV6}.52311  2001:db8::7.443`, `::ffff:${IPV4}.443`]
+      expect(await named(ipv6, HOLDS_IPV6)).toEqual(all(ipv6, true))
     })
 
     it('fails an address in a percent-encoded URL, and one beside a colour code, and passes an allowed one there', async () => {
