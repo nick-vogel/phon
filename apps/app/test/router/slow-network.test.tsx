@@ -99,6 +99,30 @@ test('phon#100: a list that loaded stays through a reload that fails under a cha
   expect(screen.queryByText(LIST_FAILED)).toBeNull()
 })
 
+test('phon#100: a pull that fails says so above the list, until a load lands', async () => {
+  await saveSession('test-session')
+  await markUrgentSetupSeen()
+  answerServer('GET', NOTICE_PATH, { status: 200, body: { seen: true } })
+  answerServer('GET', '/me', { status: 200, body: MEMBER })
+  answerServer('GET', '/channels', { status: 200, body: CHANNELS })
+  await startApp({ initialUrl: '/' })
+  await screen.findByRole('button', { name: /^Welcome/ })
+  const pull = () => {
+    const [list] = screen.container.queryAll((element) => element.type === 'RCTScrollView')
+    return act(async () => list?.props.refreshControl.props.onRefresh())
+  }
+
+  answerServer('GET', '/channels', failure)
+  await pull()
+
+  expect(screen.getByText(LIST_FAILED)).toBeOnTheScreen()
+  expect(screen.getByRole('button', { name: /^Welcome/ })).toBeOnTheScreen()
+  answerServer('GET', '/channels', { status: 200, body: CHANNELS })
+  await pull()
+  expect(screen.queryByText(LIST_FAILED)).toBeNull()
+  expect(screen.getByRole('button', { name: /^Welcome/ })).toBeOnTheScreen()
+})
+
 test('phon#100: a list that never loaded still shows its error', async () => {
   await saveSession('test-session')
   await markUrgentSetupSeen()
