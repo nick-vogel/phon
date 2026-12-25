@@ -114,8 +114,21 @@ const terms = (listExists ? readFileSync(termsFile, 'utf8') : '')
     }
   })
 
-// A string escape, such as a written \n, whose letter is no part of the text after it.
-const stringEscape = /\\(?:x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|[abefnrtv0])/g
+// A string escape, such as a written \n, or a colour code after a written escape character, whose letters are no part
+// of the text after it.
+const stringEscape =
+  /\\(?:(?:x1[bB]|u001[bB]|033|e)\[[0-9;]*m|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|[abefnrtv0])/g
+const withoutEscapes = (text) => text.replace(stringEscape, ' ')
+// The text with its percent-encoded ASCII characters read, as a URL inside another URL's query holds them
+// (`http%3A%2F%2F<ip>%3A8081`), and those of a URL encoded twice.
+const percentDecoded = (text) => {
+  let decoded = text
+  for (let pass = 0; pass < 3; pass++)
+    decoded = decoded.replace(/%([0-7][0-9A-Fa-f])/g, (_, code) =>
+      String.fromCharCode(Number.parseInt(code, 16)),
+    )
+  return decoded
+}
 
 // A dotted quad is exactly four numbers in a row within a run of dotted labels, so a fifth number on either side makes
 // it a longer dotted number, and a label holding a letter is a name beside it, as in `node1.<ip>.nip.io`. A number at
@@ -171,7 +184,7 @@ const allowedIPv4 = ([a, b, c, d]) =>
   (a === 0 && b === 0 && c === 0 && d === 0)
 const holdsIPv4 = (text) => {
   // Read as it is too, since a backslash can part a Windows path, as in `\\v2.<ip>\share`.
-  for (const each of new Set([text, text.replace(stringEscape, ' ')]))
+  for (const each of new Set([text, withoutEscapes(text), withoutEscapes(percentDecoded(text))]))
     for (const quad of dottedQuads(each))
       if (quad.every((octet) => octet <= 255) && !allowedIPv4(quad)) return true
   return false
@@ -217,8 +230,8 @@ const namesNoMachine = (address) => {
   return allowedIPv4([high >> 8, high & 255, low >> 8, low & 255])
 }
 const holdsIPv6 = (text) => {
-  if (!/::|(?::[0-9A-Fa-f]+){7}/.test(text)) return false
-  const plain = text.replace(stringEscape, ' ')
+  const plain = withoutEscapes(percentDecoded(text))
+  if (!/::|(?::[0-9A-Fa-f]+){7}/.test(plain)) return false
   for (const { 0: run, index } of plain.matchAll(colonRun)) {
     const end = index + run.length
     const addresses = ipv6Readings(run, plain[index - 1] ?? '', plain.slice(end, end + 2)).map(

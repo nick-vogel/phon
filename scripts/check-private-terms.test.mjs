@@ -578,6 +578,20 @@ describe('pnpm check:private', () => {
       expect(await named(cases, HOLDS_IPV6)).toEqual(all(cases, true))
     })
 
+    it('fails an address in a percent-encoded URL, and one beside a colour code, and passes an allowed one there', async () => {
+      const metro = (host) => `phon://?__expo_url=${encodeURIComponent(`http://${host}:8081`)}`
+      const link = (host) => `https://example.com/?next=${encodeURIComponent(metro(host))}`
+      const coloured = (host) => `"\\u001b[32m${host}\\u001b[0m"`
+      const forms = [metro, link, coloured, (host) => `mailto:a@example.com?body=On%20${host}`]
+      const ipv4 = forms.map((form) => form(IPV4))
+      expect(await named(ipv4, HOLDS_IPV4)).toEqual(all(ipv4, true))
+      await rm(dir, { recursive: true, force: true })
+      const ipv6 = forms.map((form) => form(IPV6)).concat(metro(`[${IPV6}]`))
+      expect(await named(ipv6, HOLDS_IPV6)).toEqual(all(ipv6, true))
+      const allowed = forms.flatMap((form) => ['192.0.2.10', '127.0.0.1', '2001:db8::7'].map(form))
+      expect(check(['--stdin'], { input: allowed.join('\n') }).stderr).toBe('')
+    })
+
     it('fails a file whose name holds an address, and does not print the name in any finding', async () => {
       const first = await scratch()
       await commit(`${IPV4}.md`, `Example Fellowship on ${IPV4}\n`)
