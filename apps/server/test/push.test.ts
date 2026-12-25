@@ -292,8 +292,8 @@ describe('registering a device', () => {
     ['a token Expo did not issue', JSON.stringify({ token: 'apns-device-token' })],
     ['an empty Expo token', JSON.stringify({ token: 'ExponentPushToken[]' })],
     [
-      'an Expo token far longer than any Expo issues',
-      JSON.stringify({ token: `ExponentPushToken[${'x'.repeat(300)}]` }),
+      'an Expo token of 257 characters',
+      JSON.stringify({ token: `ExponentPushToken[${'x'.repeat(238)}]` }),
     ],
   ])('refuses %s with 400', async (_label, body) => {
     const { churchId } = await seedChurch({ people: [cy], channels: [] })
@@ -305,6 +305,13 @@ describe('registering a device', () => {
     })
 
     expect(response.status).toBe(400)
+  })
+
+  it('takes an Expo token of 256 characters', async () => {
+    const { churchId } = await seedChurch({ people: [cy], channels: [] })
+    const longest = `ExponentPushToken[${'x'.repeat(237)}]`
+
+    expect((await registerDevice(churchId, 'cy', longest)).status).toBe(204)
   })
 
   it("answers 404 for a person the church's directory does not know", async () => {
@@ -365,6 +372,85 @@ describe('the devices of one person', () => {
     ).toEqual(tokens.slice(2))
     const listed = await env.CHURCH_REGISTRY.getByName(REGISTRY_NAME).ownedBy(churchId, tokens)
     expect(listed).toEqual(tokens.slice(2))
+  })
+})
+
+// phon#88: a phone that has just registered keeps its pushes, whatever overlaps with it.
+describe('a registration that overlaps another', () => {
+  it('drops an older device, never the one registering, when all were registered in one millisecond', async () => {
+    const { churchId } = await seedChurch({ people: [ana, ben, cy], channels: [staff] })
+    const handedDown = tokenOf('handed-down')
+    const others = Array.from({ length: 10 }, (_, i) => tokenOf(`cy-${i}`))
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-06T15:00:00.000Z') })
+    try {
+      expect((await registerDevice(churchId, 'ben', handedDown)).status).toBe(204)
+      for (const token of [...others, handedDown]) {
+        expect((await registerDevice(churchId, 'cy', token)).status).toBe(204)
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+
+    const listed = await env.CHURCH_REGISTRY.getByName(REGISTRY_NAME).ownedBy(churchId, [
+      handedDown,
+      ...others,
+    ])
+    expect(listed).toEqual([handedDown, ...others.slice(1)])
+  })
+
+  it("keeps a phone with the person it was handed to when the last person's release arrives after their claim", async () => {
+    const expo = fakeExpoPush()
+    const church = { people: [ana, ben, cy], channels: [staff] }
+    const { churchId } = await seedChurch(church)
+    const elsewhere = (await seedChurch(church)).churchId
+    const registry = env.CHURCH_REGISTRY.getByName(REGISTRY_NAME)
+    const handedDown = tokenOf('handed-down')
+    /** Cy registers ten newer devices, and `meanwhile` runs before the release of the oldest. */
+    const dropWhile = async (batch: string, meanwhile: () => Promise<void>) => {
+      expect((await registerDevice(churchId, 'cy', handedDown)).status).toBe(204)
+      const calls: string[] = []
+      const counted =
+        (name: 'claimDevice' | 'restoreDevices') =>
+        async (...args: never[]) => {
+          calls.push(name)
+          return Reflect.apply(Reflect.get(registry, name), registry, args)
+        }
+      const held = envWithRegistry(
+        passThrough(registry, {
+          claimDevice: counted('claimDevice'),
+          restoreDevices: counted('restoreDevices'),
+          releaseDevices: async (tokens: string[], church: string) => {
+            calls.push('releaseDevices')
+            await meanwhile()
+            return registry.releaseDevices(tokens, church)
+          },
+        }),
+      )
+      for (let i = 0; i < 9; i += 1) {
+        expect((await registerDevice(churchId, 'cy', tokenOf(`${batch}-${i}`))).status).toBe(204)
+      }
+      const last = await registerDeviceWith(held, churchId, 'cy', tokenOf(`${batch}-last`))
+      expect(last.status).toBe(204)
+      // The registry call limit of docs/adr/0001-one-church-registry.md.
+      expect(calls.length).toBeLessThanOrEqual(3)
+      expect(calls).toContain('releaseDevices')
+    }
+
+    await dropWhile('first', async () => {
+      expect((await registerDevice(churchId, 'ben', handedDown)).status).toBe(204)
+    })
+    const message = await postMessage(churchId, 'ana', 'staff', 'Budget meeting at noon')
+    const marker = await postMessage(churchId, 'ana', 'staff', 'Marker')
+    const pushed = await expo.pushesFor(message.id, { after: marker.id })
+    expect(pushed.map((push) => push.to)).toContain(handedDown)
+
+    // Handed to Ben again, who then signs in to another church on it: the phone is that church's.
+    await dropWhile('second', async () => {
+      expect((await registerDevice(churchId, 'ben', handedDown)).status).toBe(204)
+      expect((await registerDevice(elsewhere, 'ben', handedDown)).status).toBe(204)
+    })
+    expect(await registry.ownedBy(churchId, [handedDown])).toEqual([])
+    expect(await registry.ownedBy(elsewhere, [handedDown])).toEqual([handedDown])
   })
 })
 

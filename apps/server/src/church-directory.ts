@@ -690,10 +690,11 @@ export class ChurchDirectory extends DurableObject<Env> {
     }
     const sql = this.ctx.storage.sql
     return this.ctx.storage.transactionSync(() => {
+      // Deleted first, so the token's row gets the newest rowid, which breaks a tie between rows
+      // registered in one millisecond.
+      sql.exec('DELETE FROM devices WHERE church_id = ? AND token = ?', identity.churchId, token)
       sql.exec(
-        `INSERT INTO devices (church_id, token, person_id, registered_at) VALUES (?, ?, ?, ?)
-         ON CONFLICT (church_id, token) DO UPDATE
-           SET person_id = excluded.person_id, registered_at = excluded.registered_at`,
+        'INSERT INTO devices (church_id, token, person_id, registered_at) VALUES (?, ?, ?, ?)',
         identity.churchId,
         token,
         identity.personId,
@@ -718,6 +719,19 @@ export class ChurchDirectory extends DurableObject<Env> {
       }
       return { dropped }
     })
+  }
+
+  /** The tokens of `tokens` that a person of the church has registered now. */
+  registeredAmong(churchId: string, tokens: string[]): string[] {
+    return this.ctx.storage.sql
+      .exec<{ token: string }>(
+        `SELECT token FROM devices
+         WHERE church_id = ? AND token IN (SELECT value FROM json_each(?))`,
+        churchId,
+        JSON.stringify(tokens),
+      )
+      .toArray()
+      .map((row) => row.token)
   }
 
   /**

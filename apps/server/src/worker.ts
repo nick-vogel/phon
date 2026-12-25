@@ -630,8 +630,9 @@ function imageRefused(refusal: ImageRefusal): Response {
  *
  * The directory refuses the write when the session that authenticated the request has ended since,
  * and keeps a person's newest devices only (`MAX_DEVICES_PER_PERSON`). The tokens it drops are
- * taken off the registry's list for the church after the claim; a failure there is logged, since a
- * church pushes to no token it holds no row for.
+ * taken off the registry's list for the church after the claim, and one that someone of the church
+ * registered in the meantime is listed again. A failure there is logged, since a church pushes to
+ * no token it holds no row for.
  */
 async function registerDevice(env: Env, identity: Identity, token: string): Promise<Response> {
   const directory = env.CHURCH_DIRECTORY.getByName(identity.churchId)
@@ -643,6 +644,10 @@ async function registerDevice(env: Env, identity: Identity, token: string): Prom
   if (registered.dropped.length > 0) {
     try {
       await registry.releaseDevices(registered.dropped, identity.churchId)
+      // Someone of the church may have registered a dropped token before the release, which then
+      // took their claim too. Their row says so, and the claim goes back.
+      const held = await directory.registeredAmong(identity.churchId, registered.dropped)
+      if (held.length > 0) await registry.restoreDevices(held, identity.churchId)
     } catch (error) {
       console.error(
         `Taking ${registered.dropped.length} dropped devices of ${identity.churchId} off the registry failed`,
