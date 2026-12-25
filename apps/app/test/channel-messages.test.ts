@@ -171,6 +171,20 @@ describe('the marks line on a message', () => {
   })
 })
 
+describe('the reactions on a message', () => {
+  const reactions = [{ emoji: '👍', personIds: ['cy'] }]
+
+  // phon#25: the server refuses a reaction to a deleted message, which only an admin still sees.
+  it('shows none on a message an admin sees marked as deleted', () => {
+    const [shown] = toChatMessages(
+      [message('m1', 'ben', { deleted, reactions })],
+      signedIn('ana', true),
+    )
+    assert.equal(shown?.deleted, true)
+    assert.deepEqual(shown?.reactions, [])
+  })
+})
+
 describe("the author's name on a message", () => {
   const me = { ...signedIn('cy', false), name: 'Cy Doe' }
   const names = new Map([

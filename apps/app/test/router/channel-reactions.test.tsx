@@ -260,3 +260,37 @@ test('a long press on a reaction pill, or its screen-reader action, opens a shee
   expect(screen.getByRole('button', { name: '❤️, 1 person' })).toBeTruthy()
   expect(screen.queryByLabelText('Who reacted')).toBeNull()
 })
+
+// phon#25: an admin's screen keeps a deleted message, marked, where a member's takes it out.
+test('an open who-reacted sheet closes when its message is marked deleted', async () => {
+  const reacted: Message = {
+    ...message('message-1', 'person-2', 'Who is bringing the coffee?', 1),
+    reactions: [{ emoji: '👍', personIds: ['person-3'] }],
+  }
+  const history: ChannelHistory = {
+    messages: [reacted],
+    authors: [{ personId: 'person-2', name: 'Bea Example', avatar: null }],
+  }
+  const socket = installChannelSocket()
+  await saveSession('test-session')
+  await markUrgentSetupSeen()
+  answerServer('GET', '/me/oversight-notice', { status: 200, body: { seen: true } })
+  answerServer('GET', '/me', { status: 200, body: ADMIN })
+  answerServer('GET', '/channels', { status: 200, body: CHANNELS })
+  answerServer('GET', '/channels/channel-1/messages', { status: 200, body: history })
+  answerServer('GET', '/channels/channel-1/people', { status: 200, body: PEOPLE })
+  await startApp({ initialUrl: '/' })
+  await fireEvent.press(await screen.findByText('Welcome'))
+  await screen.findByRole('button', { name: 'Send' })
+  await layOutChat()
+  await fireEvent(screen.getByRole('button', { name: '👍, 1 person' }), 'longPress')
+  expect(screen.getByLabelText('Who reacted')).toBeTruthy()
+
+  await socket.deliver({
+    type: 'updated',
+    message: { ...reacted, deleted: { at: '2026-12-01T09:05:00.000Z', by: 'person-2' } },
+  })
+
+  expect(screen.getByText('Deleted', { includeHiddenElements: true })).toBeTruthy()
+  expect(screen.queryByLabelText('Who reacted')).toBeNull()
+})

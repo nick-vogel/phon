@@ -449,7 +449,8 @@ function grouped(a: Message | undefined, b: Message | undefined): boolean {
  * Until then the bubble shows the caption, or "Image" when it has none. Each message carries its
  * author's photo: the member's own from `/me`, anyone else's from `avatars`, by person ID, which
  * the history reads fill. An author none of them named, or one sent with no photo, as a minor is,
- * carries null and shows initials.
+ * carries null and shows initials. A deleted message, which the server sends to admins only, carries
+ * no reactions, since the server refuses one to it.
  */
 export function toChatMessages(
   messages: readonly Message[],
@@ -480,10 +481,10 @@ export function toChatMessages(
         pinned: message.pinned !== undefined,
         mentionsMe: message.authorId !== me.personId && message.mentions.includes(me.personId),
         avatar: own ? (me.avatar ?? null) : (avatars.get(message.authorId) ?? null),
-        reactions: message.reactions.map(({ emoji, personIds }) => ({
-          emoji,
-          userIds: personIds,
-        })),
+        reactions:
+          message.deleted === undefined
+            ? message.reactions.map(({ emoji, personIds }) => ({ emoji, userIds: personIds }))
+            : [],
       }
       const image = message.image === null ? undefined : localImages.get(message.image.id)
       if (image !== undefined) chatMessage.image = image

@@ -799,11 +799,14 @@ export default function ChannelScreen() {
     setReactorsOf(String(message._id))
   }, [])
   // The sheet lists the message's reactions as the screen holds them now, so a `reactions` frame
-  // that arrives while it is open changes it. It closes when the message goes or has no reactions.
+  // that arrives while it is open changes it. It closes when the message goes, is marked deleted
+  // (which only an admin still sees), or has no reactions.
   const reactors = useMemo(() => {
     if (reactorsOf === null || me === null) return null
     const shown = messages.find((candidate) => candidate.id === reactorsOf)
-    if (shown === undefined || shown.reactions.length === 0) return null
+    if (shown === undefined || shown.deleted !== undefined || shown.reactions.length === 0) {
+      return null
+    }
     return reactorNames(shown.reactions, me, names)
   }, [reactorsOf, me, messages, names])
   // A sheet closed that way is closed for good: a later reaction to the message does not reopen it.
