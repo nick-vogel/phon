@@ -45,6 +45,18 @@ afterEach(() => {
   ;(reanimated as { measure: unknown }).measure = measure
 })
 
+// Reanimated's mock ends every timed animation the moment it starts. Until the test ends, this
+// stops each new one on its first frame instead, where the value has not left its start yet, so a
+// test sees what a phone draws as a glide begins. The mock's `set` calls a function with the
+// value it holds.
+const withTiming = reanimated.withTiming
+function stopGlidesOnTheirFirstFrame(): void {
+  ;(reanimated as { withTiming: unknown }).withTiming = () => (current: number) => current
+}
+afterEach(() => {
+  ;(reanimated as { withTiming: unknown }).withTiming = withTiming
+})
+
 // Reanimated's mock (4.7.1) works an animated style out once, at render, so a shared value set
 // after the render never reaches the view; a phone's UI thread applies it at once. This style works
 // itself out each time it is read, so a test sees the popup's glide after the message.
@@ -98,7 +110,7 @@ function placedFrame(element: HostElement): { top: number; height: number } {
     const isPlaced = typeof style?.left === 'number' && style.right === undefined
     if (isPlaced && typeof style.top === 'number') {
       const height = typeof style.height === 'number' ? style.height : 0
-      return { top: style.top + movedBy(current.parent), height }
+      return { top: style.top + movedBy(current), height }
     }
     current = current.parent
   }
@@ -106,20 +118,24 @@ function placedFrame(element: HostElement): { top: number; height: number } {
 }
 
 function movedBy(layer: HostElement | null): number {
-  if (layer === null) return 0
+  return layer === null ? 0 : ownGlide(layer) + movedBy(layer.parent)
+}
+
+/** The `translateY` of one layer. */
+function ownGlide(layer: HostElement): number {
   const { transform } = StyleSheet.flatten(layer.props.style) ?? {}
   const steps: object[] = Array.isArray(transform) ? transform : []
-  const own = steps.reduce<number>(
+  return steps.reduce<number>(
     (sum, step) =>
       'translateY' in step && typeof step.translateY === 'number' ? sum + step.translateY : sum,
     0,
   )
-  return own + movedBy(layer.parent)
 }
 
 /**
  * Where the overlay draws `element`, in window points: the `left` and `top` of each view it places
- * around the element, added up, and the innermost one's width. Null for an element in the list.
+ * around the element, added up, with any glide of those views, and the innermost one's width. Null
+ * for an element in the list.
  */
 function whereTheOverlayDraws(
   element: HostElement,
@@ -131,10 +147,18 @@ function whereTheOverlayDraws(
     const style = StyleSheet.flatten(view.props.style)
     if (typeof style?.left !== 'number' || typeof style.top !== 'number') continue
     left += style.left
-    top += style.top
+    top += style.top + ownGlide(view)
     width ??= style.width
   }
   return null
+}
+
+/** Where the overlay draws the lifted copy of the message that reads `text`, in window points. */
+function liftedMessageTop(text: string): number | undefined {
+  return screen
+    .getAllByText(text, { includeHiddenElements: true })
+    .map((copy) => whereTheOverlayDraws(copy))
+    .find((frame) => frame !== null)?.top
 }
 
 // The overlay used to put its top at the finger and the bar 54 points under that, so on a
@@ -243,4 +267,71 @@ test('the lifted message shows its reaction pills under it, and the menu opens c
     .filter((frame) => frame !== null)
   expect(lifted).toEqual([{ left: bubble.pageX, top: bubble.pageY + bubble.height, width: 340 }])
   expect(menuTop).toBeGreaterThanOrEqual(message.pageY + message.height)
+})
+
+// Opened with no room above the message, the card is stacked under the bar. Once the message drops
+// there is room above it, so the card's distance from the bar changes while the popup glides. The
+// glide has to start from where the card was drawn (phon#38).
+test('when the message moves while the menu is open, the menu card does not jump before it glides', async () => {
+  await openChannelShowing(textFromGrace('This is a short message'))
+  await screen.findByText('This is a short message')
+  const opened = { pageX: 205, pageY: 60, width: 188, height: 30 }
+  measureTheBubbleAs(opened)
+  await longPressTheBubble({ absoluteX: 299, absoluteY: 75 })
+  const cardTop = placedTop(await screen.findByRole('button', { name: 'Report' }))
+
+  stopGlidesOnTheirFirstFrame()
+  measureTheBubbleAs({ ...opened, pageY: opened.pageY + 300 })
+  await act(async () => {
+    DeviceEventEmitter.emit('keyboardDidHide', null)
+  })
+
+  expect(placedTop(screen.getByRole('button', { name: 'Report' }))).toBe(cardTop)
+})
+
+// The lifted message used to be at its new place at once, in the way of the card still gliding
+// there. The two set off together, so the card stays clear of the message all the way (phon#38).
+test('when the message moves while the menu is open, the lifted message glides with the card', async () => {
+  await openChannelShowing(textFromGrace('This is a short message'))
+  await screen.findByText('This is a short message')
+  const opened = { pageX: 205, pageY: 60, width: 188, height: 30 }
+  measureTheBubbleAs(opened)
+  await longPressTheBubble({ absoluteX: 299, absoluteY: 75 })
+  await screen.findByRole('button', { name: 'Report' })
+  const moved = { ...opened, pageY: opened.pageY + 300 }
+  measureTheBubbleAs(moved)
+
+  stopGlidesOnTheirFirstFrame()
+  await act(async () => {
+    DeviceEventEmitter.emit('keyboardDidHide', null)
+  })
+  expect(liftedMessageTop('This is a short message')).toBe(opened.pageY)
+
+  ;(reanimated as { withTiming: unknown }).withTiming = withTiming
+  measureTheBubbleAs({ ...moved, pageY: moved.pageY + 1 })
+  await act(async () => {
+    jest.advanceTimersByTime(KEYBOARD_SETTLE_MS)
+  })
+  expect(liftedMessageTop('This is a short message')).toBe(moved.pageY + 1)
+})
+
+// With the emoji panel already open, a message that drops near the bottom moves the panel to a new
+// place. The glide there has to start from where the panel was drawn (phon#42).
+test('when the message moves while the emoji panel is open, the panel does not jump before it glides', async () => {
+  await openChannelShowing(textFromGrace('This is a short message'))
+  await screen.findByText('This is a short message')
+  const opened = { pageX: 205, pageY: 900, width: 188, height: 30 }
+  measureTheBubbleAs(opened)
+  await longPressTheBubble({ absoluteX: 299, absoluteY: 915 })
+  await pressInThePopup(await screen.findByRole('button', { name: 'more reactions' }))
+  const panel = placedFrame(screen.getByRole('button', { name: 'more reactions' }))
+  expect(panel.height).toBeGreaterThan(BAR_HEIGHT)
+
+  stopGlidesOnTheirFirstFrame()
+  measureTheBubbleAs({ ...opened, pageY: opened.pageY + 300 })
+  await act(async () => {
+    DeviceEventEmitter.emit('keyboardDidHide', null)
+  })
+
+  expect(placedTop(screen.getByRole('button', { name: 'more reactions' }))).toBe(panel.top)
 })

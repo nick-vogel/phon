@@ -16,9 +16,9 @@ cat > "$TMP/run.mjs" <<'JS'
 import { getBarWidth, placeMenu } from './placement.mjs'
 const screen = { screenWidth: 402, screenHeight: 874, insets: { top: 62, bottom: 34 } }
 const rows = 2
-const opened = { pageX: 205, pageY: 450, bubbleWidth: 188, bubbleHeight: 30, touchX: 299, touchY: 465 }
+const opened = { pageX: 205, pageY: 450, bubbleWidth: 188, bubbleHeight: 30, belowHeight: 0, touchX: 299, touchY: 465 }
 const pageY = opened.pageY + 300
-const r = placeMenu({ openAnchor: opened, pageX: 205, pageY, bubbleWidth: 188, bubbleHeight: 30, ...screen, isRTL: false, hasReactions: true, barWidth: getBarWidth(8, 0, 402), rowCount: rows, menuWidth: 220, reactionTarget: null })
+const r = placeMenu({ openAnchor: opened, pageX: 205, pageY, bubbleWidth: 188, bubbleHeight: 30, belowHeight: 0, ...screen, isRTL: false, hasReactions: true, barWidth: getBarWidth(8, 0, 402), rowCount: rows, menuWidth: 220, reactionTarget: null })
 const card = [r.menuTop + r.followDy, r.menuTop + r.followDy + rows * 48]
 const pill = [r.pillTop + r.followDy, r.pillTop + r.followDy + 48]
 const message = [pageY, pageY + 30]

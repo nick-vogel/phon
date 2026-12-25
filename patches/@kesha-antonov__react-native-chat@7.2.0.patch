@@ -493,11 +493,122 @@ index 1cac3e600a6a13ffcfb93f460c038b958829142e..58da0d64f19d40a2189f44e275f6d84f
      /** Where the finger was, in window coordinates; the bar opens beside it. */
      touchX?: number;
      touchY?: number;
+diff --git a/lib/components/ContextMenu/MenuCard.d.ts b/lib/components/ContextMenu/MenuCard.d.ts
+index 84375e62e1e8e53d39cc053eac9889adaa9735fa..0b9648f679fcfd240966061d7ea15f060a16bbf4 100644
+--- a/lib/components/ContextMenu/MenuCard.d.ts
++++ b/lib/components/ContextMenu/MenuCard.d.ts
+@@ -5,11 +5,13 @@ import { MessageMenuItem } from '../../Models';
+ import { ChatTheme } from '../../Theme';
+ import { Styles } from './styles';
+ /** The action card: unrolls from the top, and fades away while the reactions panel is open. */
+-export declare const MenuCard: ({ items, revealMs, top, left, isExpanded, reveal, menuFade, onLayout, onPress, styles, theme, }: {
++export declare const MenuCard: ({ items, revealMs, top, left, shift, isExpanded, reveal, menuFade, onLayout, onPress, styles, theme, }: {
+     items: MessageMenuItem[];
+     revealMs: number;
+     top: number;
+     left: number;
++    /** How far the card has glided from `top` as the message moved. */
++    shift: SharedValue<number>;
+     isExpanded: boolean;
+     reveal: SharedValue<number>;
+     menuFade: SharedValue<number>;
+diff --git a/lib/components/ContextMenu/MenuCard.js b/lib/components/ContextMenu/MenuCard.js
+index 05dc3751a81e350cba2b99e4a9ce917d76ad3cd3..0e16354ab3216a66d1636a48bd1ce4e8d8946475 100644
+--- a/lib/components/ContextMenu/MenuCard.js
++++ b/lib/components/ContextMenu/MenuCard.js
+@@ -140,6 +140,7 @@ export const MenuCard = t0 => {
+     revealMs,
+     top,
+     left,
++    shift,
+     isExpanded,
+     reveal,
+     menuFade,
+@@ -156,7 +157,10 @@ export const MenuCard = t0 => {
+     opacity: Math.min(1, reveal.value * 2)
+   }));
+   const menuFadeStyle = useAnimatedStyle(() => ({
+-    opacity: menuFade.value
++    opacity: menuFade.value,
++    transform: [{
++      translateY: shift.value
++    }]
+   }));
+   let t1;
+   if ($[0] !== items) {
+diff --git a/lib/components/ContextMenu/ReactionsBar.d.ts b/lib/components/ContextMenu/ReactionsBar.d.ts
+index ee3d8aa35defd45cc15c68133045d3f9ac45f65b..68a51b327ec4245a237a221430ba928398dec279 100644
+--- a/lib/components/ContextMenu/ReactionsBar.d.ts
++++ b/lib/components/ContextMenu/ReactionsBar.d.ts
+@@ -8,7 +8,7 @@ import { ContextMenuReactions } from './types';
+  * The reactions pill with its "thought bubble" tail, and the panel the expand button grows it
+  * into.
+  */
+-export declare const ReactionsBar: ({ reactions, quickEmojis, flyingEmoji, hasExpand, isExpanded, isRTL, barLeft, barWidth, pillTop, panelLeft, panelTop, panelWidth, panelHeight, barIn, expand, onReaction, onExpand, onExpandedSelect, onAccessoryLayout, styles, theme, }: {
++export declare const ReactionsBar: ({ reactions, quickEmojis, flyingEmoji, hasExpand, isExpanded, isRTL, barLeft, barWidth, pillTop, panelLeft, panelTop, panelShift, panelWidth, panelHeight, barIn, expand, onReaction, onExpand, onExpandedSelect, onAccessoryLayout, styles, theme, }: {
+     reactions?: ContextMenuReactions;
+     quickEmojis: string[];
+     /** The emoji flying to the message, if any; its cell is left empty. */
+@@ -21,6 +21,8 @@ export declare const ReactionsBar: ({ reactions, quickEmojis, flyingEmoji, hasEx
+     pillTop: number;
+     panelLeft: number;
+     panelTop: number;
++    /** How far the panel has glided from `panelTop` as the message moved. */
++    panelShift: SharedValue<number>;
+     panelWidth: number;
+     panelHeight: number;
+     barIn: SharedValue<number>;
+diff --git a/lib/components/ContextMenu/ReactionsBar.js b/lib/components/ContextMenu/ReactionsBar.js
+index 9fe163fa60daf6878a032f06268e5ea84f153a16..e25c0d619c2f5603aa17a38a1acda0a905d99c8a 100644
+--- a/lib/components/ContextMenu/ReactionsBar.js
++++ b/lib/components/ContextMenu/ReactionsBar.js
+@@ -55,6 +55,7 @@ export const ReactionsBar = t0 => {
+     pillTop,
+     panelLeft,
+     panelTop,
++    panelShift,
+     panelWidth,
+     panelHeight,
+     barIn,
+@@ -71,7 +72,7 @@ export const ReactionsBar = t0 => {
+     const t = expand.value;
+     return {
+       left: barLeft + (panelLeft - barLeft) * t,
+-      top: pillTop + (panelTop - pillTop) * t,
++      top: pillTop + (panelTop + panelShift.value - pillTop) * t,
+       width: barWidth + (panelWidth - barWidth) * t,
+       height: BAR_HEIGHT + (panelHeight - BAR_HEIGHT) * t,
+       transform: [{
 diff --git a/lib/components/ContextMenu/index.js b/lib/components/ContextMenu/index.js
-index b5e2acbac722deff06a1d39e3bc659cd90e3aa3a..ba77f6cdb956edaf85f9251335be9a5a3d1ddff1 100644
+index b5e2acbac722deff06a1d39e3bc659cd90e3aa3a..e1b4ad21e2009e5f020e6c02a154b3028e27101e 100644
 --- a/lib/components/ContextMenu/index.js
 +++ b/lib/components/ContextMenu/index.js
-@@ -45,6 +45,7 @@ export const ContextMenu = t0 => {
+@@ -1,6 +1,6 @@
+ import { c as _c } from "react/compiler-runtime";
+ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+-import { Modal, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
++import { Modal, Pressable, StyleSheet, useWindowDimensions } from 'react-native';
+ import { GestureHandlerRootView } from 'react-native-gesture-handler';
+ import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+ import { useIsRTL } from '../../hooks/useIsRTL';
+@@ -28,6 +28,16 @@ const useCloseStyle = closing => {
+   }));
+ };
+ 
++// Where a part of the overlay goes when the list moves the message under it, from where that part
++// opened. Every part glides on one timing, so none of them jumps or crosses the message on the way.
++const useGlide = (to, isAtOnce) => {
++  const glide = useSharedValue(0);
++  useEffect(() => {
++    glide.set(isAtOnce ? to : withTiming(to, timing(FOLLOW_MS, DECELERATE)));
++  }, [to, isAtOnce, glide]);
++  return glide;
++};
++
+ /**
+  * The long-press menu. The chat dims under a black scrim while the pressed
+  * message stays lit in place; the reactions bar pops out above the actions, which unroll from
+@@ -45,6 +55,7 @@ export const ContextMenu = t0 => {
      pageY: t2,
      bubbleWidth: t3,
      bubbleHeight: t4,
@@ -505,7 +616,7 @@ index b5e2acbac722deff06a1d39e3bc659cd90e3aa3a..ba77f6cdb956edaf85f9251335be9a5a
      touchX,
      touchY,
      reactions,
-@@ -97,6 +98,7 @@ export const ContextMenu = t0 => {
+@@ -97,6 +108,7 @@ export const ContextMenu = t0 => {
      pageY,
      bubbleWidth,
      bubbleHeight,
@@ -513,7 +624,25 @@ index b5e2acbac722deff06a1d39e3bc659cd90e3aa3a..ba77f6cdb956edaf85f9251335be9a5a
      touchX: touchX ?? pageX + bubbleWidth / 2,
      touchY: touchY ?? pageY + bubbleHeight / 2
    };
-@@ -225,6 +227,7 @@ export const ContextMenu = t0 => {
+@@ -209,14 +221,17 @@ export const ContextMenu = t0 => {
+     containerLeft,
+     containerWidth,
+     containerTop,
++    movedBy,
+     followDy,
+     barLeft,
+     pillTop,
+     menuLeft,
++    openMenuTop,
+     menuTop,
+     panelWidth,
+     panelHeight,
+     panelLeft,
++    openPanelTop,
+     panelTop,
+     flightTarget
+   } = placeMenu({
+@@ -225,6 +240,7 @@ export const ContextMenu = t0 => {
      pageY,
      bubbleWidth,
      bubbleHeight,
@@ -521,8 +650,107 @@ index b5e2acbac722deff06a1d39e3bc659cd90e3aa3a..ba77f6cdb956edaf85f9251335be9a5a
      screenWidth,
      screenHeight,
      insets,
+@@ -235,23 +251,17 @@ export const ContextMenu = t0 => {
+     menuWidth,
+     reactionTarget
+   });
+-  const followY = useSharedValue(0);
+-  let t14;
+-  let t15;
+-  if ($[17] !== followDy || $[18] !== followY) {
+-    t14 = () => {
+-      followY.set(withTiming(followDy, timing(FOLLOW_MS, DECELERATE)));
+-    };
+-    t15 = [followDy, followY];
+-    $[17] = followDy;
+-    $[18] = followY;
+-    $[19] = t14;
+-    $[20] = t15;
+-  } else {
+-    t14 = $[19];
+-    t15 = $[20];
+-  }
+-  useEffect(t14, t15);
++  const followY = useGlide(followDy, !isMounted);
++  const menuShift = useGlide(menuTop - openMenuTop, !isMounted);
++  const panelShift = useGlide(panelTop - openPanelTop, !isMounted);
++  // A pick makes the list slide the message, and `BubbleMenu` measures it each frame, so the copy
++  // keeps to it then.
++  const previewY = useGlide(movedBy, !isMounted || !!flight);
++  const previewStyle = useAnimatedStyle(() => ({
++    transform: [{
++      translateY: previewY.value
++    }]
++  }));
+   const followStyle = useAnimatedStyle(() => ({
+     transform: [{
+       translateY: followY.value
+@@ -329,16 +339,17 @@ export const ContextMenu = t0 => {
+     t19 = $[37];
+   }
+   let t20;
+-  if ($[38] !== bubbleWidth || $[39] !== messagePreview || $[40] !== pageX || $[41] !== pageY || $[42] !== styles.preview) {
+-    t20 = messagePreview != null && <View style={[styles.preview, {
+-      top: pageY,
++  if ($[38] !== bubbleWidth || $[39] !== messagePreview || $[40] !== pageX || $[41] !== openAnchor.pageY || $[42] !== styles.preview || $[17] !== previewStyle) {
++    t20 = messagePreview != null && <Animated.View style={[styles.preview, {
++      top: openAnchor.pageY,
+       left: pageX,
+       width: bubbleWidth
+-    }]} pointerEvents="none">{messagePreview}</View>;
++    }, previewStyle]} pointerEvents="none">{messagePreview}</Animated.View>;
+     $[38] = bubbleWidth;
+     $[39] = messagePreview;
+     $[40] = pageX;
+-    $[41] = pageY;
++    $[41] = openAnchor.pageY;
++    $[17] = previewStyle;
+     $[42] = styles.preview;
+     $[43] = t20;
+   } else {
+@@ -373,15 +384,16 @@ export const ContextMenu = t0 => {
+     t24 = $[50];
+   }
+   let t25;
+-  if ($[51] !== handlePress || $[52] !== hasMenu || $[53] !== isExpanded || $[54] !== items || $[55] !== menuFade || $[56] !== menuLeft || $[57] !== menuTop || $[58] !== onMenuLayout || $[59] !== reveal || $[60] !== revealMs || $[61] !== styles || $[62] !== theme) {
+-    t25 = hasMenu && <MenuCard items={items} revealMs={revealMs} top={menuTop} left={menuLeft} isExpanded={isExpanded} reveal={reveal} menuFade={menuFade} onLayout={onMenuLayout} onPress={handlePress} styles={styles} theme={theme} />;
++  if ($[51] !== handlePress || $[52] !== hasMenu || $[53] !== isExpanded || $[54] !== items || $[55] !== menuFade || $[56] !== menuLeft || $[57] !== openMenuTop || $[18] !== menuShift || $[58] !== onMenuLayout || $[59] !== reveal || $[60] !== revealMs || $[61] !== styles || $[62] !== theme) {
++    t25 = hasMenu && <MenuCard items={items} revealMs={revealMs} top={openMenuTop} left={menuLeft} shift={menuShift} isExpanded={isExpanded} reveal={reveal} menuFade={menuFade} onLayout={onMenuLayout} onPress={handlePress} styles={styles} theme={theme} />;
+     $[51] = handlePress;
+     $[52] = hasMenu;
+     $[53] = isExpanded;
+     $[54] = items;
+     $[55] = menuFade;
+     $[56] = menuLeft;
+-    $[57] = menuTop;
++    $[57] = openMenuTop;
++    $[18] = menuShift;
+     $[58] = onMenuLayout;
+     $[59] = reveal;
+     $[60] = revealMs;
+@@ -392,8 +404,8 @@ export const ContextMenu = t0 => {
+     t25 = $[63];
+   }
+   let t26;
+-  if ($[64] !== barIn || $[65] !== barLeft || $[66] !== barWidth || $[67] !== expand || $[68] !== flight?.emoji || $[69] !== handleExpand || $[70] !== handleExpandedSelect || $[71] !== handleReaction || $[72] !== hasExpand || $[73] !== hasReactions || $[74] !== isExpanded || $[75] !== isRTL || $[76] !== onAccessoryLayout || $[77] !== panelHeight || $[78] !== panelLeft || $[79] !== panelTop || $[80] !== panelWidth || $[81] !== pillTop || $[82] !== quickEmojis || $[83] !== reactions || $[84] !== styles || $[85] !== theme) {
+-    t26 = hasReactions && <ReactionsBar reactions={reactions} quickEmojis={quickEmojis} flyingEmoji={flight?.emoji} hasExpand={hasExpand} isExpanded={isExpanded} isRTL={isRTL} barLeft={barLeft} barWidth={barWidth} pillTop={pillTop} panelLeft={panelLeft} panelTop={panelTop} panelWidth={panelWidth} panelHeight={panelHeight} barIn={barIn} expand={expand} onReaction={handleReaction} onExpand={handleExpand} onExpandedSelect={handleExpandedSelect} onAccessoryLayout={onAccessoryLayout} styles={styles} theme={theme} />;
++  if ($[64] !== barIn || $[65] !== barLeft || $[66] !== barWidth || $[67] !== expand || $[68] !== flight?.emoji || $[69] !== handleExpand || $[70] !== handleExpandedSelect || $[71] !== handleReaction || $[72] !== hasExpand || $[73] !== hasReactions || $[74] !== isExpanded || $[75] !== isRTL || $[76] !== onAccessoryLayout || $[77] !== panelHeight || $[78] !== panelLeft || $[79] !== openPanelTop || $[19] !== panelShift || $[80] !== panelWidth || $[81] !== pillTop || $[82] !== quickEmojis || $[83] !== reactions || $[84] !== styles || $[85] !== theme) {
++    t26 = hasReactions && <ReactionsBar reactions={reactions} quickEmojis={quickEmojis} flyingEmoji={flight?.emoji} hasExpand={hasExpand} isExpanded={isExpanded} isRTL={isRTL} barLeft={barLeft} barWidth={barWidth} pillTop={pillTop} panelLeft={panelLeft} panelTop={openPanelTop} panelShift={panelShift} panelWidth={panelWidth} panelHeight={panelHeight} barIn={barIn} expand={expand} onReaction={handleReaction} onExpand={handleExpand} onExpandedSelect={handleExpandedSelect} onAccessoryLayout={onAccessoryLayout} styles={styles} theme={theme} />;
+     $[64] = barIn;
+     $[65] = barLeft;
+     $[66] = barWidth;
+@@ -409,7 +421,8 @@ export const ContextMenu = t0 => {
+     $[76] = onAccessoryLayout;
+     $[77] = panelHeight;
+     $[78] = panelLeft;
+-    $[79] = panelTop;
++    $[79] = openPanelTop;
++    $[19] = panelShift;
+     $[80] = panelWidth;
+     $[81] = pillTop;
+     $[82] = quickEmojis;
 diff --git a/lib/components/ContextMenu/placement.d.ts b/lib/components/ContextMenu/placement.d.ts
-index 48d4dec41931d6dd0d43caa013097f5a64e25346..36a7844c6cbb4ff24013b677ee286169786aa115 100644
+index 48d4dec41931d6dd0d43caa013097f5a64e25346..463db051d037cfbb0bc35be0df605249c5e91f9e 100644
 --- a/lib/components/ContextMenu/placement.d.ts
 +++ b/lib/components/ContextMenu/placement.d.ts
 @@ -6,6 +6,7 @@ export interface MenuAnchor {
@@ -542,7 +770,7 @@ index 48d4dec41931d6dd0d43caa013097f5a64e25346..36a7844c6cbb4ff24013b677ee286169
      screenWidth: number;
      screenHeight: number;
      insets: {
-@@ -34,7 +37,7 @@ export interface MenuPlacementInput {
+@@ -34,19 +37,26 @@ export interface MenuPlacementInput {
      /** The picked reaction's pill, relative to the bubble, once it is known. */
      reactionTarget?: ReactionTarget;
  }
@@ -551,8 +779,27 @@ index 48d4dec41931d6dd0d43caa013097f5a64e25346..36a7844c6cbb4ff24013b677ee286169
      hasMenu: boolean;
      containerLeft: number;
      containerWidth: number;
+     containerTop: number;
++    /** How far the message has moved since the overlay opened. */
++    movedBy: number;
++    /** How far the layer with the bar and the card moves after it. */
+     followDy: number;
+     barLeft: number;
+     pillTop: number;
+     menuLeft: number;
++    /** The card's top in that layer as the overlay opened, and now. */
++    openMenuTop: number;
+     menuTop: number;
+     panelWidth: number;
+     panelHeight: number;
+     panelLeft: number;
++    /** The expanded panel's top in that layer as the overlay opened, and now. */
++    openPanelTop: number;
+     panelTop: number;
+     flightTarget: FlightTarget;
+ };
 diff --git a/lib/components/ContextMenu/placement.js b/lib/components/ContextMenu/placement.js
-index 49371d0e20d7c900ef28624d9cba6dd753d41a3e..334a8a0c2ca118bc4d6fddc62725ab77d9fe36ef 100644
+index 49371d0e20d7c900ef28624d9cba6dd753d41a3e..778e2fa670cc44883424ee1e995c23273e9e6c85 100644
 --- a/lib/components/ContextMenu/placement.js
 +++ b/lib/components/ContextMenu/placement.js
 @@ -1,4 +1,4 @@
@@ -618,7 +865,7 @@ index 49371d0e20d7c900ef28624d9cba6dd753d41a3e..334a8a0c2ca118bc4d6fddc62725ab77
    screenWidth,
    screenHeight,
    insets,
-@@ -71,26 +115,32 @@ export const placeMenu = ({
+@@ -71,26 +115,35 @@ export const placeMenu = ({
      containerWidth,
      containerHeight,
      hasReactions,
@@ -645,6 +892,7 @@ index 49371d0e20d7c900ef28624d9cba6dd753d41a3e..334a8a0c2ca118bc4d6fddc62725ab77
    const pillTop = containerTop + BAR_OFFSET + BAR_PAD_TOP;
    const menuLeft = isRTL ? containerLeft + containerWidth - menuWidth : containerLeft;
 -  const menuTop = hasReactions ? containerTop + BAR_OFFSET + BAR_TO_MENU : containerTop;
++  const openMenuTop = containerTop + opened.menuOffset;
 +  const menuTop = containerTop + followed.menuOffset;
  
    // The expanded panel keeps the bar's top and far side, moving up if it would not fit.
@@ -652,10 +900,30 @@ index 49371d0e20d7c900ef28624d9cba6dd753d41a3e..334a8a0c2ca118bc4d6fddc62725ab77
    const panelHeight = Math.min(PANEL_MAX_HEIGHT, screenHeight - insets.top - insets.bottom - TOP_INSET * 2);
    const panelLeft = clamp(isRTL ? barLeft : barLeft + barWidth - panelWidth, SIDE_INSET, screenWidth - SIDE_INSET - panelWidth);
 -  const panelTop = clamp(pillTop, minY, screenHeight - insets.bottom - panelHeight - TOP_INSET);
-+  const panelTop = clamp(pillTop + followDy, minY, screenHeight - insets.bottom - panelHeight - TOP_INSET) - followDy;
++  const panelMaxTop = screenHeight - insets.bottom - panelHeight - TOP_INSET;
++  const openPanelTop = clamp(pillTop, minY, panelMaxTop);
++  const panelTop = clamp(pillTop + followDy, minY, panelMaxTop) - followDy;
  
    // The reaction is applied first and the emoji flies to its pill under the
    // message at its live position: a first reaction grows the bubble, so the target follows it.
+@@ -107,14 +160,17 @@ export const placeMenu = ({
+     containerLeft,
+     containerWidth,
+     containerTop,
++    movedBy,
+     followDy,
+     barLeft,
+     pillTop,
+     menuLeft,
++    openMenuTop,
+     menuTop,
+     panelWidth,
+     panelHeight,
+     panelLeft,
++    openPanelTop,
+     panelTop,
+     flightTarget
+   };
 diff --git a/lib/components/ContextMenu/types.d.ts b/lib/components/ContextMenu/types.d.ts
 index bc2cdecfd8defb17d82e761a998580ec9c354250..0e2dfc57b58dde467a64e394f08ab3aed4f9e5df 100644
 --- a/lib/components/ContextMenu/types.d.ts
