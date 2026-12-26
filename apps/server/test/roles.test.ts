@@ -8,6 +8,7 @@ import {
   seedChurch,
   setRole,
 } from './support/church.ts'
+import { birthdateFor } from './support/people.ts'
 
 const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
 const ben = { personId: 'ben', name: 'Ben Okafor', role: 'chat-admin' as const }
@@ -202,6 +203,55 @@ describe('the people of the church, for an admin', () => {
         { personId: 'dee', name: 'Dee Mensah', role: 'member' },
       ],
     })
+  })
+
+  // phon#131
+  it('marks who cannot join a private channel, the same for a minor and for no birthdate on file', async () => {
+    const tess = { personId: 'tess', name: 'Tess Example', birthdate: birthdateFor(17) }
+    const nobi = { personId: 'nobi', name: 'Nobi Example', birthdate: null }
+    const max = { personId: 'max', name: 'Max Example', birthdate: birthdateFor(18) }
+    const { churchId } = await seedChurch({ people: [ana, ben, cy, max, nobi, tess], channels: [] })
+
+    const { people } = (await (await asMember(churchId, 'ana', '/people')).json()) as PeopleList
+
+    expect(people).toEqual([
+      { personId: 'ana', name: 'Ana Ortiz', role: 'admin' },
+      { personId: 'ben', name: 'Ben Okafor', role: 'chat-admin' },
+      { personId: 'cy', name: 'Cy Park', role: 'member' },
+      { personId: 'max', name: 'Max Example', role: 'member' },
+      { personId: 'nobi', name: 'Nobi Example', role: 'member', cannotJoinPrivate: true },
+      { personId: 'tess', name: 'Tess Example', role: 'member', cannotJoinPrivate: true },
+    ])
+    // The mark is the rule a create is held to.
+    for (const person of people.slice(3)) {
+      const created = await asMember(churchId, 'ana', '/channels', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: `With ${person.name}`,
+          kind: 'private',
+          memberIds: ['ben', 'cy', person.personId],
+        }),
+      })
+      expect(created.status, person.name).toBe(person.cannotJoinPrivate ? 400 : 201)
+    }
+  })
+
+  it('marks no one for an admin who cannot make a private channel, being a minor', async () => {
+    const mia = {
+      personId: 'mia',
+      name: 'Mia Example',
+      role: 'admin' as const,
+      birthdate: birthdateFor(16),
+    }
+    const nobi = { personId: 'nobi', name: 'Nobi Example', birthdate: null }
+    const { churchId } = await seedChurch({ people: [ana, mia, nobi], channels: [] })
+    const listedFor = async (caller: string) =>
+      ((await (await asMember(churchId, caller, '/people')).json()) as PeopleList).people
+        .filter((person) => person.cannotJoinPrivate)
+        .map((person) => person.personId)
+
+    expect(await listedFor('ana')).toEqual(['mia', 'nobi'])
+    expect(await listedFor('mia')).toEqual([])
   })
 
   it("never lists another church's people", async () => {

@@ -64,7 +64,10 @@ export interface ListRowProps {
    * that may hold any number (a checkbox).
    */
   choice?: 'radio' | 'checkbox'
-  /** Takes no press, and dims as a disabled button does. */
+  /**
+   * Takes no press, and dims as a disabled button does. A `muted` row does not dim: its text is
+   * grey already, and a second line that says why it takes no press stays readable (phon#131).
+   */
   disabled?: boolean
   /** Shows a spinner after the title and takes no press, while what the row started runs. */
   busy?: boolean
@@ -284,7 +287,7 @@ export function ListRow({
         first && styles.first,
         last && styles.last,
         pressed && styles.pressed,
-        disabled && styles.disabled,
+        disabled && !muted && styles.disabled,
       ]}
     >
       {({ pressed }) => {

@@ -370,24 +370,33 @@ export class ChurchDirectory extends DurableObject<Env> {
     return { people: rows.map((row) => ({ personId: row.person_id, name: row.name })) }
   }
 
-  /** Every current person of the caller's church with their role, sorted by name: admins only. */
+  /**
+   * Every current person of the caller's church with their role, sorted by name: admins only. For a
+   * caller who may make a private channel, each person the age rules keep out of one is marked, by
+   * the rule `validMembers` holds a create to (phon#131). A minor admin makes none, so they are not
+   * told who else is one.
+   */
   people(identity: Identity): PeopleList | Refusal {
     const caller = this.currentPerson(identity)
     if (caller === null) return 'not-known'
     if (!mayAssignRoles(caller.role)) return 'forbidden'
     const rows = this.ctx.storage.sql
-      .exec<{ person_id: string; name: string; role: string }>(
-        `SELECT person_id, name, role FROM people WHERE church_id = ? AND left_at IS NULL
-         ORDER BY person_id`,
+      .exec<{ person_id: string; name: string; role: string; birthdate: string | null }>(
+        `SELECT p.person_id, p.name, p.role, b.birthdate FROM people p
+         LEFT JOIN birthdates b ON b.church_id = p.church_id AND b.person_id = p.person_id
+         WHERE p.church_id = ? AND p.left_at IS NULL
+         ORDER BY p.person_id`,
         identity.churchId,
       )
       .toArray()
       .sort(byName)
+    const makesPrivate = creatableFor(caller).includes('private')
     return {
       people: rows.map((row) => ({
         personId: row.person_id,
         name: row.name,
         role: toRole(row.role),
+        ...(makesPrivate && isMinor(row.birthdate) && { cannotJoinPrivate: true }),
       })),
     }
   }

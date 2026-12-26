@@ -10,6 +10,8 @@ import { useAnnounced } from './use-announced'
 
 const SEARCH_LABEL = 'Search people'
 const NO_MATCH_TEXT = 'No one matches that name.'
+/** One line for both reasons, since the server does not say which of the two it is. */
+const CANNOT_JOIN_TEXT = "Under 18 or no birthdate on file, so they can't join a private channel."
 
 /**
  * Picks people from the church's list, for a private channel's members. It shows everyone the
@@ -19,6 +21,9 @@ const NO_MATCH_TEXT = 'No one matches that name.'
  *
  * The search narrows the rows to the names that match, then the other people already picked, so a
  * match never sits below them, out of sight. It never changes who is picked (phon#129).
+ *
+ * Someone the server says cannot join a private channel stays in the list, greyed out and with the
+ * reason, and takes no press (phon#131).
  */
 export function PersonPicker({
   people,
@@ -83,6 +88,9 @@ export function PersonPicker({
         <ListRow
           key={person.personId}
           title={person.name}
+          subtitle={person.cannotJoinPrivate ? CANNOT_JOIN_TEXT : undefined}
+          disabled={person.cannotJoinPrivate}
+          muted={person.cannotJoinPrivate}
           checked={picked.has(person.personId)}
           choice="checkbox"
           onPress={() => toggle(person.personId)}
