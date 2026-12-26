@@ -467,11 +467,17 @@ export interface OversightNotice {
   seen: boolean
 }
 
-/** One person of the church, as an admin sees them on the roles screen. */
+/** One person of the church, as an admin sees them on the roles screen and picks them. */
 export interface Person {
   personId: string
   name: string
   role: Role
+  /**
+   * Set when the age rules keep the person out of a private channel, for an admin who may make one
+   * (phon#131). It never says whether they are under 18 or have no birthdate on file. A server from
+   * before it sets it for no one, and the server still decides at each create.
+   */
+  cannotJoinPrivate?: true
 }
 
 /** Every current person of the church, sorted by name (`GET /people`, admins only). */

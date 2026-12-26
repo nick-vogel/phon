@@ -92,6 +92,23 @@ test('a search that matches no one says so, once to the screen reader, with the 
   await waitFor(() => expect(screen.queryByText(/No one matches/)).toBeNull())
 })
 
+// phon#131. The tests above stand for a server that marks no one: there, everyone can be picked.
+test('a person who cannot join a private channel is in the list, but cannot be picked, and the row says why', async () => {
+  await openPrivateChannel([
+    ...PEOPLE,
+    { personId: 'tess', name: 'Tess Example', role: 'member', cannotJoinPrivate: true },
+  ])
+
+  const tess = screen.getByRole('checkbox', { name: /^Tess Example, .*can't join/ })
+  expect(tess).toBeDisabled()
+  await fireEvent.press(tess)
+  await fireEvent.press(screen.getByRole('checkbox', { name: 'Bo Example' }))
+  await fireEvent.changeText(screen.getByLabelText('Search people'), 'example')
+
+  expect(rows().filter(([, checked]) => checked)).toEqual([['Bo Example', true]])
+  expect(screen.getByRole('checkbox', { name: 'Bo Example' })).toBeEnabled()
+})
+
 // A page shorter than this cannot scroll the search to its top, and the people it leaves then sit
 // under the keyboard. Jest lays nothing out, so the heights here are given.
 test('the page is long enough to bring the search to its top, however few people it leaves', async () => {
