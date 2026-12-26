@@ -1,7 +1,19 @@
 import type { AttachmentPickers, PickedAttachment } from '@kesha-antonov/react-native-chat'
-import { ImageManipulator, SaveFormat } from 'expo-image-manipulator'
+import { File, FileMode } from 'expo-file-system'
+import {
+  ImageManipulator,
+  type ImageRef,
+  type ImageResult,
+  SaveFormat,
+} from 'expo-image-manipulator'
 import * as ImagePicker from 'expo-image-picker'
-import { keepsAsPicked, uploadSize } from './photo-size'
+import {
+  hasTransparency,
+  keepsAsPicked,
+  mayBeTransparent,
+  uploadSize,
+  WEBP_HEADER_BYTES,
+} from './photo-size'
 
 /**
  * The composer's photo pickers, for the chat library's Gallery and Camera tabs. Both pick images
@@ -17,7 +29,10 @@ const OPTIONS: ImagePicker.ImagePickerOptions = {
     ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
 }
 
-/** The JPEG quality a shrunk photo is saved at. */
+/**
+ * The quality a shrunk photo is saved at, as JPEG or as WebP. Below 1, Android saves WebP as lossy,
+ * the only kind `hasTransparency` reads.
+ */
 const COMPRESS = 0.8
 
 export const imagePickers: AttachmentPickers = {
@@ -60,8 +75,9 @@ function asPicked(asset: ImagePicker.ImagePickerAsset): PickedAttachment {
 }
 
 /**
- * The asset scaled to its upload size and saved as JPEG. The size comes from the loaded image, so
- * its orientation is already applied, rather than from the asset, whose size can be 0.
+ * The asset scaled to its upload size and saved as JPEG, or as WebP when it has transparency, which
+ * JPEG cannot hold. The size comes from the loaded image, so its orientation is already applied,
+ * rather than from the asset, whose size can be 0.
  */
 async function shrunk(asset: ImagePicker.ImagePickerAsset): Promise<PickedAttachment> {
   const loaded = await ImageManipulator.manipulate(asset.uri).renderAsync()
@@ -70,15 +86,34 @@ async function shrunk(asset: ImagePicker.ImagePickerAsset): Promise<PickedAttach
     size.width === loaded.width && size.height === loaded.height
       ? loaded
       : await ImageManipulator.manipulate(loaded).resize(size).renderAsync()
-  const saved = await sized.saveAsync({ format: SaveFormat.JPEG, compress: COMPRESS })
+  const transparent = mayBeTransparent(asset) ? await savedTransparent(sized) : null
+  const saved =
+    transparent ?? (await sized.saveAsync({ format: SaveFormat.JPEG, compress: COMPRESS }))
   const attachment: PickedAttachment = {
     type: 'image',
     uri: saved.uri,
     width: saved.width,
     height: saved.height,
-    mimeType: 'image/jpeg',
+    mimeType: transparent === null ? 'image/jpeg' : 'image/webp',
   }
   if (asset.fileName !== undefined && asset.fileName !== null)
-    attachment.fileName = asset.fileName.replace(/\.[^./]*$/, '.jpg')
+    attachment.fileName = asset.fileName.replace(
+      /\.[^./]*$/,
+      transparent === null ? '.jpg' : '.webp',
+    )
   return attachment
+}
+
+/**
+ * The image saved as WebP when it has transparency, else null. The image tools do not say whether
+ * a picture has a transparent pixel, but the WebP file they write does.
+ */
+async function savedTransparent(image: ImageRef): Promise<ImageResult | null> {
+  const saved = await image.saveAsync({ format: SaveFormat.WEBP, compress: COMPRESS })
+  const file = new File(saved.uri).open(FileMode.ReadOnly)
+  try {
+    return hasTransparency(await file.readBytes(WEBP_HEADER_BYTES)) ? saved : null
+  } finally {
+    file.close()
+  }
 }
