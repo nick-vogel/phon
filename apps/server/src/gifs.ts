@@ -7,14 +7,16 @@ import { MAX_IMAGE_BYTES } from './images.ts'
  * GIF search, proxied through KLIPY (phon#15) so the KLIPY key never leaves the Worker.
  *
  * `GET /gifs?q=<text>&page=<n>` answers one page of G-rated GIFs to any current person of the
- * caller's church. The server builds KLIPY's request itself from fixed parameters, `content_filter`
- * `high` (G only) among them, and passes nothing of the app's query through but the search text and
- * the page. Its answer is built only from allow-listed fields of KLIPY's, so nothing KLIPY adds,
- * and no string carrying the key, reaches the app. A picked GIF is posted through
- * `POST /channels/:channelId/images` like any image, so the post gate decides there.
+ * caller's church, and `GET /gifs/trending?page=<n>` one page of KLIPY's trending ones, for a
+ * search field that is still empty (phon#130). Both follow the same rules. The server builds
+ * KLIPY's request itself from fixed parameters, `content_filter` `high` (G only) among them, and
+ * passes nothing of the app's query through but the search text and the page. Its answer is built
+ * only from allow-listed fields of KLIPY's, so nothing KLIPY adds, and no string carrying the key,
+ * reaches the app. A picked GIF is posted through `POST /channels/:channelId/images` like any
+ * image, so the post gate decides there.
  *
- * While the `ops_gif_search` flag is off (phon#49), every search answers 503 before KLIPY is asked,
- * so the KLIPY quota is spent on nothing.
+ * While the `ops_gif_search` flag is off (phon#49), both answer 503 before KLIPY is asked, so the
+ * KLIPY quota is spent on nothing.
  */
 
 /** KLIPY's API host (docs.klipy.com). */
@@ -30,7 +32,18 @@ const PER_PAGE = 24
 const PAGE = /^[1-9]\d*$/
 
 /** Answers `GET /gifs` for an authenticated caller. */
-export async function searchGifs(
+export function searchGifs(request: Request, env: Env, identity: Identity): Promise<Response> {
+  return answerGifs('search', request, env, identity)
+}
+
+/** Answers `GET /gifs/trending` for an authenticated caller. */
+export function trendingGifs(request: Request, env: Env, identity: Identity): Promise<Response> {
+  return answerGifs('trending', request, env, identity)
+}
+
+/** One page of the KLIPY list `from`. A search text belongs to a search only. */
+async function answerGifs(
+  from: 'search' | 'trending',
   request: Request,
   env: Env,
   identity: Identity,
@@ -44,24 +57,24 @@ export async function searchGifs(
   const asked = new URL(request.url).searchParams
   const q = (asked.get('q') ?? '').trim()
   const pageText = asked.get('page')
-  if (q.length === 0 || q.length > MAX_QUERY) return badRequest()
+  if (from === 'search' && (q.length === 0 || q.length > MAX_QUERY)) return badRequest()
   if (pageText !== null && (!PAGE.test(pageText) || Number(pageText) > MAX_PAGE)) {
     return badRequest()
   }
   const page = pageText === null ? 1 : Number(pageText)
 
   const key = env.KLIPY_API_KEY
-  const search = new URL(`${KLIPY_API}/${encodeURIComponent(key)}/gifs/search`)
-  search.searchParams.set('q', q)
-  search.searchParams.set('page', String(page))
-  search.searchParams.set('per_page', String(PER_PAGE))
-  search.searchParams.set('content_filter', 'high')
-  search.searchParams.set('format_filter', 'gif')
-  search.searchParams.set('customer_id', await customerId(identity))
+  const list = new URL(`${KLIPY_API}/${encodeURIComponent(key)}/gifs/${from}`)
+  if (from === 'search') list.searchParams.set('q', q)
+  list.searchParams.set('page', String(page))
+  list.searchParams.set('per_page', String(PER_PAGE))
+  list.searchParams.set('content_filter', 'high')
+  list.searchParams.set('format_filter', 'gif')
+  list.searchParams.set('customer_id', await customerId(identity))
 
   let body: unknown
   try {
-    const response = await fetch(search, { headers: { accept: 'application/json' } })
+    const response = await fetch(list, { headers: { accept: 'application/json' } })
     if (response.status !== 200) return unavailable()
     body = await response.json()
   } catch {

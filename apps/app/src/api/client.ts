@@ -331,6 +331,14 @@ export function searchGifs(q: string, page: number): Promise<GifSearchResults> {
   return get(`/gifs?q=${encodeURIComponent(q)}&page=${page}`)
 }
 
+/**
+ * One page of KLIPY's trending GIFs, `page` counted from 1, for a search field that is still empty
+ * (phon#130). A server from before it answers 404, a `not-found` `ServerError`.
+ */
+export function trendingGifs(page: number): Promise<GifSearchResults> {
+  return get(`/gifs/trending?page=${page}`)
+}
+
 /** The URL of a posted image. It needs the same headers as every call. */
 export function imageUrl(channelId: string, imageId: string): string {
   return `${apiOrigin()}/channels/${encodeURIComponent(channelId)}/images/${encodeURIComponent(imageId)}`
