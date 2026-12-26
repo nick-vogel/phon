@@ -2,14 +2,15 @@ import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router'
 import * as SplashScreen from 'expo-splash-screen'
 import { StatusBar } from 'expo-status-bar'
 import { useEffect, useMemo, useState } from 'react'
-import { StyleSheet, Text, View } from 'react-native'
+import { Platform, StyleSheet, Text, View } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { KeyboardProvider } from 'react-native-keyboard-controller'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { loadSession, useSession } from '../src/api/session'
+import { showMentionBadge } from '../src/app-badge'
 import { startCrashReporting } from '../src/crash-reporting'
 import { loadOversightNotice, useOversightNotice } from '../src/oversight-notice'
-import { keepRegisteredForPush } from '../src/push'
+import { keepRegisteredForPush, setAppBadgeCount } from '../src/push'
 import { loadAppearance, useAppearance } from '../src/theme/appearance'
 import { headerOptions, navigationColours } from '../src/theme/header-options'
 import { useTheme } from '../src/theme/use-theme'
@@ -82,6 +83,14 @@ export default function RootLayout() {
     if (session.token === null) return
     return keepRegisteredForPush()
   }, [session.token])
+
+  // Signed out, there are no mentions to count, so the last member's number leaves the app icon:
+  // when the session ends, whoever ended it, and at a signed-out start. Nothing waits for it.
+  useEffect(() => {
+    if (session.loaded && session.token === null) {
+      void showMentionBadge([], setAppBadgeCount, Platform.OS)
+    }
+  }, [session.loaded, session.token])
 
   // A sign-in waits for the notice again, with the launch screen long gone.
   const [launched, setLaunched] = useState(false)

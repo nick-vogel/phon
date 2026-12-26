@@ -130,6 +130,13 @@ export default function ChannelList() {
   // Focus, the foreground, a push and a pull can each start a load while another runs: only the
   // newest one's answer is drawn.
   const loads = useRef(0)
+  // A load that answers once the list is gone, as after a sign-out, sets no badge.
+  useEffect(
+    () => () => {
+      loads.current += 1
+    },
+    [],
+  )
   // A pull waits for its list until a load lands: a load that overtakes it answers for it.
   const pullWaits = useRef(false)
   const refresh = useCallback(async () => {

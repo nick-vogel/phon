@@ -1,7 +1,8 @@
 /**
  * The app icon's badge: the member's unread mentions across their own channels, the same number
  * the server keeps as their total and sends on every push as `badge`. Each channel list load sets
- * it; a push sets it in between. `src/push.ts` holds the Expo calls.
+ * it; a push sets it in between, and the root layout clears it while nobody is signed in.
+ * `src/push.ts` holds the Expo calls.
  */
 import type { ChannelSummary } from '@phon/api-types'
 import type { NotificationPermissionsRequest } from 'expo-notifications'
