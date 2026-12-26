@@ -1,5 +1,6 @@
 import type { ChannelHistory, ChannelList, ChannelPeople, Member, Message } from '@phon/api-types'
 import { act, fireEvent, screen, waitFor } from 'expo-router/testing-library'
+import { AccessibilityInfo } from 'react-native'
 import { saveSession } from '../../src/api/session'
 import { markUrgentSetupSeen } from '../../src/urgent-setup'
 import { longPressTheBubble } from './bubble-gestures'
@@ -274,4 +275,63 @@ test('phon#96: after a reconnect, a late member read leaves "could not be loaded
   await history.answer(0, loaded)
   await layOutChat()
   expect(screen.queryByText(NOT_LOADED)).toBeNull()
+})
+
+// phon#121: iOS does not speak an alert by itself. React Native's Jest preset mocks
+// `AccessibilityInfo`, so these see what the app hands the screen reader, in order; the spoken words
+// are for a phone.
+describe('the notices handed to the screen reader', () => {
+  const announce = AccessibilityInfo.announceForAccessibility as jest.Mock
+  const spoken = () => announce.mock.calls.map(([text]) => text)
+  beforeEach(() => {
+    announce.mockClear()
+  })
+
+  test("a drop's notice is handed over once, through retries and typing, and again on the next drop", async () => {
+    const socket = installChannelSocket()
+    await signIn()
+    await openChannel()
+    expect(spoken()).toEqual([])
+
+    await socket.drop()
+    expect(spoken()).toEqual([DROPPED])
+    for (const wait of [1000, 2000, 4000]) await elapse(wait)
+    // An @ opens the mention list beside the notice, which draws both again.
+    await fireEvent.changeText(screen.getByPlaceholderText('Type a message...'), '@Bea')
+    await layOutChat()
+    expect(screen.getByRole('button', { name: '@Bea Example' })).toBeOnTheScreen()
+    expect(spoken()).toEqual([DROPPED, RETRY_FAILED])
+
+    socket.restore()
+    await reconnect()
+    expect(screen.queryByText(RETRY_FAILED)).toBeNull()
+    await socket.drop()
+    expect(spoken()).toEqual([DROPPED, RETRY_FAILED, DROPPED])
+  })
+
+  test('a notice that comes under one already showing is handed over alone', async () => {
+    const socket = installChannelSocket()
+    await signIn()
+    answerServer('GET', MESSAGES_PATH, failure)
+    await openChannel()
+    expect(spoken()).toEqual([NOT_LOADED])
+
+    await socket.deliver({ type: 'error', reason: 'The message was not sent. Try again.' })
+    await layOutChat()
+
+    expect(screen.getByText(NOT_LOADED)).toBeOnTheScreen()
+    expect(spoken()).toEqual([NOT_LOADED, 'The message was not sent. Try again.'])
+  })
+
+  test('the reason a message was not sent is handed over when it takes the place of the drop', async () => {
+    const socket = installChannelSocket()
+    await signIn()
+    await openChannel()
+    await socket.drop()
+
+    await send('Doors open at 8:30')
+
+    expect(screen.getByText(MESSAGE_REFUSED)).toBeOnTheScreen()
+    expect(spoken()).toEqual([DROPPED, MESSAGE_REFUSED])
+  })
 })

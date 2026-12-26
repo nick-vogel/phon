@@ -2,6 +2,7 @@ import type { LucideIcon } from 'lucide-react-native'
 import { useMemo } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { useTheme } from '../theme/use-theme'
+import { useAnnounced } from '../use-announced'
 import { BANNER_COLOURS } from './banner-colours'
 
 export interface BannerProps {
@@ -17,7 +18,8 @@ export interface BannerProps {
  * A notice on a rounded card, with one optional action. The text and icon are `foreground` on
  * `muted` and the action is a pill on `primary`, both pairs AA in each mode. The text grows with
  * the phone's text size and is never cut: the row wraps, so at the largest sizes the action drops
- * to its own line. VoiceOver reads the icon and text as one item and the action as a second.
+ * to its own line. VoiceOver reads the icon and text as one item and the action as a second. The
+ * text is also spoken once when it appears or changes, since iOS speaks no alert by itself.
  */
 export function Banner({ icon: Icon, text, action }: BannerProps) {
   const { tokens } = useTheme()
@@ -68,6 +70,7 @@ export function Banner({ icon: Icon, text, action }: BannerProps) {
     [tokens],
   )
   const hasText = typeof text === 'string' && text !== ''
+  useAnnounced(hasText ? text : null)
   return (
     <View style={styles.card}>
       {(Icon || hasText) && (

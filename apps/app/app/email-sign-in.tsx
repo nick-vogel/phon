@@ -12,6 +12,7 @@ import type { ThemeTokens } from '../src/theme/theme'
 import { useTheme } from '../src/theme/use-theme'
 import { Button } from '../src/ui/button'
 import { TextField } from '../src/ui/text-field'
+import { useAnnounced } from '../src/use-announced'
 
 /** What the code step says once a code was asked for, whatever the address. */
 const SENT_TEXT = "If this address is on your church's Planning Center profile, we sent it a code."
@@ -53,6 +54,7 @@ export default function EmailSignIn() {
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
+  useAnnounced(notice)
 
   const loadChurches = useCallback(() => {
     setChurches({ state: 'loading' })

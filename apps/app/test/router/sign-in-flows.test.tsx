@@ -1,5 +1,5 @@
 import type { ChannelList, Member } from '@phon/api-types'
-import { fireEvent, screen, testRouter } from 'expo-router/testing-library'
+import { fireEvent, screen, testRouter, waitFor } from 'expo-router/testing-library'
 import { AccessibilityInfo } from 'react-native'
 import { alertAnswers, answerServer, planningCenterAnswers } from './fakes'
 import { startApp } from './start-app'
@@ -123,6 +123,34 @@ test('the screen reader is handed the sync account screen outcome when it appear
 
   const line = await screen.findByText('Connecting was cancelled.')
   expect(announce).toHaveBeenCalledWith(line.props.children)
+})
+
+// phon#122
+test('the screen reader is handed the email sign-in notice each time one appears', async () => {
+  answerServer('GET', '/churches', {
+    status: 200,
+    body: { churches: [{ churchId: 'church-1', name: 'Riverside Chapel' }] },
+  })
+  answerServer('POST', '/auth/email/code', { status: 204 })
+  answerServer('POST', '/auth/email/session', { status: 400, body: {} })
+  await startApp({ initialUrl: '/sign-in' })
+  await fireEvent.press(await screen.findByRole('button', { name: 'Sign in with an email code' }))
+  await fireEvent.press(await screen.findByRole('button', { name: 'Riverside Chapel' }))
+  await fireEvent.changeText(screen.getByLabelText('Email address'), 'ruth@example.com')
+  expect(announce).not.toHaveBeenCalled()
+
+  await fireEvent.press(screen.getByRole('button', { name: 'Send a code' }))
+  const sent = (await screen.findByText(/we sent it a code/)).props.children
+  expect(announce.mock.calls).toEqual([[sent]])
+
+  await fireEvent.changeText(screen.getByLabelText('Sign-in code'), '111111')
+  await fireEvent.press(screen.getByRole('button', { name: 'Sign in' }))
+  const wrong = (await screen.findByText(/That code did not work/)).props.children
+  expect(announce.mock.calls).toEqual([[sent], [wrong]])
+
+  // The same words again are a new answer.
+  await fireEvent.press(screen.getByRole('button', { name: 'Sign in' }))
+  await waitFor(() => expect(announce.mock.calls).toEqual([[sent], [wrong], [wrong]]))
 })
 
 test('a connected sync account returns to sign-in, shows the success line, and announces it', async () => {
