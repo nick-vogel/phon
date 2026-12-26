@@ -72,6 +72,7 @@ import {
   type MentionablePerson,
   MentionSuggestions,
   mentionedIds,
+  mentionPicked,
   mentionQuery,
   mentionSuggestions,
 } from '../../src/mention-completion'
@@ -639,7 +640,7 @@ export default function ChannelScreen() {
     [pending, socket, sendOnSocket],
   )
 
-  const query = mentionQuery(draft)
+  const query = mentionPicked(draft, picked) ? null : mentionQuery(draft)
   const suggestions = useMemo(
     () => (query === null ? [] : mentionSuggestions(people, query, me?.personId ?? null)),
     [people, query, me],
