@@ -55,6 +55,10 @@ export default function EmailSignIn() {
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   useAnnounced(notice)
+  // Why there is no church to pick from. A new try takes it off first, so it is spoken each time.
+  const churchesText =
+    churches.state === 'failed' ? TRY_AGAIN_TEXT : churches.state === 'wait' ? WAIT_TEXT : null
+  useAnnounced(churchesText)
 
   const loadChurches = useCallback(() => {
     setChurches({ state: 'loading' })
@@ -150,11 +154,9 @@ export default function EmailSignIn() {
           Pick your church
         </Text>
         {churches.state === 'loading' && <ActivityIndicator color={tokens.mutedForeground} />}
-        {(churches.state === 'failed' || churches.state === 'wait') && (
+        {churchesText !== null && (
           <>
-            <Text style={styles.note}>
-              {churches.state === 'wait' ? WAIT_TEXT : TRY_AGAIN_TEXT}
-            </Text>
+            <Text style={styles.note}>{churchesText}</Text>
             <Button label="Try again" variant="plain" onPress={loadChurches} />
           </>
         )}

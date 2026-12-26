@@ -1,7 +1,7 @@
 import type { ChannelList, Member } from '@phon/api-types'
 import { fireEvent, screen, testRouter, waitFor } from 'expo-router/testing-library'
 import { AccessibilityInfo } from 'react-native'
-import { alertAnswers, answerServer, planningCenterAnswers } from './fakes'
+import { alertAnswers, answerServer, holdServer, planningCenterAnswers } from './fakes'
 import { startApp } from './start-app'
 import { findSignInButton, openSyncAccountScreen } from './steps'
 import { connectSyncAccountFromSignIn, SYNC_CONNECTED_LINE } from './sync-connect'
@@ -151,6 +151,36 @@ test('the screen reader is handed the email sign-in notice each time one appears
   // The same words again are a new answer.
   await fireEvent.press(screen.getByRole('button', { name: 'Sign in' }))
   await waitFor(() => expect(announce.mock.calls).toEqual([[sent], [wrong], [wrong]]))
+})
+
+// phon#126
+test('the screen reader is handed the reason each time the church list does not load, and nothing when it does', async () => {
+  answerServer('GET', '/churches', { status: 500, body: {} })
+  await startApp({ initialUrl: '/sign-in' })
+  await fireEvent.press(await screen.findByRole('button', { name: 'Sign in with an email code' }))
+  const failed = (await screen.findByText(/Something went wrong/)).props.children
+  expect(announce.mock.calls).toEqual([[failed]])
+
+  // The same words again are a new answer.
+  const retry = holdServer('GET', '/churches')
+  await fireEvent.press(screen.getByRole('button', { name: 'Try again' }))
+  expect(screen.queryByText(failed)).toBeNull()
+  expect(announce.mock.calls).toEqual([[failed]])
+  await retry.answer(0, { status: 500, body: {} })
+  expect(announce.mock.calls).toEqual([[failed], [failed]])
+
+  answerServer('GET', '/churches', { status: 429, body: {} })
+  await fireEvent.press(screen.getByRole('button', { name: 'Try again' }))
+  const wait = (await screen.findByText(/Too many tries/)).props.children
+  expect(announce.mock.calls).toEqual([[failed], [failed], [wait]])
+
+  answerServer('GET', '/churches', {
+    status: 200,
+    body: { churches: [{ churchId: 'church-1', name: 'Riverside Chapel' }] },
+  })
+  await fireEvent.press(screen.getByRole('button', { name: 'Try again' }))
+  await screen.findByRole('button', { name: 'Riverside Chapel' })
+  expect(announce.mock.calls).toEqual([[failed], [failed], [wait]])
 })
 
 test('a connected sync account returns to sign-in, shows the success line, and announces it', async () => {
