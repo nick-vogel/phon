@@ -1,6 +1,6 @@
 import type { ChannelList, Member } from '@phon/api-types'
 import { fireEvent, screen, testRouter, waitFor } from 'expo-router/testing-library'
-import { AccessibilityInfo } from 'react-native'
+import { AccessibilityInfo, StyleSheet } from 'react-native'
 import { alertAnswers, answerServer, holdServer, planningCenterAnswers } from './fakes'
 import { startApp } from './start-app'
 import { findSignInButton, openSyncAccountScreen } from './steps'
@@ -18,6 +18,14 @@ function insideScrollView(node: { parent: { type: unknown; parent: unknown } | n
 // What these tests cannot observe, and the Simulator walk that covers them: see `startApp`.
 // React Native's Jest preset mocks `AccessibilityInfo`, so these verify what the app hands the
 // screen reader; VoiceOver itself is covered in the Simulator walk.
+
+/** The sides of a rendered choice that draw a line around it. */
+function edges(choice: { props: { style?: unknown } }): string[] {
+  const style = StyleSheet.flatten(choice.props.style as object) as Record<string, unknown>
+  return ['Top', 'Right', 'Bottom', 'Left'].filter(
+    (side) => Number(style[`border${side}Width`]) > 0,
+  )
+}
 
 const announce = AccessibilityInfo.announceForAccessibility as jest.Mock
 
@@ -181,6 +189,63 @@ test('the screen reader is handed the reason each time the church list does not 
   await fireEvent.press(screen.getByRole('button', { name: 'Try again' }))
   await screen.findByRole('button', { name: 'Riverside Chapel' })
   expect(announce.mock.calls).toEqual([[failed], [failed], [wait]])
+})
+
+// phon#128. Jest draws nothing, so this holds that each choice is a row of one edged group. How
+// the edge looks in light and dark mode is for the Simulator walk.
+test('the churches and the names to pick from are the edged rows of a list, and a name takes one press', async () => {
+  answerServer('GET', '/churches', {
+    status: 200,
+    body: {
+      churches: [
+        { churchId: 'church-1', name: 'Riverside Chapel' },
+        { churchId: 'church-2', name: 'Hilltop Chapel' },
+      ],
+    },
+  })
+  answerServer('POST', '/auth/email/code', { status: 204 })
+  answerServer('POST', '/auth/email/session', {
+    status: 200,
+    body: {
+      choiceToken: 'choice-1',
+      people: [
+        { personId: 'ruth', name: 'Ruth Example' },
+        { personId: 'tess', name: 'Tess Example' },
+      ],
+    },
+  })
+  await startApp({ initialUrl: '/sign-in' })
+  await fireEvent.press(await screen.findByRole('button', { name: 'Sign in with an email code' }))
+
+  const church = await screen.findByRole('button', { name: 'Riverside Chapel' })
+  expect(edges(church)).toEqual(['Top', 'Right', 'Bottom', 'Left'])
+  expect(edges(screen.getByRole('button', { name: 'Hilltop Chapel' }))).toEqual([
+    'Right',
+    'Bottom',
+    'Left',
+  ])
+
+  await fireEvent.press(church)
+  await fireEvent.changeText(screen.getByLabelText('Email address'), 'ruth@example.com')
+  await fireEvent.press(screen.getByRole('button', { name: 'Send a code' }))
+  await fireEvent.changeText(await screen.findByLabelText('Sign-in code'), '111111')
+  await fireEvent.press(screen.getByRole('button', { name: 'Sign in' }))
+
+  const ruth = await screen.findByRole('button', { name: 'Ruth Example' })
+  expect(edges(ruth)).toEqual(['Top', 'Right', 'Bottom', 'Left'])
+  expect(edges(screen.getByRole('button', { name: 'Tess Example' }))).toEqual([
+    'Right',
+    'Bottom',
+    'Left',
+  ])
+
+  const chosen = holdServer('POST', '/auth/email/choice')
+  await fireEvent.press(ruth)
+  await fireEvent.press(screen.getByRole('button', { name: 'Ruth Example' }))
+  await fireEvent.press(screen.getByRole('button', { name: 'Tess Example' }))
+  expect(chosen.count).toBe(1)
+  await chosen.answer(0, { status: 500, body: {} })
+  expect(await screen.findByText(/Something went wrong/)).toBeOnTheScreen()
 })
 
 test('a connected sync account returns to sign-in, shows the success line, and announces it', async () => {
