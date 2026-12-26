@@ -1,7 +1,11 @@
 import { router } from 'expo-router'
 import { fireEvent, screen } from 'expo-router/testing-library'
 import { act } from 'react'
-import { alertAnswers, answerServer, openLink, planningCenterAnswers } from './fakes'
+import { channelsChanged } from '../../src/api/client'
+import { saveSession } from '../../src/api/session'
+import type * as Push from '../../src/push'
+import { markUrgentSetupSeen } from '../../src/urgent-setup'
+import { alertAnswers, answerServer, holdServer, openLink, planningCenterAnswers } from './fakes'
 import { startApp } from './start-app'
 import { findSignInButton, openSyncAccountScreen } from './steps'
 
@@ -82,4 +86,95 @@ test('a member who opened the sync account screen before signing in lands on the
   await fireEvent.press(await screen.findByRole('button', { name: 'Sign out' }))
 
   expect(await findSignInButton()).toBeOnTheScreen()
+})
+
+// phon#117: the number the member's channel list put on the app icon goes with their session. The
+// icon itself is the phone's: the phone's answer to each set is the stand-in's.
+describe("the app icon's number", () => {
+  const list = (mentions: number) => ({
+    status: 200,
+    body: {
+      channels: [{ id: 'channel-1', name: 'Welcome', kind: 'open', canPost: true, mentions }],
+    },
+  })
+  let icon: number
+  let setBadge: jest.SpyInstance
+
+  beforeEach(() => {
+    // A push left a number before the app opened.
+    icon = 2
+    // `fakes.ts` mocks the module, and the app calls through the mock's own object.
+    setBadge = jest
+      .spyOn(jest.requireMock<typeof Push>('../../src/push'), 'setAppBadgeCount')
+      .mockImplementation(async (count) => {
+        icon = count
+        return true
+      })
+  })
+  afterEach(() => {
+    setBadge.mockRestore()
+  })
+
+  /** Opens the app signed in, with three unread mentions. */
+  async function openSignedIn() {
+    await saveSession('test-session')
+    await markUrgentSetupSeen()
+    answerServer('GET', '/me/oversight-notice', { status: 200, body: { seen: true } })
+    answerServer('GET', '/channels', list(3))
+    await startApp({ initialUrl: '/' })
+    await screen.findByRole('button', { name: /^Welcome/ })
+    expect(icon).toBe(3)
+  }
+
+  async function signOut() {
+    await fireEvent.press(await screen.findByRole('button', { name: 'Settings' }))
+    alertAnswers('Sign out')
+    await fireEvent.press(await screen.findByRole('button', { name: 'Sign out' }))
+  }
+
+  test('goes when the member signs out', async () => {
+    await openSignedIn()
+
+    await signOut()
+
+    await findSignInButton()
+    expect(icon).toBe(0)
+  })
+
+  test('goes when the server ended the session, as when an admin signs the member out everywhere', async () => {
+    await openSignedIn()
+    answerServer('GET', '/channels', { status: 401 })
+
+    await act(async () => channelsChanged())
+
+    await findSignInButton()
+    expect(icon).toBe(0)
+  })
+
+  test('stays gone when a channel list asked for before the sign-out answers after it', async () => {
+    await openSignedIn()
+    const late = holdServer('GET', '/channels')
+    await act(async () => channelsChanged())
+    expect(late.count).toBe(1)
+    await signOut()
+    await findSignInButton()
+
+    await late.answer(0, list(5))
+
+    expect(icon).toBe(0)
+  })
+
+  test('never holds up a sign-out, whatever the phone answers', async () => {
+    await openSignedIn()
+    const asked: number[] = []
+    setBadge.mockImplementation((count: number) => {
+      asked.push(count)
+      return new Promise(() => {})
+    })
+
+    await signOut()
+
+    expect(await findSignInButton()).toBeOnTheScreen()
+    expect(asked).toEqual([0])
+  })
 })
