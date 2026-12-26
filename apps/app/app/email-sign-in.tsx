@@ -11,6 +11,7 @@ import {
 import type { ThemeTokens } from '../src/theme/theme'
 import { useTheme } from '../src/theme/use-theme'
 import { Button } from '../src/ui/button'
+import { ListRow } from '../src/ui/list-row'
 import { TextField } from '../src/ui/text-field'
 import { useAnnounced } from '../src/use-announced'
 
@@ -163,16 +164,19 @@ export default function EmailSignIn() {
         {churches.state === 'loaded' && churches.churches.length === 0 && (
           <Text style={styles.note}>No church is connected to Phon yet.</Text>
         )}
-        {churches.state === 'loaded' &&
-          churches.churches.map((church) => (
-            <Button
-              key={church.churchId}
-              label={church.name}
-              variant="secondary"
-              align="start"
-              onPress={() => goTo({ step: 'address', church })}
-            />
-          ))}
+        {churches.state === 'loaded' && churches.churches.length > 0 && (
+          <View style={styles.choices}>
+            {churches.churches.map((church, index) => (
+              <ListRow
+                key={church.churchId}
+                title={church.name}
+                onPress={() => goTo({ step: 'address', church })}
+                first={index === 0}
+                last={index === churches.churches.length - 1}
+              />
+            ))}
+          </View>
+        )}
       </ScrollView>
     )
   }
@@ -229,16 +233,20 @@ export default function EmailSignIn() {
           Who is signing in?
         </Text>
         <Text style={styles.body}>More than one person uses this address. Pick your name.</Text>
-        {step.people.map((person) => (
-          <Button
-            key={person.personId}
-            label={person.name}
-            variant="secondary"
-            align="start"
-            disabled={busy}
-            onPress={() => choose(step.church, step.address, step.choiceToken, person.personId)}
-          />
-        ))}
+        <View style={styles.choices}>
+          {step.people.map((person, index) => (
+            <ListRow
+              key={person.personId}
+              title={person.name}
+              disabled={busy}
+              onPress={() =>
+                void choose(step.church, step.address, step.choiceToken, person.personId)
+              }
+              first={index === 0}
+              last={index === step.people.length - 1}
+            />
+          ))}
+        </View>
         {busy && <ActivityIndicator color={tokens.mutedForeground} />}
         {notice !== null && <Text style={styles.note}>{notice}</Text>}
         <Button
@@ -301,7 +309,8 @@ export default function EmailSignIn() {
 
 /**
  * Each step scrolls on the background, so at the largest text size nothing is cut off; the address
- * and code steps also move their buttons above the keyboard.
+ * and code steps also move their buttons above the keyboard. The rows of the choices bring their own
+ * inset, which the group takes back, so their edge lines up with the heading.
  */
 function stylesFor(tokens: ThemeTokens) {
   return StyleSheet.create({
@@ -310,6 +319,7 @@ function stylesFor(tokens: ThemeTokens) {
     heading: { color: tokens.foreground, fontSize: tokens.type.title2, fontWeight: '700' },
     body: { color: tokens.foreground, fontSize: tokens.type.body },
     note: { color: tokens.foreground, fontSize: tokens.type.subheadline },
+    choices: { marginHorizontal: -tokens.spacing.lg },
     codeInput: {
       fontSize: tokens.type.title2,
       letterSpacing: 6,
