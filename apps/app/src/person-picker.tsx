@@ -17,8 +17,8 @@ const NO_MATCH_TEXT = 'No one matches that name.'
  * draws the check mark, so the state shows by shape, not by colour alone. The server decides
  * whether the set is allowed.
  *
- * The search narrows the rows to the names that match and the people already picked, who stay in
- * their place in the list. It never changes who is picked (phon#129).
+ * The search narrows the rows to the names that match, then the other people already picked, so a
+ * match never sits below them, out of sight. It never changes who is picked (phon#129).
  */
 export function PersonPicker({
   people,
@@ -37,7 +37,10 @@ export function PersonPicker({
     () => new Set(peopleMatching(people, query).map((person) => person.personId)),
     [people, query],
   )
-  const shown = people.filter(({ personId }) => matching.has(personId) || picked.has(personId))
+  const shown = [
+    ...people.filter(({ personId }) => matching.has(personId)),
+    ...people.filter(({ personId }) => !matching.has(personId) && picked.has(personId)),
+  ]
   const noMatch = people.length > 0 && matching.size === 0
   useAnnounced(noMatch ? NO_MATCH_TEXT : null)
   const { tokens } = useTheme()

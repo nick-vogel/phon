@@ -23,7 +23,8 @@ const KIND_LABELS: Record<CreatableChannelKind, string> = {
  * The new-channel screen: a name, and the kinds the server says this person may create. A chat
  * admin sees open channels only; an admin also sees private channels and picks their members. The
  * server decides whether the channel is allowed. A search for members moves to the top of the
- * page, and a drag takes the keyboard away, so the people it leaves are in view.
+ * page, and a drag takes the keyboard away, so the people it leaves are in view. The page is always
+ * long enough for that, however few they are.
  */
 export default function NewChannel() {
   const router = useRouter()
@@ -35,7 +36,8 @@ export default function NewChannel() {
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const page = useRef<ScrollViewInstance>(null)
-  const membersTop = useRef(0)
+  const [pageHeight, setPageHeight] = useState(0)
+  const [membersTop, setMembersTop] = useState(0)
   const { tokens } = useTheme()
   const styles = useMemo(() => stylesFor(tokens), [tokens])
 
@@ -83,7 +85,11 @@ export default function NewChannel() {
     <ScrollView
       ref={page}
       style={styles.page}
-      contentContainerStyle={styles.content}
+      onLayout={({ nativeEvent }) => setPageHeight(nativeEvent.layout.height)}
+      contentContainerStyle={[
+        styles.content,
+        kind === 'private' && { minHeight: membersTop + pageHeight },
+      ]}
       contentInsetAdjustmentBehavior="automatic"
       keyboardShouldPersistTaps="handled"
       automaticallyAdjustKeyboardInsets
@@ -118,11 +124,7 @@ export default function NewChannel() {
         />
       ))}
       {kind === 'private' && (
-        <View
-          onLayout={({ nativeEvent }) => {
-            membersTop.current = nativeEvent.layout.y
-          }}
-        >
+        <View onLayout={({ nativeEvent }) => setMembersTop(nativeEvent.layout.y)}>
           <SectionHeader title="Members (at least three)" />
           {people === null ? (
             <SectionFooter text={'Loading people'} />
@@ -131,7 +133,7 @@ export default function NewChannel() {
               people={people}
               picked={picked}
               onChange={setPicked}
-              onSearch={() => page.current?.scrollTo({ y: membersTop.current })}
+              onSearch={() => page.current?.scrollTo({ y: membersTop })}
             />
           )}
         </View>

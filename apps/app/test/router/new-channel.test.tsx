@@ -1,6 +1,6 @@
 import type { Member, Person } from '@phon/api-types'
 import { fireEvent, screen, waitFor } from 'expo-router/testing-library'
-import { AccessibilityInfo } from 'react-native'
+import { AccessibilityInfo, StyleSheet } from 'react-native'
 import { saveSession } from '../../src/api/session'
 import { markUrgentSetupSeen } from '../../src/urgent-setup'
 import { answerServer } from './fakes'
@@ -48,7 +48,7 @@ async function openPrivateChannel(people = PEOPLE): Promise<void> {
 }
 
 // phon#129
-test('a search narrows the people to pick from, keeps the picked ones in view, and changes no pick', async () => {
+test('a search narrows the people to its matches, then the others already picked, and changes no pick', async () => {
   await openPrivateChannel()
   await fireEvent.press(screen.getByRole('checkbox', { name: 'Ana Example' }))
   await fireEvent.press(screen.getByRole('checkbox', { name: 'Bo Example' }))
@@ -57,9 +57,9 @@ test('a search narrows the people to pick from, keeps the picked ones in view, a
   await fireEvent.changeText(search, 'jose')
   await waitFor(() =>
     expect(rows()).toEqual([
+      ['José Example', false],
       ['Ana Example', true],
       ['Bo Example', true],
-      ['José Example', false],
     ]),
   )
 
@@ -90,4 +90,21 @@ test('a search that matches no one says so, once to the screen reader, with the 
   expect(announce.mock.calls).toEqual([[line.props.children]])
   await fireEvent.changeText(search, 'rosa')
   await waitFor(() => expect(screen.queryByText(/No one matches/)).toBeNull())
+})
+
+// A page shorter than this cannot scroll the search to its top, and the people it leaves then sit
+// under the keyboard. Jest lays nothing out, so the heights here are given.
+test('the page is long enough to bring the search to its top, however few people it leaves', async () => {
+  await openPrivateChannel()
+  const layout = (y: number, height: number) => ({
+    nativeEvent: { layout: { x: 0, y, width: 390, height } },
+  })
+  // Each event goes to the nearest view around the text that asks for its layout.
+  await fireEvent(screen.getByText('Name'), 'layout', layout(0, 742))
+  await fireEvent(screen.getByText(/^Members/), 'layout', layout(350, 250))
+
+  let page = screen.getByText('Name')
+  while (page.parent !== null && page.type !== 'RCTScrollView') page = page.parent
+  const content = StyleSheet.flatten(page.props.contentContainerStyle)
+  expect(content.minHeight).toBe(350 + 742)
 })
