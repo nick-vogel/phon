@@ -1,7 +1,7 @@
 import type { CreatableChannelKind, Member, Person } from '@phon/api-types'
 import { useRouter } from 'expo-router'
-import { useEffect, useMemo, useState } from 'react'
-import { ScrollView, StyleSheet, Text, View } from 'react-native'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { ScrollView, type ScrollViewInstance, StyleSheet, Text, View } from 'react-native'
 import { createChannel, getMe, getPeople, ServerError } from '../src/api/client'
 import { channelRouteParams } from '../src/channel-route'
 import { PersonPicker } from '../src/person-picker'
@@ -22,7 +22,8 @@ const KIND_LABELS: Record<CreatableChannelKind, string> = {
 /**
  * The new-channel screen: a name, and the kinds the server says this person may create. A chat
  * admin sees open channels only; an admin also sees private channels and picks their members. The
- * server decides whether the channel is allowed.
+ * server decides whether the channel is allowed. A search for members moves to the top of the
+ * page, and a drag takes the keyboard away, so the people it leaves are in view.
  */
 export default function NewChannel() {
   const router = useRouter()
@@ -33,6 +34,8 @@ export default function NewChannel() {
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const page = useRef<ScrollViewInstance>(null)
+  const membersTop = useRef(0)
   const { tokens } = useTheme()
   const styles = useMemo(() => stylesFor(tokens), [tokens])
 
@@ -78,10 +81,13 @@ export default function NewChannel() {
   const options = me?.canCreate ?? []
   return (
     <ScrollView
+      ref={page}
       style={styles.page}
       contentContainerStyle={styles.content}
       contentInsetAdjustmentBehavior="automatic"
       keyboardShouldPersistTaps="handled"
+      automaticallyAdjustKeyboardInsets
+      keyboardDismissMode="on-drag"
     >
       <View style={styles.firstGroup}>
         <ListRow
@@ -112,12 +118,21 @@ export default function NewChannel() {
         />
       ))}
       {kind === 'private' && (
-        <View>
+        <View
+          onLayout={({ nativeEvent }) => {
+            membersTop.current = nativeEvent.layout.y
+          }}
+        >
           <SectionHeader title="Members (at least three)" />
           {people === null ? (
             <SectionFooter text={'Loading people'} />
           ) : (
-            <PersonPicker people={people} picked={picked} onChange={setPicked} />
+            <PersonPicker
+              people={people}
+              picked={picked}
+              onChange={setPicked}
+              onSearch={() => page.current?.scrollTo({ y: membersTop.current })}
+            />
           )}
         </View>
       )}
