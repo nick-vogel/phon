@@ -921,8 +921,10 @@ export class Channel extends DurableObject<Env> {
    * The one way a message is posted, a text send's and an image's alike: once the church directory
    * says its holder may post here, it is stored, broadcast to every socket, and handed to the
    * alerts. The directory is asked on every post, so a role change takes effect on the next
-   * message, and it keeps only the @mentions the channel's members can receive. The client ID, when
-   * the send had one, is stored with it and goes on its author's copies only.
+   * message, and it keeps only the @mentions the channel's members can receive. Its answer has the
+   * author's photo, which goes with the broadcast: every reader of it may read the channel's
+   * history, which carries the same photo. The client ID, when the send had one, is stored with it
+   * and goes on its author's copies only.
    */
   private async post(
     holder: SocketHolder,
@@ -983,6 +985,7 @@ export class Channel extends DurableObject<Env> {
       send(socket, {
         type: 'message',
         message: reader.personId === message.authorId ? authorsCopy : message,
+        ...(post.avatar ? { authorAvatar: post.avatar } : {}),
       })
     }
 

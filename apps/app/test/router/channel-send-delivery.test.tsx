@@ -371,3 +371,37 @@ test('a repeated send the author deleted from another phone is settled, not show
   expect(screen.queryByText(BODY)).toBeNull()
   expect(screen.queryByText('Refused')).toBeNull()
 })
+
+// phon#120: the history read before a person's first message carries no photo of theirs, and the
+// people list carries none at all, so the live message brings it.
+test("a new author's first live message shows their photo, and one sent with none shows initials", async () => {
+  const photo = 'https://avatars.example/bea.jpg'
+  const socket = await openChannel()
+  answerServer('GET', '/channels/channel-1/people', {
+    status: 200,
+    body: {
+      people: [
+        { personId: 'person-2', name: 'Bea Example' },
+        { personId: 'person-3', name: 'Cy Stone' },
+      ],
+    },
+  })
+
+  await socket.deliver({
+    type: 'message',
+    message: storedCopy({ id: 'message-2', authorId: 'person-2' }),
+    authorAvatar: photo,
+  })
+  await socket.deliver({
+    type: 'message',
+    message: storedCopy({ id: 'message-3', authorId: 'person-3', body: 'I will be there' }),
+  })
+  await layOutChat()
+
+  const photos = screen.container
+    .queryAll((element) => element.type === 'Image')
+    .map((image) => image.props.source)
+  expect(photos).toContainEqual({ uri: photo })
+  expect(screen.queryByText('BE')).toBeNull()
+  expect(screen.getByText('CS')).toBeOnTheScreen()
+})

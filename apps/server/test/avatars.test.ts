@@ -3,6 +3,7 @@ import {
   approveBirthdate,
   asMember,
   enterBirthdate,
+  openSocket,
   postMessage,
   readHistory,
   readMe,
@@ -88,6 +89,33 @@ describe("an adult's Planning Center photo", () => {
 
     expect((await readMe(churchId, 'ada')).avatar).toBe(ADA_PHOTO)
     expect(await authorAvatars(churchId, 'team-21')).toEqual({ ada: ADA_PHOTO })
+  })
+
+  // phon#120: the reader's app has read the history before the author's first message.
+  it('comes with their live message, to the people who read the channel, and not for a minor', async () => {
+    const tess = {
+      id: 'tess',
+      name: 'Tess Okafor',
+      birthdate: birthdateFor(15),
+      photoUrl: photo('tess'),
+    }
+    const { churchId } = await connectedChurch(teams([tess]))
+    await runScheduled()
+    const reader = await openSocket(churchId, 'qin', 'team-21')
+
+    await postMessage(churchId, 'ada', 'team-21', 'Rehearsal at six')
+    const fromAda = await reader.nextFrame()
+    await postMessage(churchId, 'tess', 'team-21', 'On my way')
+    const fromTess = await reader.nextFrame()
+    await postMessage(churchId, 'quy', 'team-21', 'Me too')
+    const fromQuy = await reader.nextFrame()
+    reader.close()
+
+    expect(fromAda).toMatchObject({ message: { authorId: 'ada' }, authorAvatar: ADA_PHOTO })
+    expect(fromTess).toMatchObject({ message: { authorId: 'tess' } })
+    expect(fromTess).not.toHaveProperty('authorAvatar')
+    expect(fromQuy).toMatchObject({ message: { authorId: 'quy' } })
+    expect(fromQuy).not.toHaveProperty('authorAvatar')
   })
 
   it("comes from the team's leaders when they lead a team without being listed on it", async () => {

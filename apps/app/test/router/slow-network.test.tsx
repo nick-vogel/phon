@@ -1,7 +1,7 @@
-import type { ChannelList, Member } from '@phon/api-types'
+import type { ChannelList, Member, Report } from '@phon/api-types'
 import { fireEvent, screen, testRouter } from 'expo-router/testing-library'
 import { act } from 'react'
-import { AppState } from 'react-native'
+import { AppState, type AppStateStatus } from 'react-native'
 import { saveSession } from '../../src/api/session'
 import { markUrgentSetupSeen } from '../../src/urgent-setup'
 import { installChannelSocket } from './channel-socket'
@@ -9,8 +9,8 @@ import { answerServer, holdServer, planningCenterAnswers } from './fakes'
 import { startApp } from './start-app'
 import { findSignInButton } from './steps'
 
-// The launch and the channel list on a network that never answers, or that fails for a while
-// (phon#98, phon#100). What these tests cannot observe, and the Simulator walk that covers them:
+// The launch, the channel list and the Reports screen on a network that never answers, or that fails
+// for a while (phon#98, phon#100, phon#118). What these tests cannot observe, and the Simulator walk that covers them:
 // see `startApp`. Jest draws no native launch screen, so a frame with nothing in it stands for it.
 
 const MEMBER: Member = {
@@ -160,4 +160,134 @@ test('phon#100: a list that never loaded still shows its error', async () => {
   await startApp({ initialUrl: '/' })
 
   expect(await screen.findByText(LIST_FAILED)).toBeOnTheScreen()
+})
+
+describe('phon#118: the Reports screen', () => {
+  const REPORTS_FAILED = 'Reports could not be loaded. Pull down to try again.'
+  const REFUSED = 'Only admins and chat admins can see reports.'
+
+  function report(reportId: string, channelName: string): Report {
+    return {
+      reportId,
+      channelId: `channel-${reportId}`,
+      channelName,
+      reporterId: 'person-2',
+      reporterName: 'Bea Example',
+      reportedAt: '2026-12-01T09:01:00.000Z',
+      authorId: 'person-3',
+      authorName: 'Cy Example',
+      message: null,
+    }
+  }
+  const welcome = report('1', 'Welcome')
+  const kitchen = report('2', 'Kitchen')
+  const answerReports = (...reports: Report[]) =>
+    answerServer('GET', '/reports', { status: 200, body: { reports } })
+
+  // React Native's Jest preset mocks `AppState`, so the listeners the app gave it are here.
+  const listening = AppState.addEventListener as jest.Mock
+  /** Moves the whole app through these states, as the phone reports them. */
+  const appGoes = (...states: AppStateStatus[]) =>
+    act(async () => {
+      for (const state of states) {
+        for (const [event, listener] of listening.mock.calls) {
+          if (event === 'change') listener(state)
+        }
+      }
+    })
+  const leaveTheApp = () => appGoes('inactive', 'background')
+  const comeBack = () => appGoes('inactive', 'active')
+  const pull = () => {
+    const [list] = screen.container
+      .queryAll((element) => element.type === 'RCTScrollView')
+      .filter((element) => element.props.refreshControl !== undefined)
+      .slice(-1)
+    return act(async () => list?.props.refreshControl.props.onRefresh())
+  }
+
+  async function openReports() {
+    listening.mockClear()
+    await saveSession('test-session')
+    await markUrgentSetupSeen()
+    answerServer('GET', NOTICE_PATH, { status: 200, body: { seen: true } })
+    answerServer('GET', '/me', { status: 200, body: { ...MEMBER, canModerate: true } })
+    answerServer('GET', '/channels', { status: 200, body: CHANNELS })
+    await startApp({ initialUrl: '/reports' })
+  }
+
+  test('shows a report made while another screen was on top, once it is back in view', async () => {
+    answerReports()
+    await openReports()
+    await screen.findByText('No open reports.')
+    await testRouter.push('/settings')
+    answerReports(welcome)
+
+    await testRouter.back('/reports')
+
+    expect(await screen.findByText('# Welcome')).toBeOnTheScreen()
+  })
+
+  test('shows a report made while the app was away, and asks once', async () => {
+    answerReports()
+    await openReports()
+    await screen.findByText('No open reports.')
+    await leaveTheApp()
+    const reads = holdServer('GET', '/reports')
+
+    await comeBack()
+    await appGoes('inactive', 'active')
+
+    expect(reads.count).toBe(1)
+    await reads.answer(0, { status: 200, body: { reports: [welcome] } })
+    expect(screen.getByText('# Welcome')).toBeOnTheScreen()
+  })
+
+  test('takes a new read on the way back when one was still waiting as the app left, and drops the old answer', async () => {
+    const reads = holdServer('GET', '/reports')
+    await openReports()
+    await screen.findByText('Loading reports')
+    await leaveTheApp()
+
+    await comeBack()
+    expect(reads.count).toBe(2)
+    await reads.answer(1, { status: 200, body: { reports: [welcome] } })
+    await reads.answer(0, { status: 200, body: { reports: [] } })
+
+    expect(screen.getByText('# Welcome')).toBeOnTheScreen()
+  })
+
+  test('keeps its list through a failed read on the way back, and still says when a pull failed', async () => {
+    answerReports(welcome)
+    await openReports()
+    await screen.findByText('# Welcome')
+    await leaveTheApp()
+    const reads = holdServer('GET', '/reports')
+    await comeBack()
+    expect(reads.count).toBe(1)
+    await reads.answer(0, failure)
+    expect(screen.getByText('# Welcome')).toBeOnTheScreen()
+    expect(screen.queryByText(REPORTS_FAILED)).toBeNull()
+
+    answerServer('GET', '/reports', failure)
+    await pull()
+    expect(screen.getByText(REPORTS_FAILED)).toBeOnTheScreen()
+
+    answerReports(kitchen, welcome)
+    await leaveTheApp()
+    await comeBack()
+    expect(await screen.findByText('# Kitchen')).toBeOnTheScreen()
+  })
+
+  test('takes the reports off the screen of a person who may no longer read them', async () => {
+    answerReports(welcome)
+    await openReports()
+    await screen.findByText('# Welcome')
+    await leaveTheApp()
+    answerServer('GET', '/reports', { status: 403, body: {} })
+
+    await comeBack()
+
+    expect(await screen.findByText(REFUSED)).toBeOnTheScreen()
+    expect(screen.queryByText('# Welcome')).toBeNull()
+  })
 })

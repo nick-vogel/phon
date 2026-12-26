@@ -1,7 +1,9 @@
 import type { ChannelHistory, ChannelList, ChannelPeople, Flags, Member } from '@phon/api-types'
-import { fireEvent, screen, waitFor } from 'expo-router/testing-library'
+import { act, fireEvent, screen, waitFor } from 'expo-router/testing-library'
 import { saveSession } from '../../src/api/session'
 import { markUrgentSetupSeen } from '../../src/urgent-setup'
+import { installChannelSocket } from './channel-socket'
+import { layOutChat } from './chat-layout'
 import { answerServer } from './fakes'
 import { startApp } from './start-app'
 
@@ -27,6 +29,10 @@ const CHANNELS: ChannelList = {
   channels: [{ id: 'channel-1', name: 'Welcome', kind: 'open', canPost: true }],
 }
 
+const { fireGestureHandler, getByGestureTestId } = jest.requireActual<
+  typeof import('react-native-gesture-handler/jest-utils')
+>('react-native-gesture-handler/lib/module/jestUtils')
+
 const HISTORY: ChannelHistory = { messages: [], authors: [] }
 
 const PEOPLE: ChannelPeople = { people: [] }
@@ -47,14 +53,14 @@ beforeEach(() => {
   globalThis.WebSocket = SocketThatNeverOpens as unknown as typeof WebSocket
 })
 
-async function openChannel(flags?: Flags) {
+async function openChannel(flags?: Flags, people = PEOPLE) {
   await saveSession('test-session')
   await markUrgentSetupSeen()
   answerServer('GET', '/me/oversight-notice', { status: 200, body: { seen: true } })
   answerServer('GET', '/me', { status: 200, body: { ...MEMBER, flags } })
   answerServer('GET', '/channels', { status: 200, body: CHANNELS })
   answerServer('GET', '/channels/channel-1/messages', { status: 200, body: HISTORY })
-  answerServer('GET', '/channels/channel-1/people', { status: 200, body: PEOPLE })
+  answerServer('GET', '/channels/channel-1/people', { status: 200, body: people })
   await startApp({ initialUrl: '/' })
   await fireEvent.press(await screen.findByText('Welcome'))
   await screen.findByRole('button', { name: 'Send' })
@@ -109,4 +115,95 @@ test('a search that answers 503 with no turned-off problem shows the error and k
   expect(await screen.findByText('GIFs could not be loaded. Try again.')).toBeOnTheScreen()
   await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }))
   expect(screen.getByRole('button', { name: 'Add a GIF' })).toBeOnTheScreen()
+})
+
+// phon#119: the @mention list over a full name typed by hand.
+describe('the @mention list', () => {
+  const NAMED: ChannelPeople = {
+    people: [
+      { personId: 'person-1', name: 'Ada Example' },
+      { personId: 'person-2', name: 'Bea Example' },
+      { personId: 'person-3', name: 'Bea Stone' },
+      { personId: 'person-4', name: 'Cy Park' },
+      { personId: 'person-5', name: 'Cy Parker' },
+      { personId: 'person-6', name: 'José Núñez' },
+      { personId: 'person-7', name: 'Sam' },
+      { personId: 'person-8', name: 'Sam Reed' },
+    ],
+  }
+  const field = () => screen.getByPlaceholderText('Type a message...')
+  const type = async (text: string) => {
+    await fireEvent.changeText(field(), text)
+    await layOutChat()
+  }
+  const offered = () =>
+    screen.queryAllByText(/^@/).map((row) => [row.props.children].flat().join(''))
+  const pick = (name: string) => fireEvent.press(screen.getByRole('button', { name: `@${name}` }))
+
+  test('a full name typed by hand can be picked, and the message mentions that person', async () => {
+    const socket = installChannelSocket()
+    await openChannel(undefined, NAMED)
+    await layOutChat()
+
+    await type('Thanks @Bea Sto')
+    expect(offered()).toEqual(['@Bea Stone'])
+    await pick('Bea Stone')
+
+    expect(field()).toHaveDisplayValue('Thanks @Bea Stone ')
+    expect(offered()).toEqual([])
+    await act(async () => {
+      fireGestureHandler(getByGestureTestId('GC_SEND_TOUCHABLE'), [
+        { pointerInside: true },
+        { pointerInside: true },
+      ])
+    })
+    expect(socket.sent).toMatchObject([
+      { type: 'send', body: 'Thanks @Bea Stone', mentions: ['person-3'] },
+    ])
+  })
+
+  test.each([
+    ['the space after a first name two people share', '@Bea ', ['@Bea Example', '@Bea Stone']],
+    ['a last name after its own space', '@cy park', ['@Cy Park', '@Cy Parker']],
+    ['an accent the member typed', '@José Núñ', ['@José Núñez']],
+    ['an accent the member left out', '@jose nun', ['@José Núñez']],
+  ])('stays open past %s', async (_label, text, names) => {
+    await openChannel(undefined, NAMED)
+    await layOutChat()
+
+    await type(text)
+
+    expect(offered()).toEqual(names)
+  })
+
+  test.each([
+    ['ordinary text after a first name', '@Bea can you bring the coffee?'],
+    ['ordinary text whose letters are inside a name', '@a s'],
+    ['an @ on its own, then text', 'Meet @ s'],
+    ['an email address', 'Write to bea@example.com Bea'],
+    ['an email address that starts with a name', 'Write to cy@park.example'],
+    ["the member's own name", '@Ada Example'],
+  ])('is closed over %s', async (_label, text) => {
+    await openChannel(undefined, NAMED)
+    await layOutChat()
+    await type('@Bea ')
+    expect(offered()).toEqual(['@Bea Example', '@Bea Stone'])
+
+    await type(text)
+
+    expect(offered()).toEqual([])
+  })
+
+  test('stays closed over the text after a picked name that starts another name', async () => {
+    await openChannel(undefined, NAMED)
+    await layOutChat()
+    await type('@Sam')
+    await pick('Sam')
+
+    await type('@Sam re')
+    expect(offered()).toEqual([])
+
+    await type('@Sam meet @Sam re')
+    expect(offered()).toEqual(['@Sam Reed'])
+  })
 })
