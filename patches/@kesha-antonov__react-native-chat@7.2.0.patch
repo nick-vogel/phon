@@ -1056,6 +1056,24 @@ index 3a7740d0b35eef1d7ace7118c98eedb85cd886b4..c0251b2f0ded6bd2ae588d0c32cd4dc6
      $[27] = buttonStyle;
      $[28] = handleActiveStateChange;
      $[29] = handlePress;
+diff --git a/lib/components/mediaViewer/MediaViewerPage.js b/lib/components/mediaViewer/MediaViewerPage.js
+index 56d1c7b5befb65782aed63570185dcb624505565..1f0c9de259c434442cc1fa175c7619deb556a153 100644
+--- a/lib/components/mediaViewer/MediaViewerPage.js
++++ b/lib/components/mediaViewer/MediaViewerPage.js
+@@ -82,9 +82,12 @@ export function MediaViewerPage(t0) {
+   const scale = size ? Math.min(width / size.width, height / size.height) : 1;
+   let t1;
+   if ($[0] !== height || $[1] !== scale || $[2] !== size || $[3] !== width) {
++    // phon#136: the grey behind a picture shows only through a transparent one, where black or
++    // white artwork stays visible, as neither does on the viewer's black.
+     t1 = size ? {
+       width: size.width * scale,
+-      height: size.height * scale
++      height: size.height * scale,
++      backgroundColor: '#808080'
+     } : {
+       width,
+       height
 diff --git a/lib/components/messagePress.d.ts b/lib/components/messagePress.d.ts
 index 26d7220d1855fa2e9d75fd44d76957a97c28229f..322a0c450c15ded57c337aff46758df5fb98c3e7 100644
 --- a/lib/components/messagePress.d.ts

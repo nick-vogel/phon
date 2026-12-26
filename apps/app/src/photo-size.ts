@@ -18,6 +18,31 @@ export function keepsAsPicked(image: { mimeType?: string; uri: string }): boolea
 const ANIMATED_TYPES = new Set(['image/gif', 'image/webp'])
 
 /**
+ * Whether a picked image may have a transparent background to keep: a PNG, typed as `keepsAsPicked`
+ * types one. Being a PNG is not enough, since an iPhone's screenshots are PNGs with no transparent
+ * pixel, so `hasTransparency` answers for the image itself.
+ */
+export function mayBeTransparent(image: { mimeType?: string; uri: string }): boolean {
+  if (image.mimeType !== undefined) return image.mimeType === 'image/png'
+  return /\.png$/i.test(image.uri)
+}
+
+/** How many of a WebP file's first bytes `hasTransparency` reads. */
+export const WEBP_HEADER_BYTES = 21
+
+/**
+ * Whether a lossy WebP file, by its first `WEBP_HEADER_BYTES`, holds a pixel that is not fully
+ * opaque. The first byte in its `VP8X` chunk, byte 20, has an alpha flag, 0x10, which libwebp, the
+ * encoder of both phones, sets from the pixels: an image with an alpha channel and no transparent
+ * pixel is written without it. The chunk alone says nothing, since iOS writes one for the colour
+ * profile it puts in every file.
+ */
+export function hasTransparency(webp: Uint8Array): boolean {
+  const chunk = String.fromCharCode(...webp.subarray(12, 16))
+  return chunk === 'VP8X' && ((webp[20] ?? 0) & 0x10) !== 0
+}
+
+/**
  * The size a photo uploads at: its long side scaled to at most `LONG_SIDE`, the ratio kept. A photo
  * already at or below `LONG_SIDE` keeps its size; it is never scaled up.
  */
