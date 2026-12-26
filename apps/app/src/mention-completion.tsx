@@ -1,6 +1,7 @@
 import type { ChannelPeople } from '@phon/api-types'
 import { useMemo } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
+import { folded } from './folded'
 import type { ThemeTokens } from './theme/theme'
 import { useTheme } from './theme/use-theme'
 import { MENTION_LIST_COLOURS } from './ui/screen-colours'
@@ -19,14 +20,6 @@ const MAX_SUGGESTIONS = 5
 export function mentionQuery(text: string): string | null {
   const match = /(?:^|\s)@([^\s@][^@]*)?$/.exec(text)
   return match === null ? null : (match[1] ?? '')
-}
-
-/** A name or a query as they are compared: in one case, with no accents. */
-function folded(text: string): string {
-  return text
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
 }
 
 /**
