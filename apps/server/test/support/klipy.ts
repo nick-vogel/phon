@@ -10,6 +10,12 @@ export const KLIPY_TEST_KEY = 'phon-test-klipy-key'
  */
 export const KLIPY_SEARCH = `https://api.klipy.com/api/v1/${KLIPY_TEST_KEY}/gifs/search`
 
+/**
+ * KLIPY's trending endpoint as KLIPY documents it (docs.klipy.com/gifs-api/gifs-trending-api.md):
+ * the same query as the search but for `q`, and the same answer.
+ */
+export const KLIPY_TRENDING = `https://api.klipy.com/api/v1/${KLIPY_TEST_KEY}/gifs/trending`
+
 /** One file of an item, as KLIPY answers it. */
 export interface KlipyFile {
   url: string
@@ -64,22 +70,23 @@ export function klipyItem(slug: string, overrides: Partial<KlipyItem> = {}): Kli
 }
 
 export interface FakeKlipyOptions {
-  /** The items of each page, page 1 first. Default one empty page. */
+  /** The items of each page of a search, page 1 first. Default one empty page. */
   pages?: KlipyItem[][]
-  /** Answers every search with this status and body instead, as KLIPY does an error. */
+  /** The items of each page of the trending list, page 1 first. Default one empty page. */
+  trending?: KlipyItem[][]
+  /** Answers every search and trending request with this status and body instead, as KLIPY does an error. */
   failWith?: { status: number; body: unknown }
 }
 
 /**
- * A fake KLIPY GIF search over the network recorder. It stubs `GET KLIPY_SEARCH` whatever its
- * query, answers KLIPY's documented shape with the page the query asks for, and records each call's
- * query.
+ * A fake KLIPY GIF search and trending list over the network recorder. It stubs `GET KLIPY_SEARCH`
+ * and `GET KLIPY_TRENDING` whatever their query, answers KLIPY's documented shape with the page the
+ * query asks for, and records each call's query.
  */
 export function fakeKlipy(options: FakeKlipyOptions = {}) {
-  const pages = options.pages ?? [[]]
   const queries: URLSearchParams[] = []
 
-  network.stubPath('GET', KLIPY_SEARCH, (request) => {
+  const answer = (pages: KlipyItem[][]) => (request: Request) => {
     const query = new URL(request.url).searchParams
     queries.push(query)
     if (options.failWith !== undefined) {
@@ -96,10 +103,12 @@ export function fakeKlipy(options: FakeKlipyOptions = {}) {
         has_next: page < pages.length,
       },
     })
-  })
+  }
+  network.stubPath('GET', KLIPY_SEARCH, answer(options.pages ?? [[]]))
+  network.stubPath('GET', KLIPY_TRENDING, answer(options.trending ?? [[]]))
 
   return {
-    /** The query of each search KLIPY received, in order. */
+    /** The query of each request KLIPY received, in order. */
     queries(): URLSearchParams[] {
       return [...queries]
     },

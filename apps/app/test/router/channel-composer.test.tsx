@@ -1,10 +1,18 @@
-import type { ChannelHistory, ChannelList, ChannelPeople, Flags, Member } from '@phon/api-types'
+import type {
+  ChannelHistory,
+  ChannelList,
+  ChannelPeople,
+  Flags,
+  Gif,
+  GifSearchResults,
+  Member,
+} from '@phon/api-types'
 import { act, fireEvent, screen, waitFor } from 'expo-router/testing-library'
 import { saveSession } from '../../src/api/session'
 import { markUrgentSetupSeen } from '../../src/urgent-setup'
 import { installChannelSocket } from './channel-socket'
 import { layOutChat } from './chat-layout'
-import { answerServer } from './fakes'
+import { answerServer, holdServer } from './fakes'
 import { startApp } from './start-app'
 
 // What these tests cannot observe, and the Simulator walk that covers them: see `startApp`. Nor
@@ -115,6 +123,85 @@ test('a search that answers 503 with no turned-off problem shows the error and k
   expect(await screen.findByText('GIFs could not be loaded. Try again.')).toBeOnTheScreen()
   await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }))
   expect(screen.getByRole('button', { name: 'Add a GIF' })).toBeOnTheScreen()
+})
+
+// phon#130: the GIF keyboard shows trending GIFs while its field is empty.
+describe('the trending GIFs', () => {
+  const gif = (id: string): Gif => {
+    const file = { url: `https://static.klipy.com/ii/${id}/sm.gif`, width: 220, height: 220 }
+    return { id, title: `A ${id} GIF`, preview: file, send: file }
+  }
+  const page = (ids: string[], more: Partial<GifSearchResults> = {}) => ({
+    status: 200,
+    body: { gifs: ids.map(gif), page: 1, hasNext: false, ...more } satisfies GifSearchResults,
+  })
+  /** The GIFs the sheet shows, in order, by what VoiceOver reads. */
+  const shown = () =>
+    screen.queryAllByRole('imagebutton').map((button) => button.props.accessibilityLabel)
+  const openGifs = async () => {
+    await fireEvent.press(screen.getByRole('button', { name: 'Add a GIF' }))
+    return screen.findByPlaceholderText('Search KLIPY')
+  }
+
+  test('show before the member types, a page at a time, and again once the field is cleared', async () => {
+    await openChannel({ ops_gif_search: true })
+    answerServer('GET', '/gifs/trending', page(['wave', 'clap'], { hasNext: true }))
+    answerServer('GET', '/gifs', page(['cheer']))
+
+    const field = await openGifs()
+    await waitFor(() => expect(shown()).toEqual(['A wave GIF', 'A clap GIF']))
+
+    answerServer('GET', '/gifs/trending', page(['bow'], { page: 2 }))
+    await fireEvent(screen.getByRole('imagebutton', { name: 'A wave GIF' }), 'onEndReached')
+    await waitFor(() => expect(shown()).toEqual(['A wave GIF', 'A clap GIF', 'A bow GIF']))
+
+    await fireEvent.changeText(field, 'cheer')
+    await waitFor(() => expect(shown()).toEqual(['A cheer GIF']))
+
+    answerServer('GET', '/gifs/trending', page(['wave']))
+    await fireEvent.changeText(field, '')
+    expect(shown()).toEqual([])
+    await waitFor(() => expect(shown()).toEqual(['A wave GIF']))
+  })
+
+  test('never replace the results of a search when they come late', async () => {
+    await openChannel({ ops_gif_search: true })
+    const trending = holdServer('GET', '/gifs/trending')
+    answerServer('GET', '/gifs', page(['cheer']))
+
+    const field = await openGifs()
+    await waitFor(() => expect(trending.count).toBe(1))
+    await fireEvent.changeText(field, 'cheer')
+    await waitFor(() => expect(shown()).toEqual(['A cheer GIF']))
+    await trending.answer(0, page(['wave']))
+
+    expect(shown()).toEqual(['A cheer GIF'])
+  })
+
+  test('are left out, with no error, on a server that does not know them, and a search still works', async () => {
+    await openChannel({ ops_gif_search: true })
+    const trending = holdServer('GET', '/gifs/trending')
+    answerServer('GET', '/gifs', page(['cheer']))
+
+    const field = await openGifs()
+    await waitFor(() => expect(trending.count).toBe(1))
+    await trending.answer(0, { status: 404 })
+    expect(screen.queryByText('GIFs could not be loaded. Try again.')).toBeNull()
+    expect(screen.queryByText('No GIFs found')).toBeNull()
+
+    await fireEvent.changeText(field, 'cheer')
+    await waitFor(() => expect(shown()).toEqual(['A cheer GIF']))
+  })
+
+  test('that answer turned-off close the GIF keyboard and remove its control', async () => {
+    await openChannel({ ops_gif_search: true })
+    answerServer('GET', '/gifs/trending', { status: 503, body: { problem: 'turned-off' } })
+
+    await openGifs()
+
+    await waitFor(() => expect(screen.queryByPlaceholderText('Search KLIPY')).toBeNull())
+    expect(screen.queryByRole('button', { name: 'Add a GIF' })).toBeNull()
+  })
 })
 
 // phon#119: the @mention list over a full name typed by hand.

@@ -26,7 +26,7 @@ import { REGISTRY_NAME } from './church-registry.ts'
 import { connectRoute } from './connect.ts'
 import { emailSignInRoute } from './email-sign-in.ts'
 import { readFlags, readMinimumAppVersion } from './flags.ts'
-import { searchGifs } from './gifs.ts'
+import { searchGifs, trendingGifs } from './gifs.ts'
 import { healthRoute } from './health.ts'
 import type { Authenticate, Identity } from './identity.ts'
 import { acceptImage, type ImageRefusal, imageKey, MAX_IMAGE_BYTES } from './images.ts'
@@ -242,6 +242,12 @@ export function createWorker(deps: WorkerDeps): ExportedHandler<Env> {
         const identity = await deps.authenticate(request, env)
         if (identity === null) return signInFirst()
         return searchGifs(request, env, identity)
+      }
+
+      if (url.pathname === '/gifs/trending') {
+        const identity = await deps.authenticate(request, env)
+        if (identity === null) return signInFirst()
+        return trendingGifs(request, env, identity)
       }
 
       if (url.pathname === '/people') {

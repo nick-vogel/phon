@@ -80,9 +80,10 @@ export interface GifRendition {
 }
 
 /**
- * One GIF from a search: a G-rated GIF from KLIPY. `preview` is the small file the picker shows;
- * `send` is the file the app downloads and posts with `POST /channels/:channelId/images` as an
- * `image/gif`, like any image. The server picks a `send` file within the image route's size limit.
+ * One GIF from a search or the trending list: a G-rated GIF from KLIPY. `preview` is the small file
+ * the picker shows; `send` is the file the app downloads and posts with
+ * `POST /channels/:channelId/images` as an `image/gif`, like any image. The server picks a `send`
+ * file within the image route's size limit.
  */
 export interface Gif {
   /** KLIPY's slug for the GIF. */
@@ -93,8 +94,9 @@ export interface Gif {
 }
 
 /**
- * The answer to `GET /gifs?q=<text>&page=<n>`: one page of a GIF search, `page` counted from 1, and
- * whether a later page exists.
+ * The answer to `GET /gifs?q=<text>&page=<n>`, one page of a GIF search, and to
+ * `GET /gifs/trending?page=<n>`, one page of the trending GIFs: `page` counted from 1, and whether a
+ * later page exists.
  */
 export interface GifSearchResults {
   gifs: Gif[]
@@ -103,8 +105,8 @@ export interface GifSearchResults {
 }
 
 /**
- * The 503 answer to `GET /gifs` while the `ops_gif_search` flag is off. The server asks KLIPY
- * nothing, so the quota is spent on nothing.
+ * The 503 answer to `GET /gifs` and `GET /gifs/trending` while the `ops_gif_search` flag is off. The
+ * server asks KLIPY nothing, so the quota is spent on nothing.
  */
 export interface GifSearchRefusal {
   problem: 'turned-off'

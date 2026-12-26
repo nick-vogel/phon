@@ -1,4 +1,4 @@
-import type { Gif } from '@phon/api-types'
+import type { Gif, GifSearchResults } from '@phon/api-types'
 import { Search } from 'lucide-react-native'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -13,14 +13,17 @@ import {
   View,
 } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
-import { ServerError, searchGifs } from './api/client'
+import { ServerError, searchGifs, trendingGifs } from './api/client'
 import { appendPage, GIF_SEARCH_PLACEHOLDER } from './gif-search'
 import type { ThemeTokens } from './theme/theme'
 import { useTheme } from './theme/use-theme'
 import { FIELD_COLOURS } from './ui/control-colours'
 import { GIF_PICKER_COLOURS } from './ui/screen-colours'
 
-/** How long typing pauses before a search goes, so a word typed is one search, not one a letter. */
+/**
+ * How long typing pauses before a search goes, so a word typed is one search, not one a letter, and
+ * a field cleared to type another word asks for no trending GIFs in between.
+ */
 const SEARCH_DELAY_MS = 300
 const COLUMNS = 2
 
@@ -28,15 +31,26 @@ function isTurnedOff(error: unknown): boolean {
   return error instanceof ServerError && error.problem === 'turned-off'
 }
 
+/** A server from before the trending GIFs. It has none to show, which is not a failure. */
+function isUnknown(error: unknown): boolean {
+  return error instanceof ServerError && error.problem === 'not-found'
+}
+
+/** One page of the GIFs a search field's text asks for: the trending ones while it is empty. */
+function gifsFor(text: string, page: number): Promise<GifSearchResults> {
+  return text === '' ? trendingGifs(page) : searchGifs(text, page)
+}
+
 type Results =
   | { state: 'idle' }
   | { state: 'searching' }
-  | { state: 'shown'; gifs: Gif[]; page: number; hasNext: boolean }
+  | { state: 'shown'; text: string; gifs: Gif[]; page: number; hasNext: boolean }
   | { state: 'failed' }
 
 /**
  * The GIF keyboard: a sheet with a search field and the GIFs the server answers, two to a row,
- * the next page loaded at the end of the list. A tap hands the GIF to `onPick` and closes the
+ * the next page loaded at the end of the list. While the field is empty it shows the trending GIFs
+ * (phon#130), or nothing when the server has none. A tap hands the GIF to `onPick` and closes the
  * sheet. It decides nothing: the server picks the GIFs and the file each one posts as. A search the
  * server answers turned off (phon#49) shows no error: it calls `onTurnedOff`, and the screen takes
  * GIF search away.
@@ -53,8 +67,10 @@ export function GifPicker({
   onTurnedOff: () => void
 }) {
   const [query, setQuery] = useState('')
+  const text = query.trim()
   const [results, setResults] = useState<Results>({ state: 'idle' })
-  // The search the shown results are for. An answer to any older search is dropped.
+  // The search the shown results are for, the trending GIFs counting as one. An answer to any older
+  // search is dropped.
   const searchRef = useRef(0)
   const loadingMore = useRef(false)
   const { tokens, mode } = useTheme()
@@ -64,41 +80,44 @@ export function GifPicker({
   const cell = (width - gap * (COLUMNS + 1)) / COLUMNS
 
   useEffect(() => {
+    const search = ++searchRef.current
+    if (!visible || text === '') setResults({ state: 'idle' })
     if (!visible) {
       setQuery('')
-      setResults({ state: 'idle' })
-    }
-  }, [visible])
-
-  useEffect(() => {
-    const search = ++searchRef.current
-    const text = query.trim()
-    if (text === '') {
-      setResults({ state: 'idle' })
       return
     }
     const timer = setTimeout(() => {
-      setResults({ state: 'searching' })
-      searchGifs(text, 1).then(
+      if (text !== '') setResults({ state: 'searching' })
+      gifsFor(text, 1).then(
         (page) => {
           if (search !== searchRef.current) return
-          setResults({ state: 'shown', gifs: page.gifs, page: page.page, hasNext: page.hasNext })
+          // "No GIFs found" answers a search, and nobody searched.
+          if (text === '' && page.gifs.length === 0) return
+          setResults({
+            state: 'shown',
+            text,
+            gifs: page.gifs,
+            page: page.page,
+            hasNext: page.hasNext,
+          })
         },
         (error: unknown) => {
           if (search !== searchRef.current) return
           if (isTurnedOff(error)) onTurnedOff()
-          else setResults({ state: 'failed' })
+          else if (text !== '' || !isUnknown(error)) setResults({ state: 'failed' })
         },
       )
     }, SEARCH_DELAY_MS)
     return () => clearTimeout(timer)
-  }, [query, onTurnedOff])
+  }, [visible, text, onTurnedOff])
 
   const loadMore = () => {
     if (results.state !== 'shown' || !results.hasNext || loadingMore.current) return
+    // The member typed on, and the GIFs for that are not here yet.
+    if (results.text !== text) return
     const search = searchRef.current
     loadingMore.current = true
-    searchGifs(query.trim(), results.page + 1)
+    gifsFor(text, results.page + 1)
       .then(
         (page) => {
           if (search !== searchRef.current) return
@@ -106,6 +125,7 @@ export function GifPicker({
             current.state === 'shown'
               ? {
                   state: 'shown',
+                  text,
                   gifs: appendPage(current.gifs, page),
                   page: page.page,
                   hasNext: page.hasNext,
