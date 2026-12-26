@@ -448,9 +448,9 @@ function grouped(a: Message | undefined, b: Message | undefined): boolean {
  * ID: the library opens it with no headers, so it gets the downloaded file, never the server's URL.
  * Until then the bubble shows the caption, or "Image" when it has none. Each message carries its
  * author's photo: the member's own from `/me`, anyone else's from `avatars`, by person ID, which
- * the history reads fill. An author none of them named, or one sent with no photo, as a minor is,
- * carries null and shows initials. A deleted message, which the server sends to admins only, carries
- * no reactions, since the server refuses one to it.
+ * the history reads and the live messages fill. An author none of them named, or one sent with no
+ * photo, as a minor is, carries null and shows initials. A deleted message, which the server sends
+ * to admins only, carries no reactions, since the server refuses one to it.
  */
 export function toChatMessages(
   messages: readonly Message[],

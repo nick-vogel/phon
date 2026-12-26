@@ -175,7 +175,11 @@ export type ClientFrame =
 
 /** A frame the server sends over a channel's WebSocket. */
 export type ServerFrame =
-  | { type: 'message'; message: Message }
+  /**
+   * A new message. `authorAvatar` is its author's photo, by the rule of `ChannelAuthor.avatar`, so
+   * a person's first message shows it. Missing when they have none, and from an older server.
+   */
+  | { type: 'message'; message: Message; authorAvatar?: string }
   /**
    * Take this message out of view: its author deleted it, or a moderator removed it. `clientId` is
    * set only on the answer to its author's repeated send (`ClientFrame`).

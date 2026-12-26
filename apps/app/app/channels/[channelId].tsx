@@ -181,11 +181,10 @@ export default function ChannelScreen() {
   // history's reads in this opening name the authors the list leaves out (`channelNames`).
   const [listNames, setListNames] = useState<ReadonlyMap<string, string> | null>(null)
   const [historyAuthors, setHistoryAuthors] = useState<ReadonlyMap<string, string>>(new Map())
-  // Each author's photo URL, or null, by person ID, from the history's reads in this opening: the
-  // people list carries none. The latest read wins, so a photo a roster sync changed shows on it.
-  const [historyAvatars, setHistoryAvatars] = useState<ReadonlyMap<string, string | null>>(
-    new Map(),
-  )
+  // Each author's photo URL, or null, by person ID, from the history's reads and the live messages
+  // in this opening: the people list carries none. The latest wins, so a photo a roster sync changed
+  // shows on it.
+  const [avatars, setAvatars] = useState<ReadonlyMap<string, string | null>>(new Map())
   const askedAuthors = useRef(new Set<string>())
   const rereadPeople = useRef<(() => void) | null>(null)
   // This opening's read marker, which the opening sets and clears, for the list's viewability
@@ -240,7 +239,7 @@ export default function ChannelScreen() {
       setChoosingGif(false)
       setListNames(null)
       setHistoryAuthors(new Map())
-      setHistoryAvatars(new Map())
+      setAvatars(new Map())
       askedAuthors.current = new Set()
 
       // What this opening knows of its connection and its reads, held across its reconnects. Kept
@@ -322,7 +321,7 @@ export default function ChannelScreen() {
               for (const { personId, name } of read.authors) next.set(personId, name)
               return next
             })
-            setHistoryAvatars((photos) => {
+            setAvatars((photos) => {
               const next = new Map(photos)
               for (const { personId, avatar } of read.authors) next.set(personId, avatar ?? null)
               return next
@@ -348,6 +347,10 @@ export default function ChannelScreen() {
             if (left) return
             delivered = recordFrame(delivered, frame)
             setPending((sends) => settleByFrame(sends, frame, meId.current))
+            if (frame.type === 'message' && frame.authorAvatar !== undefined) {
+              const { message, authorAvatar } = frame
+              setAvatars((photos) => new Map(photos).set(message.authorId, authorAvatar))
+            }
             if (frame.type === 'message' || frame.type === 'updated') {
               setMessages((shown) => mergeMessages(shown, [frame.message]))
             } else if (frame.type === 'removed') {
@@ -377,7 +380,7 @@ export default function ChannelScreen() {
               setPeople([])
               setListNames(null)
               setHistoryAuthors(new Map())
-              setHistoryAvatars(new Map())
+              setAvatars(new Map())
               peopleList.stop()
               rereadPeople.current = null
               setAccess('unavailable')
@@ -525,12 +528,12 @@ export default function ChannelScreen() {
         : [
             ...pendingChatMessages(pending, me),
             ...withUnsentReactions(
-              toChatMessages(messages, me, names, localImages, historyAvatars),
+              toChatMessages(messages, me, names, localImages, avatars),
               reactionTries,
               me.personId,
             ),
           ],
-    [pending, reactionTries, messages, me, names, localImages, historyAvatars],
+    [pending, reactionTries, messages, me, names, localImages, avatars],
   )
 
   // Cancels every send's wait once the screen goes.

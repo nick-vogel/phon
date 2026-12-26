@@ -635,6 +635,9 @@ export class ChurchDirectory extends DurableObject<Env> {
    * one more unread mention in their total here, before the message is stored, so every later
    * read, delete, removal or list load already finds it counted.
    *
+   * It answers the poster's photo too, null for a minor, so their live message can carry it with no
+   * call of its own.
+   *
    * A team announcement needs a team channel the poster leads (`not-team-leader`), whatever their
    * role, and an urgent message a role that may mark one (`not-urgent-sender`).
    */
@@ -666,6 +669,7 @@ export class ChurchDirectory extends DurableObject<Env> {
       mentions: kept,
       teamAnnouncement: flags.teamAnnouncement,
       urgent: flags.urgent,
+      avatar: person.minor ? null : this.avatarOf(identity),
     }
   }
 
@@ -2856,6 +2860,19 @@ export class ChurchDirectory extends DurableObject<Env> {
     )
   }
 
+  /** One person's stored photo, or null. Read by its key, since every post asks for one. */
+  private avatarOf({ churchId, personId }: Identity): string | null {
+    if (!this.tableExists('avatars')) return null
+    const row = this.ctx.storage.sql
+      .exec<{ url: string }>(
+        'SELECT url FROM avatars WHERE church_id = ? AND person_id = ?',
+        churchId,
+        personId,
+      )
+      .toArray()[0]
+    return row?.url ?? null
+  }
+
   /** These people's unread mention totals, by person. A person with no row has none. */
   private mentionTotalsOf(churchId: string, personIds: string[]): Map<string, number> {
     if (personIds.length === 0 || !this.tableExists('mention_totals')) return new Map()
@@ -3391,11 +3408,17 @@ export interface PostFlags {
 }
 
 /**
- * Whether a person may post in a channel right now. A granted post carries the @mentions it keeps
- * and whether it is a team announcement or urgent.
+ * Whether a person may post in a channel right now. A granted post carries the @mentions it keeps,
+ * whether it is a team announcement or urgent, and the poster's photo.
  */
 export type PostAccess =
-  | { access: 'granted'; mentions: string[]; teamAnnouncement: boolean; urgent: boolean }
+  | {
+      access: 'granted'
+      mentions: string[]
+      teamAnnouncement: boolean
+      urgent: boolean
+      avatar: string | null
+    }
   | { access: 'read-only' }
   | { access: 'overseeing' }
   | { access: 'denied' }
