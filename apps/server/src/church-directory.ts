@@ -212,7 +212,7 @@ export class ChurchDirectory extends DurableObject<Env> {
    * with `recordBirthdate`. One that makes them 18 or older is stored here as a request waiting for
    * an admin (`pending`), replacing any other, and answers the devices to alert: every current
    * admin's and those of the leaders of each team channel the person is on, never the person's
-   * own. The same birthdate again alerts no one.
+   * own, nor anyone's inside their quiet hours. The same birthdate again alerts no one.
    */
   birthdateEntry(identity: Identity, birthdate: unknown): BirthdateEntry | Refusal {
     const person = this.currentPerson(identity)
@@ -252,10 +252,17 @@ export class ChurchDirectory extends DurableObject<Env> {
       .filter((row) => row.person_id !== identity.personId)
       .filter((row) => mayManageBirthdates(toRole(row.role)) || row.leads === 1)
       .map((row) => row.person_id)
+    // One clock reading per request, so everyone is judged at the same moment. An alert held here
+    // is dropped, as a message's is, and the request waits in the admins' list.
+    const now = new Date()
+    const alerted = approvers.filter(
+      (personId) =>
+        !inQuietHours(this.quietHoursOf({ churchId: identity.churchId, personId }), now),
+    )
     return {
       outcome: 'pending',
       name: person.name,
-      devices: this.devicesOf(identity.churchId, approvers),
+      devices: this.devicesOf(identity.churchId, alerted),
     }
   }
 
@@ -800,20 +807,7 @@ export class ChurchDirectory extends DurableObject<Env> {
   /** A person's quiet hours, or null for none. */
   quietHours(identity: Identity): QuietHoursSetting | Refusal {
     if (this.currentPerson(identity) === null) return 'not-known'
-    const row = this.ctx.storage.sql
-      .exec<{ start_time: string; end_time: string; time_zone: string }>(
-        `SELECT start_time, end_time, time_zone FROM quiet_hours
-         WHERE church_id = ? AND person_id = ?`,
-        identity.churchId,
-        identity.personId,
-      )
-      .toArray()[0]
-    return {
-      quietHours:
-        row === undefined
-          ? null
-          : { start: row.start_time, end: row.end_time, timeZone: row.time_zone },
-    }
+    return { quietHours: this.quietHoursOf(identity) }
   }
 
   /**
@@ -2820,6 +2814,21 @@ export class ChurchDirectory extends DurableObject<Env> {
         )
         .toArray()[0]?.birthdate ?? null
     )
+  }
+
+  /** A person's stored quiet hours, or null for none. */
+  private quietHoursOf(identity: Identity): QuietHours | null {
+    const row = this.ctx.storage.sql
+      .exec<{ start_time: string; end_time: string; time_zone: string }>(
+        `SELECT start_time, end_time, time_zone FROM quiet_hours
+         WHERE church_id = ? AND person_id = ?`,
+        identity.churchId,
+        identity.personId,
+      )
+      .toArray()[0]
+    return row === undefined
+      ? null
+      : { start: row.start_time, end: row.end_time, timeZone: row.time_zone }
   }
 
   /** A person's self-entered 18+ birthdate waiting for approval, or null. */

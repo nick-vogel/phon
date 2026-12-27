@@ -16,7 +16,7 @@ export const ANDROID_MESSAGES_CHANNEL = 'messages'
 
 /**
  * The Android notification channel the app creates for urgent messages, at the highest importance,
- * which the person may let through Do Not Disturb.
+ * which the person may let through Do Not Disturb. Report alerts use it too.
  */
 export const ANDROID_URGENT_CHANNEL = 'urgent'
 
@@ -122,7 +122,7 @@ export function pushMessages(
 /**
  * One Expo push message per device of an admin or team leader, telling them a person entered an
  * 18+ birthdate that an admin approves in Phon. It is not a channel message, so it alerts as an
- * ordinary message alert does.
+ * ordinary message alert does. `birthdateEntry` leaves out anyone inside their quiet hours.
  */
 export function birthdateRequestPushes(
   name: string,
@@ -145,8 +145,8 @@ export function birthdateRequestPushes(
 /**
  * One Expo push message per device of a moderator, telling them a message in a channel was
  * reported. It names neither the reporter nor the author and carries no text, so a lock screen
- * never shows who reported whom. It is addressed to them as moderators, not a channel message, so
- * it alerts as an ordinary message alert does.
+ * never shows who reported whom. A report can be about someone's safety, so it alerts as an urgent
+ * message does, and neither quiet hours nor a channel's alert level holds it.
  */
 export function reportPushMessages(
   channelName: string,
@@ -165,8 +165,8 @@ export function reportPushMessages(
     },
     sound: 'default',
     priority: 'high',
-    interruptionLevel: 'active',
-    channelId: ANDROID_MESSAGES_CHANNEL,
+    interruptionLevel: 'time-sensitive',
+    channelId: ANDROID_URGENT_CHANNEL,
     badge: device.badge,
   }))
 }
