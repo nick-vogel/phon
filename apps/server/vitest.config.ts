@@ -37,6 +37,8 @@ export default defineConfig({
     // own storage, so CI uses all 4 of its runner's cores, and one worker locally leaves the laptop
     // to the other worktrees.
     maxWorkers: process.env.CI ? 4 : 1,
+    // Four runtimes writing at once can stall together on the disk for seconds (phon#138).
+    testTimeout: process.env.CI ? 30_000 : 5_000,
     isolate: false,
   },
 })
