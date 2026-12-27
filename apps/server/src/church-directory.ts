@@ -267,19 +267,27 @@ export class ChurchDirectory extends DurableObject<Env> {
   }
 
   /**
-   * Stores a birthdate Planning Center holds or has accepted for a current person, and clears
+   * Stores a birthdate Planning Center holds or has accepted for a person of the church, and clears
    * their pending request. Any stored photo is deleted when the birthdate does not make them an
    * adult. A birthdate under 13 takes the person out of Phon in the same transaction: they are
    * marked as left, and each channel anyone of the church can no longer open the same way, theirs
    * and any left with too few members, is recorded as a pending eviction. The write takes the
    * church's next number (`latestBirthdateWrite`), so a roster sync that read the person before it
-   * does not put its older read back.
+   * does not put its older read back. That holds for someone another sync has just taken out too:
+   * they get the number and stay as they left.
    */
   recordBirthdate(churchId: string, personId: string, birthdate: string): void {
-    const person = this.currentPerson({ churchId, personId })
-    if (person === null) return
-    const group = ageGroup(birthdate)
+    if (!this.tablesExist()) return
     const sql = this.ctx.storage.sql
+    const person = sql
+      .exec<{ left_at: string | null }>(
+        'SELECT left_at FROM people WHERE church_id = ? AND person_id = ?',
+        churchId,
+        personId,
+      )
+      .toArray()[0]
+    if (person === undefined) return
+    const group = ageGroup(birthdate)
     this.ctx.storage.transactionSync(() => {
       sql.exec(
         `INSERT INTO birthdates (church_id, person_id, birthdate) VALUES (?, ?, ?)
@@ -305,7 +313,7 @@ export class ChurchDirectory extends DurableObject<Env> {
       if (group !== 'adult' && this.tableExists('avatars')) {
         sql.exec('DELETE FROM avatars WHERE church_id = ? AND person_id = ?', churchId, personId)
       }
-      if (group !== 'under-13') return
+      if (group !== 'under-13' || person.left_at !== null) return
       const before = this.openable(churchId)
       sql.exec(
         "UPDATE people SET left_at = ?, role = 'member' WHERE church_id = ? AND person_id = ?",

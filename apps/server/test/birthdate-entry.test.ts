@@ -2,6 +2,7 @@ import { runInDurableObject } from 'cloudflare:test'
 import { env, exports } from 'cloudflare:workers'
 import type { Member } from '@phon/api-types'
 import { describe, expect, it } from 'vitest'
+import { enterBirthdate as storeEntry } from '../src/birthdates.ts'
 import {
   approveBirthdate,
   asMember,
@@ -1012,6 +1013,26 @@ describe('a birthdate stored while a roster sync is between its read and its app
       200,
     )
     expect((await readBirthdate(churchId, 'ned')).birthdate).toBe(birthdateFor(14))
+  })
+
+  it('keeps a person it makes under 13 out when a second sync takes them out before it is stored', async () => {
+    const { planningCenter, organizationId, churchId } = await syncedChurch()
+
+    await whileSyncing(async () => {
+      const written = network.holdNextPath('PATCH', `${PLANNING_CENTER}/people/v2/people/ned`)
+      // Not through the route: an answer held inside another request ends the waiting sync early.
+      const entry = storeEntry(env, { churchId, personId: 'ned' }, birthdateFor(10))
+      await written.reached
+      await runScheduled()
+      const afterSecondSync = await asMember(churchId, 'ned', '/me')
+      written.release()
+      expect(await entry).toMatchObject({ ageGroup: 'under-13' })
+      expect(afterSecondSync.status).toBe(404)
+    })
+
+    expect((await asMember(churchId, 'ned', '/me')).status).toBe(404)
+    const refused = await signIn(planningCenter, { organizationId, personId: 'ned' })
+    expect(refused.session.status).toBe(403)
   })
 
   it('stays on file when it makes them 13 to 17, in a directory from before stored birthdates were counted too', async () => {
