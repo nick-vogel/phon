@@ -1,5 +1,6 @@
 import { vi } from 'vitest'
 import { network } from './network.ts'
+import { ADULT_BIRTHDATE } from './people.ts'
 
 /** Planning Center's API origin, the only origin the fake answers for. */
 export const PLANNING_CENTER = 'https://api.planningcenteronline.com'
@@ -77,6 +78,15 @@ export type FakeProfile =
   | 'timeout'
   | 'unparseable'
 
+/**
+ * What a held People profile says of the person, active or inactive: their birthdate, an adult's
+ * unless the test names one (`null` is none on file), and their photo, none unless it names one.
+ */
+export interface FakeProfileFields {
+  birthdate?: string | null
+  avatar?: string | null
+}
+
 export interface FakePlanningCenterOptions {
   /** The `expires_in`, in seconds, of the access tokens a code exchange issues. Default 7200. */
   codeTokenLifetime?: number
@@ -111,6 +121,8 @@ export function fakePlanningCenter(options: FakePlanningCenterOptions = {}) {
   const administratorNow = new Map<string, boolean>()
   /** Each held People profile, by person ID. */
   const profiles = new Map<string, FakeProfile>()
+  /** What each held People profile says of the person, by person ID. */
+  const profileFields = new Map<string, FakeProfileFields>()
   /** How many of the next organization reads answer 500. */
   let failingOrganizationReads = 0
   /** The `Retry-After` of each of the next organization reads that answer 429, null for none. */
@@ -221,9 +233,11 @@ export function fakePlanningCenter(options: FakePlanningCenterOptions = {}) {
       }
       switch (profiles.get(personId) ?? 'missing') {
         case 'active':
-          return Response.json({ data: profileRecord(personId, null) })
+          return Response.json({ data: profileRecord(personId, null, profileFields.get(personId)) })
         case 'inactive':
-          return Response.json({ data: profileRecord(personId, '2026-06-01T12:00:00Z') })
+          return Response.json({
+            data: profileRecord(personId, '2026-06-01T12:00:00Z', profileFields.get(personId)),
+          })
         case 'missing':
           return Response.json({ errors: [{ status: '404', title: 'Not Found' }] }, { status: 404 })
         case 'refused':
@@ -366,9 +380,11 @@ export function fakePlanningCenter(options: FakePlanningCenterOptions = {}) {
     /**
      * Sets how a person's People profile answers from now on, as an administrator would by setting
      * it inactive, deleting it or merging it into another, or as a failing Planning Center would.
+     * `fields` replace the birthdate and photo it holds; left out, those stay as they were.
      */
-    holdProfile(personId: string, profile: FakeProfile): void {
+    holdProfile(personId: string, profile: FakeProfile, fields?: FakeProfileFields): void {
       profiles.set(personId, profile)
+      if (fields !== undefined) profileFields.set(personId, fields)
       installProfile(personId)
     },
 
@@ -422,8 +438,15 @@ function profileUrl(personId: string): string {
   return `${PLANNING_CENTER}/people/v2/people/${personId}`
 }
 
-/** A People profile as Planning Center answers one: its `status`, and when it was made inactive. */
-function profileRecord(personId: string, inactivatedAt: string | null) {
+/**
+ * A People profile as Planning Center answers one: its `status`, when it was made inactive, and the
+ * birthdate and photo it holds.
+ */
+function profileRecord(
+  personId: string,
+  inactivatedAt: string | null,
+  { birthdate = ADULT_BIRTHDATE, avatar = null }: FakeProfileFields = {},
+) {
   return {
     type: 'Person',
     id: personId,
@@ -432,6 +455,8 @@ function profileRecord(personId: string, inactivatedAt: string | null) {
       last_name: '',
       status: inactivatedAt === null ? 'active' : 'inactive',
       inactivated_at: inactivatedAt,
+      birthdate,
+      avatar,
     },
   }
 }

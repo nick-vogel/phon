@@ -401,11 +401,13 @@ async function meWith(token: string): Promise<Member> {
 }
 
 describe('connecting a church, which names its first admin', () => {
-  it('makes a Planning Center administrator the first admin of a church Phon has never seen', async () => {
+  it('makes a Planning Center administrator the first admin of a church Phon has never seen, and an adult once the church has synced', async () => {
     const planningCenter = fakePlanningCenter()
+    const organizationId = newOrganizationId()
+    fakeServices(planningCenter, { syncPersonId: 'sync', teams: [] })
 
     const run = await connectChurch(planningCenter, {
-      organizationId: newOrganizationId(),
+      organizationId,
       personId: 'ana',
       administrator: true,
       claims: { name: 'Ana Ortiz' },
@@ -414,13 +416,19 @@ describe('connecting a church, which names its first admin', () => {
     expect(run.session.status).toBe(200)
     expect(run.session.headers.get('cache-control')).toBe('no-store')
     const { token } = JSON.parse(run.sessionBody) as SignInSession
+    const sync = await connectSyncAccount(planningCenter, {
+      organizationId,
+      personId: 'sync',
+      administrator: true,
+    })
+    expect(sync.session.status).toBe(204)
+    await runScheduled()
+
     expect(await meWith(token)).toEqual({
       personId: 'ana',
       name: 'Ana Ortiz',
       role: 'admin',
-      // Phon has no birthdate on file for her yet, so the youth rule (phon#18) treats her as a
-      // minor, who creates no channel, until one is.
-      canCreate: [],
+      canCreate: ['open', 'private'],
       canAssignRoles: true,
       canReadOversight: true,
       canMarkUrgent: true,

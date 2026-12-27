@@ -296,7 +296,11 @@ describe('an avatar after the next roster sync', () => {
     }
     const pia = { id: 'pia', name: 'Pia Lund', birthdate: birthdateFor(40), photoUrl: photo('pia') }
     const { planningCenter, services, churchId } = await connectedChurch(teams([oli, pia]))
-    fakePeople(planningCenter, { syncPersonId: 'sync', personIds: ['oli'] })
+    const people = fakePeople(planningCenter, { syncPersonId: 'sync', personIds: ['oli'] })
+    // Both syncs that find them on no team fail to read either profile.
+    people.refuseNextRead()
+    people.refuseNextRead()
+    planningCenter.holdProfile('pia', 'server-error')
     await seedChurch({
       churchId,
       people: [

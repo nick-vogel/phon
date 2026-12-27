@@ -162,32 +162,56 @@ async function readAndApplyRoster(
         )
   const profiles = await readProfiles(accessToken, groupOnlyPeople(roster, groups))
   const synced = toSyncedRoster(roster, groupTypes, groups, profiles)
-  const departed = await departedRoleHolders(directory, churchId, accessToken, synced)
-  await directory.applyRoster(churchId, { ...synced, departed })
+  const holders = await unlistedRoleHolders(directory, churchId, accessToken, synced)
+  await directory.applyRoster(churchId, {
+    ...synced,
+    dropped: [...synced.dropped, ...holders.dropped],
+    departed: holders.departed,
+    roleHolders: holders.kept,
+  })
+}
+
+/** What the People profiles of the admins and chat admins the roster does not list say of them. */
+interface UnlistedRoleHolders {
+  /** Those whose profile is active, with the birthdate and photo they keep. */
+  kept: NonNullable<SyncedRoster['roleHolders']>
+  /** Those whose active profile makes them under 13. */
+  dropped: string[]
+  /** Those whose profile is inactive or gone. */
+  departed: string[]
 }
 
 /**
- * The admins and chat admins the roster does not list whose People profile Planning Center
- * answers as inactive, or as gone (404: deleted, or merged into another profile, which deletes it).
+ * Reads the People profile of each admin and chat admin the roster does not list. An active one
+ * gives them their birthdate and photo by the same rules as everyone else in the roster: under 13
+ * drops them, and only an adult keeps a photo (`syncedAvatar`). An inactive one, or one that is
+ * gone (404: deleted, or merged into another profile, which deletes it), takes them out.
  * A gone profile counts only while the sync account is still an organization administrator, who
  * can read every profile, so a narrowed sync account never takes anyone out. Any other answer,
  * a refusal, a rate limit, a server error, a call that fails or a body that is not a profile,
  * leaves the person as they are, and the count of them is logged without who they are.
  */
-async function departedRoleHolders(
+async function unlistedRoleHolders(
   directory: Directory,
   churchId: string,
   accessToken: string,
   roster: SyncedRoster,
-): Promise<string[]> {
+): Promise<UnlistedRoleHolders> {
+  const today = utcToday()
   const listed = new Set([...roster.people.map((person) => person.personId), ...roster.dropped])
   const holders = (await directory.roleHolders(churchId)).filter((id) => !listed.has(id))
+  const kept: UnlistedRoleHolders['kept'] = []
+  const dropped: string[] = []
   const departed: string[] = []
   const gone: string[] = []
   let unread = 0
   for (const personId of holders) {
     const read = await readProfile(accessToken, personId)
-    if (read.found === 'inactive') departed.push(personId)
+    if (read.found === 'active') {
+      const { birthdate, avatar } = read.profile
+      if (ageGroup(birthdate, today) === 'under-13') dropped.push(personId)
+      else kept.push({ personId, birthdate, avatar: syncedAvatar(avatar, birthdate, today) })
+    } else if (read.found === 'inactive') departed.push(personId)
     else if (read.found === 'missing') gone.push(personId)
     else if (read.found === 'unknown') unread += 1
   }
@@ -200,7 +224,7 @@ async function departedRoleHolders(
       `Reading ${unread} role holders' People profiles in ${churchId} gave no answer to go on; they stay as they are`,
     )
   }
-  return departed
+  return { kept, dropped, departed }
 }
 
 /**
