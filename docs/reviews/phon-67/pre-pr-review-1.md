@@ -172,8 +172,8 @@ Tests added: 6 test cases (`apps/server/test/roster-sync.test.ts:947-1039`, acro
 
 ## Remediation (2026-12-27)
 
-| Finding | Commit | Proof | Comments added | Verify verdict |
-| --- | --- | --- | --- | --- |
+| Finding    | Commit                                                   | Proof                                                                         | Comments added                         | Verify verdict      |
+| ---------- | -------------------------------------------------------- | ----------------------------------------------------------------------------- | -------------------------------------- | ------------------- |
 | 1 (MEDIUM) | `b4a1f62` take out a role holder People marks as a child | red to green: `roster-sync.test.ts`, `small-group-sync.test.ts` and the repro | 0 new, 7 existing doc comments updated | proved by execution |
 
 The ordering nit in `applyRoster` is not changed, since no caller can reach it.
