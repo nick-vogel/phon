@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers'
 import type { ChannelList, GroupTypeList, Member, Role, SignInSession } from '@phon/api-types'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { syncChurch } from '../src/roster-sync.ts'
 import {
   acceptSocket,
@@ -75,14 +75,28 @@ const GROUP_TYPES: FakeGroupType[] = [
   },
 ]
 
+/** A Group type with one Group, of Bo, who serves, and two who do not. */
+const TUESDAY_ONLY: FakeGroupType = {
+  id: '21',
+  name: 'Small Groups',
+  groups: [{ id: '301', name: 'Tuesday Night', members: [bo, cy, dee] }],
+}
+
+/** A Group type whose one Group has no one in it yet. */
+const EMPTY_TYPE: FakeGroupType = {
+  id: '21',
+  name: 'Small Groups',
+  groups: [{ id: '301', name: 'Tuesday Night', members: [] }],
+}
+
 /**
  * A fresh Planning Center organization with its sync account connected and Ana, who serves on
  * Worship, as the church's admin.
  */
-async function groupChurch(groupTypes: FakeGroupType[] = GROUP_TYPES) {
+async function groupChurch(groupTypes: FakeGroupType[] = GROUP_TYPES, teams: FakeTeam[] = TEAMS) {
   const planningCenter = fakePlanningCenter()
   const organizationId = newOrganizationId()
-  const services = fakeServices(planningCenter, { syncPersonId: 'sync', teams: TEAMS })
+  const services = fakeServices(planningCenter, { syncPersonId: 'sync', teams })
   const groups = fakeGroups(planningCenter, { syncPersonId: 'sync', groupTypes })
   const sync = await connectSyncAccount(planningCenter, {
     organizationId,
@@ -571,6 +585,110 @@ describe('small group sync', () => {
 
     expect((await asMember(churchId, 'bo', '/channels')).status).toBe(404)
     expect(await historyStatus(churchId, 'bo', 'general')).toBe(404)
+  })
+})
+
+describe('a sync that finds no one in any synced Group', () => {
+  /** Answers a Groups read with an empty list, as for an account that lost its access to Groups. */
+  function emptyRead(path: string): void {
+    network.stubPath('GET', `${PLANNING_CENTER}/groups/v2/${path}`, () =>
+      Response.json({ data: [], included: [], links: {}, meta: { total_count: 0 } }),
+    )
+  }
+
+  /** Runs a sync tick with `console.error` quiet, and answers the lines that say it held back. */
+  async function heldLines(): Promise<string[]> {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await runScheduled()
+      return logged.mock.calls
+        .map((call) => call.map(String).join(' '))
+        .filter((line) => line.includes('held back'))
+    } finally {
+      logged.mockRestore()
+    }
+  }
+
+  it.each([
+    ['no Group types, at a church with no Services team', 'group_types', []],
+    ['no Groups of a type, at a church with no Services team', 'group_types/21/groups', []],
+    ['no Group types, at a church with a Services team', 'group_types', TEAMS],
+    ['no one in a Group, at a church with a Services team', 'groups/301/memberships', TEAMS],
+  ])('keeps everyone in their Groups, and logs it: %s', async (_name, path, teams) => {
+    const { planningCenter, organizationId, churchId } = await groupChurch([TUESDAY_ONLY], teams)
+    await runScheduled()
+    await enable(churchId, '21')
+    await runScheduled()
+    const run = await signIn(planningCenter, { organizationId, personId: 'cy' })
+    const { token } = JSON.parse(run.sessionBody) as SignInSession
+    const socket = await openSocket(churchId, 'cy', 'group-301')
+
+    emptyRead(path)
+    const lines = await heldLines()
+
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain(churchId)
+    expect((await asSession(token, '/me')).status).toBe(200)
+    expect(await listedOfKind(churchId, 'cy', 'small-group')).toEqual(['group-301'])
+    socket.send({ type: 'send', body: 'Still here' })
+    expect(await socket.nextFrame()).toMatchObject({ message: { body: 'Still here' } })
+    socket.close()
+  })
+
+  it('still applies who left a Services team, live socket included', async () => {
+    const { churchId, services } = await groupChurch()
+    await runScheduled()
+    await enable(churchId, '21')
+    await runScheduled()
+    const bosSocket = await openSocket(churchId, 'bo', 'general')
+
+    emptyRead('group_types')
+    services.removeMember('11', 'lou')
+    services.removeMember('11', 'bo')
+    expect(await heldLines()).toHaveLength(1)
+
+    expect((await asMember(churchId, 'lou', '/me')).status).toBe(404)
+    expect(await bosSocket.closed()).toEqual({ code: 4403, reason: 'No longer a member' })
+    expect(await listedOfKind(churchId, 'bo', 'small-group')).toEqual(['group-301'])
+  })
+
+  it('lets go of them once an admin turns the Group type off', async () => {
+    const { churchId } = await groupChurch()
+    await runScheduled()
+    await enable(churchId, '21')
+    await runScheduled()
+    emptyRead('group_types')
+    expect(await heldLines()).toHaveLength(1)
+
+    await enable(churchId, '21', false)
+
+    expect(await heldLines()).toEqual([])
+    expect((await asMember(churchId, 'cy', '/me')).status).toBe(404)
+  })
+
+  it.each([
+    ['turned off by an admin', (churchId: string) => enable(churchId, '22', false)],
+    [
+      'deleted in Planning Center',
+      async (_churchId: string, planningCenter: ReturnType<typeof fakePlanningCenter>) => {
+        fakeGroups(planningCenter, { syncPersonId: 'sync', groupTypes: [EMPTY_TYPE] })
+      },
+    ],
+  ])('holds no one of a Group type %s, though the type still on has no one', async (_name, end) => {
+    const { churchId, planningCenter } = await groupChurch([
+      EMPTY_TYPE,
+      ...GROUP_TYPES.filter((type) => type.id === '22'),
+    ])
+    await runScheduled()
+    await enable(churchId, '21')
+    await enable(churchId, '22')
+    await runScheduled()
+    expect(await listedOfKind(churchId, 'hal', 'small-group')).toEqual(['group-311'])
+
+    await end(churchId, planningCenter)
+
+    expect(await heldLines()).toEqual([])
+    expect((await asMember(churchId, 'hal', '/me')).status).toBe(404)
   })
 })
 

@@ -79,7 +79,7 @@ export async function syncAllChurches(env: Env): Promise<void> {
  * list, and applies it only once all of it was read. With no Group type on that the latest sync
  * saw, a failed Group types read does not stop it: Services alone is applied. When
  * Services lists no one who may be in Phon and the last sync found people on teams, those people
- * stay as they were (`applyRoster`), and the log says so. A person who lost a channel, in this sync or an earlier one, has their live sockets on
+ * stay as they were (`applyRoster`), and the log says so. The same goes for the synced Groups. A person who lost a channel, in this sync or an earlier one, has their live sockets on
  * it closed, and the email sign-in rows no one can use again and the sessions past their lifetime
  * are swept, whether or not this sync's read succeeds.
  */
@@ -165,17 +165,24 @@ async function readAndApplyRoster(
   const profiles = await readProfiles(accessToken, groupOnlyPeople(roster, groups))
   const synced = toSyncedRoster(roster, groupTypes, groups, profiles)
   const holders = await unlistedRoleHolders(directory, churchId, accessToken, synced)
-  const { teamsHeld } = await directory.applyRoster(churchId, {
+  const { teamsHeld, groupsHeld } = await directory.applyRoster(churchId, {
     ...synced,
     dropped: [...synced.dropped, ...holders.dropped],
     departed: holders.departed,
     roleHolders: holders.kept,
+    enabledGroupTypes: [...enabled],
   })
   // An account that lost its Services access can read empty lists rather than an error, and
   // applying them would sign out every member. A church whose teams really emptied is held too.
   if (teamsHeld) {
     console.error(
       `Roster sync for ${churchId} held back its teams: Planning Center listed no one on any Services team, and the last sync did. Everyone on a team stays on it; the next tick tries again`,
+    )
+  }
+  // The same for Groups. An admin lets the people go by turning the Group type's sync off.
+  if (groupsHeld) {
+    console.error(
+      `Roster sync for ${churchId} held back its Groups: Planning Center listed no one in any synced Group, and the last sync did. Everyone in a Group stays in it; the next tick tries again`,
     )
   }
 }
