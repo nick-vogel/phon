@@ -1772,7 +1772,7 @@ export class ChurchDirectory extends DurableObject<Env> {
         this.insertSession(identity, tokenHash)
         return { outcome: 'already-admin' }
       }
-      this.endSessionsOfReturning(identity.churchId, [identity.personId])
+      this.clearReturning(identity.churchId, [identity.personId])
       sql.exec(
         `INSERT INTO people (church_id, person_id, name, role) VALUES (?, ?, ?, 'admin')
          ON CONFLICT (church_id, person_id) DO UPDATE SET role = 'admin', left_at = NULL`,
@@ -1926,10 +1926,12 @@ export class ChurchDirectory extends DurableObject<Env> {
   /**
    * Deletes every session and device of each of these people who left the church, as they return,
    * so a token from before they left never signs them in again and a phone from before never
-   * alerts them. A session outlives its person's leaving, since a person who left can still sign
-   * out, so it is ended here rather than then. Anyone who is current is left alone.
+   * alerts them. Clears their birthdate and photo too, so a person who returns by connecting the
+   * church has none on file until a sync reads them. A session outlives its
+   * person's leaving, since a person who left can still sign out, so it is ended here rather than
+   * then. Anyone who is current is left alone.
    */
-  private endSessionsOfReturning(churchId: string, personIds: string[]): void {
+  private clearReturning(churchId: string, personIds: string[]): void {
     const sql = this.ctx.storage.sql
     for (const personId of personIds) {
       const left =
@@ -1956,6 +1958,7 @@ export class ChurchDirectory extends DurableObject<Env> {
       }
       sql.exec('DELETE FROM sessions WHERE church_id = ? AND person_id = ?', churchId, personId)
       sql.exec('DELETE FROM devices WHERE church_id = ? AND person_id = ?', churchId, personId)
+      this.storeSyncedProfile(churchId, { personId, birthdate: null, avatar: null })
     }
   }
 
@@ -2095,7 +2098,7 @@ export class ChurchDirectory extends DurableObject<Env> {
     this.ctx.storage.transactionSync(() => {
       this.createTables()
       const before = this.openable(churchId)
-      this.endSessionsOfReturning(
+      this.clearReturning(
         churchId,
         roster.people.map((person) => person.personId),
       )
