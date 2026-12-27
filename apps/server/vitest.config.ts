@@ -31,10 +31,12 @@ export default defineConfig({
     exclude: [...configDefaults.exclude, 'test/config/**', 'test/unit/**'],
     setupFiles: ['./test/support/setup.ts'],
     // WebSockets to Durable Objects are not supported with per-file storage isolation (the
-    // integration's known issues), so the files share one runtime. Each test seeds its own church
-    // or shares a seeded church fixture with unique tokens, and `setup.ts` clears the shared
-    // registry and caches after every test.
-    maxWorkers: 1,
+    // integration's known issues), so the files of one worker share one runtime. Each test seeds its
+    // own church or shares a seeded church fixture with unique tokens, and `setup.ts` clears the
+    // shared registry and caches after every test. Each worker starts a runtime of its own, with its
+    // own storage, so CI uses all 4 of its runner's cores, and one worker locally leaves the laptop
+    // to the other worktrees.
+    maxWorkers: process.env.CI ? 4 : 1,
     isolate: false,
   },
 })
