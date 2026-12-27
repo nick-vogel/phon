@@ -77,7 +77,9 @@ export async function syncAllChurches(env: Env): Promise<void> {
  * new pair before anything else), reads the whole roster (Services teams, the Group types, and the
  * Groups of the enabled types) and the People profile of each admin and chat admin it does not
  * list, and applies it only once all of it was read. With no Group type on that the latest sync
- * saw, a failed Group types read does not stop it: Services alone is applied. A person who lost a channel, in this sync or an earlier one, has their live sockets on
+ * saw, a failed Group types read does not stop it: Services alone is applied. When
+ * Services lists no one who may be in Phon and the last sync found people on teams, those people
+ * stay as they were (`applyRoster`), and the log says so. The same goes for the synced Groups. A person who lost a channel, in this sync or an earlier one, has their live sockets on
  * it closed, and the email sign-in rows no one can use again and the sessions past their lifetime
  * are swept, whether or not this sync's read succeeds.
  */
@@ -162,32 +164,70 @@ async function readAndApplyRoster(
         )
   const profiles = await readProfiles(accessToken, groupOnlyPeople(roster, groups))
   const synced = toSyncedRoster(roster, groupTypes, groups, profiles)
-  const departed = await departedRoleHolders(directory, churchId, accessToken, synced)
-  await directory.applyRoster(churchId, { ...synced, departed })
+  const holders = await unlistedRoleHolders(directory, churchId, accessToken, synced)
+  const { teamsHeld, groupsHeld } = await directory.applyRoster(churchId, {
+    ...synced,
+    dropped: [...synced.dropped, ...holders.dropped],
+    departed: holders.departed,
+    roleHolders: holders.kept,
+    enabledGroupTypes: [...enabled],
+  })
+  // An account that lost its Services access can read empty lists rather than an error, and
+  // applying them would sign out every member. A church whose teams really emptied is held too.
+  if (teamsHeld) {
+    console.error(
+      `Roster sync for ${churchId} held back its teams: Planning Center listed no one on any Services team, and the last sync did. Everyone on a team stays on it; the next tick tries again`,
+    )
+  }
+  // The same for Groups. An admin lets the people of a Group type go by turning its sync off.
+  if (groupsHeld) {
+    console.error(
+      `Roster sync for ${churchId} held back its Groups: Planning Center listed no one in any synced Group, and the last sync did. Everyone in a Group of a type whose sync is on stays in it; the next tick tries again`,
+    )
+  }
+}
+
+/** What the People profiles of the admins and chat admins the roster does not list say of them. */
+interface UnlistedRoleHolders {
+  /** Those whose profile is active, with the birthdate and photo they keep. */
+  kept: NonNullable<SyncedRoster['roleHolders']>
+  /** Those whose active profile makes them under 13, or marks them a child. */
+  dropped: string[]
+  /** Those whose profile is inactive or gone. */
+  departed: string[]
 }
 
 /**
- * The admins and chat admins the roster does not list whose People profile Planning Center
- * answers as inactive, or as gone (404: deleted, or merged into another profile, which deletes it).
+ * Reads the People profile of each admin and chat admin the roster does not list. An active one
+ * gives them their birthdate and photo by the same rules as everyone else in the roster: under 13,
+ * or marked a child, drops them, and only an adult keeps a photo (`syncedAvatar`). An inactive one, or one that is
+ * gone (404: deleted, or merged into another profile, which deletes it), takes them out.
  * A gone profile counts only while the sync account is still an organization administrator, who
  * can read every profile, so a narrowed sync account never takes anyone out. Any other answer,
  * a refusal, a rate limit, a server error, a call that fails or a body that is not a profile,
  * leaves the person as they are, and the count of them is logged without who they are.
  */
-async function departedRoleHolders(
+async function unlistedRoleHolders(
   directory: Directory,
   churchId: string,
   accessToken: string,
   roster: SyncedRoster,
-): Promise<string[]> {
+): Promise<UnlistedRoleHolders> {
+  const today = utcToday()
   const listed = new Set([...roster.people.map((person) => person.personId), ...roster.dropped])
   const holders = (await directory.roleHolders(churchId)).filter((id) => !listed.has(id))
+  const kept: UnlistedRoleHolders['kept'] = []
+  const dropped: string[] = []
   const departed: string[] = []
   const gone: string[] = []
   let unread = 0
   for (const personId of holders) {
     const read = await readProfile(accessToken, personId)
-    if (read.found === 'inactive') departed.push(personId)
+    if (read.found === 'active') {
+      const { birthdate, avatar, child } = read.profile
+      if (child || ageGroup(birthdate, today) === 'under-13') dropped.push(personId)
+      else kept.push({ personId, birthdate, avatar: syncedAvatar(avatar, birthdate, today) })
+    } else if (read.found === 'inactive') departed.push(personId)
     else if (read.found === 'missing') gone.push(personId)
     else if (read.found === 'unknown') unread += 1
   }
@@ -200,7 +240,7 @@ async function departedRoleHolders(
       `Reading ${unread} role holders' People profiles in ${churchId} gave no answer to go on; they stay as they are`,
     )
   }
-  return departed
+  return { kept, dropped, departed }
 }
 
 /**
@@ -363,7 +403,10 @@ function toSyncedRoster(
     })
   }
   const people = [...everyone.values()].filter(
-    (person) => !children.has(person.personId) && ageGroup(person.birthdate, today) !== 'under-13',
+    (person) =>
+      !children.has(person.personId) &&
+      profiles.get(person.personId)?.child !== true &&
+      ageGroup(person.birthdate, today) !== 'under-13',
   )
   const kept = new Set(people.map((person) => person.personId))
   const dropped = [...everyone.keys()].filter((personId) => !kept.has(personId))
@@ -389,6 +432,7 @@ function toSyncedRoster(
         name: group.name,
         kind: 'small-group' as const,
         keepName: false,
+        groupTypeId: group.groupTypeId,
       })),
       ...CHURCH_WIDE.map((channel) => ({ ...channel, keepName: true })),
     ],
@@ -424,15 +468,17 @@ function groupOnlyPeople(roster: ServicesRoster, groups: SyncedGroup[]): string[
 
 /**
  * What the sync reads of a person from their Planning Center People profile: the `YYYY-MM-DD`
- * birthdate on file or null for none, and their `avatar` as People sent it or null for none.
+ * birthdate on file or null for none, their `avatar` as People sent it or null for none, and whether
+ * People marks them a child.
  */
 export interface PeopleProfile {
   birthdate: string | null
   avatar: string | null
+  child: boolean
 }
 
 /**
- * Reads each person's birthdate and photo from Planning Center People
+ * Reads each person's birthdate, photo and child mark from Planning Center People
  * (`GET /people/v2/people/:id`), with the sync account's token.
  */
 export async function readProfiles(
@@ -446,14 +492,17 @@ export async function readProfiles(
       accessToken,
     )
     const person = read.data.find((record) => record.id === personId)
-    profiles.set(personId, person ? profileOf(person) : { birthdate: null, avatar: null })
+    profiles.set(
+      personId,
+      person ? profileOf(person) : { birthdate: null, avatar: null, child: false },
+    )
   }
   return profiles
 }
 
 /**
  * What one read of a People profile found: an active or an inactive one (its `status`), with the
- * birthdate and photo it holds; none at all (`missing`, a 404); or nothing to go on (`unknown`).
+ * birthdate, photo and child mark it holds; none at all (`missing`, a 404); or nothing to go on (`unknown`).
  */
 export type ProfileRead =
   | { found: 'active' | 'inactive'; profile: PeopleProfile }
@@ -482,9 +531,13 @@ export async function readProfile(accessToken: string, personId: string): Promis
   return { found: status, profile: profileOf(person) }
 }
 
-/** The birthdate and photo a People profile holds. */
+/** The birthdate, photo and child mark a People profile holds. */
 function profileOf(person: Resource): PeopleProfile {
-  return { birthdate: personBirthdate(person), avatar: photoOf(person, 'avatar') }
+  return {
+    birthdate: personBirthdate(person),
+    avatar: photoOf(person, 'avatar'),
+    child: person.attributes?.child === true,
+  }
 }
 
 function personName(person: Resource): string {

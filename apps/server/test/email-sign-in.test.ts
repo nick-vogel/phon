@@ -29,6 +29,8 @@ import {
 import { type FakeServicesPerson, fakeServices } from './support/services.ts'
 
 const ada: FakeServicesPerson = { id: 'ada', name: 'Ada Brandt' }
+/** Stays on the team when Ada leaves it: a sync that finds no one on any team is held back. */
+const ben: FakeServicesPerson = { id: 'ben', name: 'Ben Okafor' }
 const kit: FakeServicesPerson = { id: 'kit', name: 'Kit Mensah', birthdate: birthdateFor(12) }
 
 /**
@@ -200,7 +202,7 @@ describe('an address the church does not know', () => {
     [
       'the address of a person who left',
       async () => {
-        const { emails, services, churchId } = await syncedChurch()
+        const { emails, services, churchId } = await syncedChurch([ada, ben])
         emails.hold('ada', 'ada@example.org')
         services.removeMember('21', 'ada')
         await runScheduled()
@@ -683,6 +685,7 @@ describe('checking an email sign-in code', () => {
 
   it('refuses the right code once the person has left since it was sent', async () => {
     const { services, churchId, code } = await sentCode()
+    services.addMember('21', ben)
     services.removeMember('21', 'ada')
     await runScheduled()
 
