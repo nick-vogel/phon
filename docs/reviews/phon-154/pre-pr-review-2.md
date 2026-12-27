@@ -134,3 +134,15 @@
 ## Verdict
 
 Not ready to merge: 1 confirmed MEDIUM break (merge blocker; 0 CRITICAL, 0 HIGH, 1 MEDIUM, 0 LOW). Fix finding 1 via `/pr-review-remediate` and re-verify against the preserved repro before merging.
+
+## Remediation — 2026-12-27
+
+| Finding    | Commit                                                                                                | Proof                                                                                                                                                                                                     | Comments added                                                                   | Verify verdict             |
+| ---------- | ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | -------------------------- |
+| 1 (MEDIUM) | `1a4fed3` phon#154 pre-PR review 2 finding 1: number a birthdate stored for someone who has just left | red→green: `pnpm --filter @phon/server exec vitest run test/birthdate-entry.test.ts -t "second sync takes them out"` (without the fix: `expected 200 to be 404` on `/me`), and the preserved repro passes | 3 lines (the doc comment of `recordBirthdate`, and why the test skips the route) | fixed, proved by execution |
+
+The repro is now a test in `apps/server/test/birthdate-entry.test.ts`, so its files are not committed.
+
+## Approach decisions
+
+- Birthdates stored outside a sync: every one for a person the church knows takes a number, current or not. `withNewerBirthdates` decides from `left_at` whether they stay out.
