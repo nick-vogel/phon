@@ -76,8 +76,10 @@ export async function syncAllChurches(env: Env): Promise<void> {
  * Syncs one church: refreshes the sync account's token when it is about to expire (storing the
  * new pair before anything else), reads the whole roster (Services teams, the Group types, and the
  * Groups of the enabled types) and the People profile of each admin and chat admin it does not
- * list, and applies it only once all of it was read. With no Group type on that the latest sync
- * saw, a failed Group types read does not stop it: Services alone is applied. When
+ * list, and applies it only once all of it was read. A birthdate stored while it reads is newer
+ * than what it read and stays, and a person it took out stays out (`applyRoster`). With no Group
+ * type on that the latest sync saw, a failed Group types read does not stop it: Services alone is
+ * applied. When
  * Services lists no one who may be in Phon and the last sync found people on teams, those people
  * stay as they were (`applyRoster`), and the log says so. The same goes for the synced Groups. A person who lost a channel, in this sync or an earlier one, has their live sockets on
  * it closed, and the email sign-in rows no one can use again and the sessions past their lifetime
@@ -140,6 +142,8 @@ async function readAndApplyRoster(
   if (accessToken === null) return
   if (!named) await backfillName(env, churchId, accessToken)
 
+  // Asked before the first read, so a birthdate stored at any point after it wins over that read.
+  const birthdatesAsOf = await directory.latestBirthdateWrite(churchId)
   const roster = await readRoster(accessToken)
   // Read before the Groups: a toggle that lands during the read is applied at the next tick.
   const enabledTypes = await directory.enabledGroupTypes(churchId)
@@ -171,6 +175,7 @@ async function readAndApplyRoster(
     departed: holders.departed,
     roleHolders: holders.kept,
     enabledGroupTypes: [...enabled],
+    birthdatesAsOf,
   })
   // An account that lost its Services access can read empty lists rather than an error, and
   // applying them would sign out every member. A church whose teams really emptied is held too.
