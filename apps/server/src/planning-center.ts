@@ -141,20 +141,31 @@ export interface Client {
 }
 
 /**
+ * How long a token refresh waits for Planning Center. Every call a church makes with its sync
+ * account's token waits on one refresh, so one that is never answered must end. The wait is long on
+ * purpose: Planning Center may already have replaced the refresh token when a slow answer is given
+ * up on, and the church then has to connect its sync account again.
+ */
+const REFRESH_TIMEOUT_MS = 30_000
+
+/**
  * Renews an access token with its refresh token. Planning Center answers a new refresh token
  * every time, and the old one stops working, so the caller must store both before anything else.
- * Null when Planning Center refuses.
+ * Null when Planning Center refuses, or does not answer within `REFRESH_TIMEOUT_MS`.
  */
 export async function refreshTokens(
   refreshToken: string,
   client: Client,
 ): Promise<PlanningCenterTokens | null> {
-  const answer = await tokenRequest({
-    grant_type: 'refresh_token',
-    refresh_token: refreshToken,
-    client_id: client.clientId,
-    client_secret: client.clientSecret,
-  })
+  const answer = await tokenRequest(
+    {
+      grant_type: 'refresh_token',
+      refresh_token: refreshToken,
+      client_id: client.clientId,
+      client_secret: client.clientSecret,
+    },
+    AbortSignal.timeout(REFRESH_TIMEOUT_MS),
+  )
   return answer === null ? null : readTokens(answer)
 }
 
@@ -327,14 +338,21 @@ export async function updateBirthdate(
   }
 }
 
-/** The JSON object Planning Center's token endpoint answered, or null for a refusal. */
-async function tokenRequest(form: Record<string, string>): Promise<Record<string, unknown> | null> {
+/**
+ * The JSON object Planning Center's token endpoint answered, or null for a refusal, or when `signal`
+ * ends the wait for the answer.
+ */
+async function tokenRequest(
+  form: Record<string, string>,
+  signal?: AbortSignal,
+): Promise<Record<string, unknown> | null> {
   let response: Response
   try {
     response = await planningCenterFetch('/oauth/token', {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams(form),
+      ...(signal === undefined ? {} : { signal }),
     })
   } catch {
     return null
