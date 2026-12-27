@@ -9,12 +9,14 @@ import { envWithFailingEvict } from './support/bindings.ts'
 import {
   acceptSocket,
   asMember,
+  enterBirthdate,
   listChannels,
   openSocket,
   postFrame,
+  readBirthdate,
   readHistory,
+  readMe,
   registerDevice,
-  seedChurch,
 } from './support/church.ts'
 import { runScheduled } from './support/deployed.ts'
 import { fakeExpoPush, tokenOf } from './support/expo-push.ts'
@@ -465,20 +467,11 @@ describe('the roster sync', () => {
 
 /**
  * A connected church whose first admin, Ivy, works in the church office: she connected the church
- * as a Planning Center administrator, and serves on no Services team and is in no Group. With
- * `syncFirst`, a sync runs before she connects, so the synced channels already exist.
- *
- * Her adult birthdate is seeded before she connects: the sync never reads the birthdate of an
- * admin on no team, and with none on file the youth rule (phon#18) would treat her as a minor.
+ * as a Planning Center administrator, and serves on no Services team and is in no Group. Her
+ * People profile holds an adult's birthdate, which Phon has only once a sync has read it.
  */
-async function churchWithOfficeAdmin(options: { syncFirst?: boolean } = {}) {
+async function churchWithOfficeAdmin() {
   const church = await connectedChurch()
-  if (options.syncFirst === true) await runScheduled()
-  await seedChurch({
-    churchId: church.churchId,
-    people: [{ personId: 'ivy', name: 'Ivy Chen' }],
-    channels: [],
-  })
   const connect = await connectChurch(church.planningCenter, {
     organizationId: church.organizationId,
     personId: 'ivy',
@@ -495,6 +488,17 @@ async function meOf(token: string): Promise<{ status: number; role: Role | undef
   const response = await asSession(token, '/me')
   if (response.status !== 200) return { status: response.status, role: undefined }
   return { status: 200, role: ((await response.json()) as Member).role }
+}
+
+/** Ivy's uploaded photo, as Planning Center People answers one. */
+const IVY_PHOTO = 'https://avatars.planningcenteronline.com/uploads/person/ivy-1/avatar.jpg'
+
+/** What a person's own `/me` shows of their age: the channels they may create, and their photo. */
+async function profileOf(token: string): Promise<Pick<Member, 'canCreate' | 'avatar'>> {
+  const response = await asSession(token, '/me')
+  expect(response.status).toBe(200)
+  const { canCreate, avatar } = (await response.json()) as Member
+  return { canCreate, avatar }
 }
 
 /** Signs a person in through the deployed entry, and answers their `/me`. */
@@ -701,8 +705,9 @@ describe('the roster sync and the people who hold a role', () => {
   })
 
   it("keeps the first admin's live socket on general open through a sync", async () => {
-    // A sync first, so general exists before Ivy connects the church and opens it.
-    const { churchId, ivyToken } = await churchWithOfficeAdmin({ syncFirst: true })
+    const { churchId, ivyToken } = await churchWithOfficeAdmin()
+    // The sync that makes general, and reads that Ivy is an adult, who may open it.
+    await runScheduled()
     const ivysSocket = await sessionSocket(ivyToken, 'general')
 
     await runScheduled()
@@ -909,11 +914,17 @@ describe("the roster sync and a role holder's Planning Center profile", () => {
     'keeps an admin exactly as she is when the read of her profile fails (%s)',
     async (failure) => {
       const { planningCenter, organizationId, ivyToken } = await churchWithOfficeAdmin()
+      planningCenter.holdProfile('ivy', 'active', { avatar: IVY_PHOTO })
+      await runScheduled()
+      const before = await profileOf(ivyToken)
+      expect(before).toEqual({ canCreate: ['open', 'private'], avatar: IVY_PHOTO })
       planningCenter.holdProfile('ivy', failure)
+      const reads = planningCenter.profileReads().length
 
       await runScheduled()
 
-      expect(planningCenter.profileReads()).toContain('ivy')
+      expect(planningCenter.profileReads().slice(reads)).toContain('ivy')
+      expect(await profileOf(ivyToken)).toEqual(before)
       expect(await meOf(ivyToken)).toEqual({ status: 200, role: 'admin' })
       expect(await signInAndMe(planningCenter, organizationId, 'ivy')).toEqual({
         status: 200,
@@ -931,6 +942,119 @@ describe("the roster sync and a role holder's Planning Center profile", () => {
 
     expect(planningCenter.profileReads()).toContain('ivy')
     expect(await meOf(ivyToken)).toEqual({ status: 200, role: 'admin' })
+  })
+})
+
+describe('the roster sync and the birthdate and photo of a role holder on no team', () => {
+  it('makes an admin whose People profile holds an adult birthdate an adult, with their photo', async () => {
+    const { planningCenter, churchId, ivyToken } = await churchWithOfficeAdmin()
+    planningCenter.holdProfile('ivy', 'active', {
+      birthdate: birthdateFor(18),
+      avatar: IVY_PHOTO,
+    })
+
+    await runScheduled()
+
+    expect(await profileOf(ivyToken)).toEqual({ canCreate: ['open', 'private'], avatar: IVY_PHOTO })
+    expect(await readBirthdate(churchId, 'ivy')).toEqual({
+      birthdate: birthdateFor(18),
+      pendingBirthdate: null,
+      ageGroup: 'adult',
+    })
+  })
+
+  it('follows a correction to a chat admin taken off every team', async () => {
+    const { planningCenter, services, churchId, ivyToken } = await churchWithOfficeAdmin()
+    services.setBirthdate('bo', null)
+    await runScheduled()
+    await assignRole(ivyToken, 'bo', 'chat-admin')
+    services.removeMember('11', 'bo')
+    services.removeMember('14', 'bo')
+    planningCenter.holdProfile('bo', 'active', { birthdate: birthdateFor(40) })
+
+    await runScheduled()
+
+    expect((await readBirthdate(churchId, 'bo')).ageGroup).toBe('adult')
+    expect((await readMe(churchId, 'bo')).canCreate).toEqual(['open'])
+  })
+
+  it.each([
+    ['17 years old', birthdateFor(17)],
+    ['of no birthdate on file', null],
+  ])(
+    'closes the channels of adults to an admin whose profile turns out to be %s, live socket included, and drops their photo',
+    async (_age, birthdate) => {
+      const { planningCenter, churchId, ivyToken } = await churchWithOfficeAdmin()
+      planningCenter.holdProfile('ivy', 'active', { avatar: IVY_PHOTO })
+      await runScheduled()
+      const socket = await sessionSocket(ivyToken, 'general')
+      planningCenter.holdProfile('ivy', 'active', { birthdate, avatar: IVY_PHOTO })
+
+      await runScheduled()
+
+      expect(await socket.closed()).toEqual({ code: 4403, reason: 'No longer a member' })
+      expect(await profileOf(ivyToken)).toEqual({ canCreate: [], avatar: null })
+      expect((await churchWideOf(ivyToken)).map((channel) => channel.id)).toEqual(['announcements'])
+      expect(await readBirthdate(churchId, 'ivy')).toEqual({
+        birthdate,
+        pendingBirthdate: null,
+        ageGroup: 'minor',
+      })
+      expect(await meOf(ivyToken)).toEqual({ status: 200, role: 'admin' })
+    },
+  )
+
+  it.each([
+    ['turns out to be under 13', { birthdate: birthdateFor(12) }],
+    ['is marked a child, whatever its birthdate', { child: true, birthdate: birthdateFor(30) }],
+  ])('takes out an admin whose profile %s, live socket included', async (_what, fields) => {
+    const { planningCenter, organizationId, ivyToken } = await churchWithOfficeAdmin()
+    await runScheduled()
+    const socket = await sessionSocket(ivyToken, 'announcements')
+    planningCenter.holdProfile('ivy', 'active', { avatar: IVY_PHOTO, ...fields })
+
+    await runScheduled()
+
+    expect(await socket.closed()).toEqual({ code: 4403, reason: 'No longer a member' })
+    expect(await meOf(ivyToken)).toEqual({ status: 401, role: undefined })
+    expect(await signInAndMe(planningCenter, organizationId, 'ivy')).toEqual({
+      status: 403,
+      role: undefined,
+    })
+  })
+
+  it('takes out a chat admin taken off every team whose profile is marked a child with no birthdate', async () => {
+    const { planningCenter, services, organizationId, ivyToken } = await churchWithOfficeAdmin()
+    await runScheduled()
+    await assignRole(ivyToken, 'bo', 'chat-admin')
+    services.removeMember('11', 'bo')
+    services.removeMember('14', 'bo')
+    planningCenter.holdProfile('bo', 'active', { birthdate: null, child: true })
+
+    await runScheduled()
+
+    expect(await signInAndMe(planningCenter, organizationId, 'bo')).toEqual({
+      status: 403,
+      role: undefined,
+    })
+  })
+
+  it('drops the birthdate an admin entered for approval once Planning Center holds one', async () => {
+    const { planningCenter, churchId, ivyToken } = await churchWithOfficeAdmin()
+    planningCenter.holdProfile('ivy', 'active', { birthdate: null })
+    await runScheduled()
+    expect((await enterBirthdate(churchId, 'ivy', birthdateFor(30))).status).toBe(200)
+    expect((await readBirthdate(churchId, 'ivy')).pendingBirthdate).toBe(birthdateFor(30))
+    planningCenter.holdProfile('ivy', 'active', { birthdate: birthdateFor(31) })
+
+    await runScheduled()
+
+    expect(await readBirthdate(churchId, 'ivy')).toEqual({
+      birthdate: birthdateFor(31),
+      pendingBirthdate: null,
+      ageGroup: 'adult',
+    })
+    expect((await profileOf(ivyToken)).canCreate).toEqual(['open', 'private'])
   })
 })
 
@@ -1141,5 +1265,49 @@ describe('a token refresh Planning Center never answers', () => {
     } finally {
       timeout.mockRestore()
     }
+  })
+})
+
+describe('a sync account connected again while its old tokens are being refreshed', () => {
+  /** A church's connection, by the name its tokens carry. */
+  function connection(churchId: string, name: string, expiresAt: number) {
+    return {
+      churchId,
+      tokens: { accessToken: `${name}-access`, refreshToken: `${name}-refresh`, expiresAt },
+      connectedBy: name,
+      connectedAt: new Date().toISOString(),
+    }
+  }
+
+  it.each([
+    [
+      'answers the old refresh with a new pair',
+      () => Response.json({ access_token: 'late-access', refresh_token: 'late', expires_in: 7200 }),
+    ],
+    ['refuses the old refresh', () => Response.json({}, { status: 401 })],
+  ])('keeps its new tokens when Planning Center %s', async (_name, refresh) => {
+    const churchId = `church-${crypto.randomUUID()}`
+    let answer = () => {}
+    const held = new Promise<void>((resolve) => {
+      answer = resolve
+    })
+    network.stub('POST', `${PLANNING_CENTER}/oauth/token`, async () => {
+      await held
+      return refresh()
+    })
+
+    await runInDurableObject(
+      env.CHURCH_DIRECTORY.getByName(churchId),
+      async (directory: ChurchDirectory) => {
+        directory.connectSync(connection(churchId, 'old', Date.now()))
+        const waiting = directory.syncAccessToken(churchId)
+        const reconnected = connection(churchId, 'new', Date.now() + 7_200_000)
+        directory.connectSync(reconnected)
+        answer()
+
+        expect(await waiting).toBe('new-access')
+        expect(directory.syncConnection(churchId)).toEqual(reconnected)
+      },
+    )
   })
 })

@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers'
 import type { ChurchList, Member, SignInSession } from '@phon/api-types'
 import { describe, expect, it, vi } from 'vitest'
 import { REGISTRY_NAME } from '../src/church-registry.ts'
-import { enterBirthdate, registerDevice, seedChurch } from './support/church.ts'
+import { enterBirthdate, readBirthdate, registerDevice, seedChurch } from './support/church.ts'
 import { fetchDeployed, runScheduled } from './support/deployed.ts'
 import { EXPO_PUSH_ENDPOINT, fakeExpoPush, tokenOf } from './support/expo-push.ts'
 import {
@@ -401,11 +401,13 @@ async function meWith(token: string): Promise<Member> {
 }
 
 describe('connecting a church, which names its first admin', () => {
-  it('makes a Planning Center administrator the first admin of a church Phon has never seen', async () => {
+  it('makes a Planning Center administrator the first admin of a church Phon has never seen, and an adult once the church has synced', async () => {
     const planningCenter = fakePlanningCenter()
+    const organizationId = newOrganizationId()
+    fakeServices(planningCenter, { syncPersonId: 'sync', teams: [] })
 
     const run = await connectChurch(planningCenter, {
-      organizationId: newOrganizationId(),
+      organizationId,
       personId: 'ana',
       administrator: true,
       claims: { name: 'Ana Ortiz' },
@@ -414,13 +416,19 @@ describe('connecting a church, which names its first admin', () => {
     expect(run.session.status).toBe(200)
     expect(run.session.headers.get('cache-control')).toBe('no-store')
     const { token } = JSON.parse(run.sessionBody) as SignInSession
+    const sync = await connectSyncAccount(planningCenter, {
+      organizationId,
+      personId: 'sync',
+      administrator: true,
+    })
+    expect(sync.session.status).toBe(204)
+    await runScheduled()
+
     expect(await meWith(token)).toEqual({
       personId: 'ana',
       name: 'Ana Ortiz',
       role: 'admin',
-      // Phon has no birthdate on file for her yet, so the youth rule (phon#18) treats her as a
-      // minor, who creates no channel, until one is.
-      canCreate: [],
+      canCreate: ['open', 'private'],
       canAssignRoles: true,
       canReadOversight: true,
       canMarkUrgent: true,
@@ -836,4 +844,66 @@ describe('connecting a church and the age rule', () => {
     expect(await meWith(token)).toMatchObject({ role: 'admin' })
     expect((await asSession(token, '/channels/staff/messages')).status).toBe(404)
   })
+
+  it.each([
+    {
+      returning: 'at 15, once People no longer marks them a child',
+      left: { status: 'active', child: true },
+      birthdate: birthdateFor(15),
+    },
+    {
+      returning: 'with no birthdate, once their People profile is active again',
+      left: { status: 'inactive', child: false },
+      birthdate: null,
+    },
+  ] as const)(
+    'gives an admin who comes back $returning neither the birthdate nor the photo from before they left',
+    async ({ left, birthdate }) => {
+      const planningCenter = fakePlanningCenter()
+      const organizationId = newOrganizationId()
+      const churchId = pcoChurchId(organizationId)
+      const avatar = 'https://avatars.planningcenteronline.com/uploads/person/ivy-1/avatar.jpg'
+      const ivy = { organizationId, personId: 'ivy', administrator: true }
+      const members = ['ana', 'bo', 'cy'].map((id) => ({ id, name: `Member ${id}` }))
+      fakeServices(planningCenter, {
+        syncPersonId: 'sync',
+        teams: [{ id: '11', name: 'Worship', members, leaders: [] }],
+      })
+      await connectSyncAccount(planningCenter, {
+        organizationId,
+        personId: 'sync',
+        administrator: true,
+      })
+      const first = await connectChurch(planningCenter, ivy)
+      const before = (JSON.parse(first.sessionBody) as SignInSession).token
+      planningCenter.holdProfile('ivy', 'active', { birthdate: birthdateFor(30), avatar })
+      await runScheduled()
+      expect(await meWith(before)).toMatchObject({ avatar, canCreate: ['open', 'private'] })
+      const created = await asSession(before, '/channels', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'Staff', kind: 'private', memberIds: ['ana', 'bo', 'cy'] }),
+      })
+      const { id: staff } = (await created.json()) as { id: string }
+      planningCenter.holdProfile('ivy', left.status, {
+        birthdate: birthdateFor(30),
+        avatar,
+        child: left.child,
+      })
+      await runScheduled()
+      expect((await asSession(before, '/me')).status).toBe(401)
+
+      planningCenter.holdProfile('ivy', 'active', { birthdate, avatar })
+      const back = await connectChurch(planningCenter, { ...ivy, birthdate })
+
+      expect(back.session.status).toBe(200)
+      const token = (JSON.parse(back.sessionBody) as SignInSession).token
+      expect(await meWith(token)).toMatchObject({ role: 'admin', avatar: null, canCreate: [] })
+      expect((await asSession(token, `/channels/${staff}/messages`)).status).toBe(404)
+      expect(await readBirthdate(churchId, 'ivy')).toMatchObject({
+        birthdate: null,
+        ageGroup: 'minor',
+      })
+    },
+  )
 })
