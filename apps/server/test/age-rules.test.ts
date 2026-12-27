@@ -282,7 +282,8 @@ describe('a Planning Center birthdate before 1900', () => {
       ],
       channels: [],
     })
-    planningCenter.holdProfile('oli', 'active')
+    // The sync cannot read Oli's profile, so nothing but the floor clears the date.
+    planningCenter.holdProfile('oli', 'server-error')
 
     await runScheduled()
 

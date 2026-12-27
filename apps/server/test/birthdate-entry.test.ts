@@ -632,8 +632,9 @@ describe('when Planning Center already holds a birthdate before a write', () => 
   it('refuses a self-entered under-18 birthdate with 409, writes nothing, stores the Planning Center date and unlocks adult channels', async () => {
     const { planningCenter, people, churchId } = await syncedChurch({
       extra: [{ personId: 'oli', name: 'Oli Reyes', role: 'chat-admin' }],
-      held: { oli: '1980-05-02' },
     })
+    // Staff add it in Planning Center after the sync.
+    people.setBirthdate('oli', '1980-05-02')
     const syncReads = people.reads().length
     expect((await listChannels(churchId, 'oli')).channels.some((c) => c.id === 'general')).toBe(
       false,
@@ -700,8 +701,10 @@ describe('when Planning Center already holds a birthdate before a write', () => 
     const expo = fakeExpoPush()
     const { planningCenter, people, churchId } = await syncedChurch({
       extra: [{ personId: 'oli', name: 'Oli Reyes', role: 'chat-admin' }],
-      held: { oli: '1980-05-02', ned: birthdateFor(10) },
     })
+    // Staff add both in Planning Center after the sync.
+    people.setBirthdate('oli', '1980-05-02')
+    people.setBirthdate('ned', birthdateFor(10))
     const syncReads = people.reads().length
     const nedSocket = await openSocket(churchId, 'ned', 'team-31')
 
