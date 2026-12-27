@@ -27,7 +27,10 @@ The merge owner (`/km:merge-owner`) reads this file before its first gate. Read 
     one takes the tag after the first. Once released, a migration blocks every rollback to a
     version from before it: the README's "Rolling back" says how to release one so a later bad
     release can still roll back, and what to do when a bad release carried one.
-- **Post-merge run.** None. CI skips a push to `main`, and that is safe because strict mode makes
+- **Post-merge run.** One, and only after a merge that changes `pnpm-lock.yaml`,
+  `apps/app/jest.config.js` or its own file: `warm-jest-cache.yml` saves the Jest cache that new pull
+  requests start from. It gates nothing: when it fails, new pull requests run slower, and rerunning
+  it fixes that. CI itself skips a push to `main`, and that is safe because strict mode makes
   every merged tree a tested one: the PR's head already contains `main`, so the merge commit holds
   the same tree the PR's required check passed. Keep strict mode on while the push run stays off:
   without it, a merge can put a tree on `main` that no check ran on. A merge deploys nothing: a

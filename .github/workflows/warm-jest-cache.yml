@@ -1,0 +1,57 @@
+name: Warm the Jest cache
+
+# A pull request reads only the caches saved on its own ref or on main, and CI skips main. So this
+# saves the router tests' Jest cache on main, and a new pull request starts with it (phon#149).
+on:
+  push:
+    branches: [main]
+    # What the cache's key is made of, and this file.
+    paths:
+      - pnpm-lock.yaml
+      - apps/app/jest.config.js
+      - .github/workflows/warm-jest-cache.yml
+  # GitHub drops a cache that nothing read for 7 days, or the oldest ones past the repository's
+  # limit. A day on which the cache is still there ends after the lookup.
+  schedule:
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: warm-jest-cache
+
+permissions:
+  contents: read
+
+jobs:
+  warm:
+    name: Save the Jest cache on main
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      # The path and the key are the ones in ci.yml's `test-app` job: change them there and here
+      # together, or a pull request misses this cache.
+      - id: cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: apps/app/.jest-cache
+          key: jest-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'apps/app/jest.config.js') }}
+          lookup-only: true
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: pnpm install --frozen-lockfile --filter '@phon/app...'
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: pnpm --filter @phon/app exec jest
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: apps/app/.jest-cache
+          key: ${{ steps.cache.outputs.cache-primary-key }}
