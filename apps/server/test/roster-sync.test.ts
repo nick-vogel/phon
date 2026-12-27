@@ -3,6 +3,7 @@ import { env } from 'cloudflare:workers'
 import type { ChannelList, ChannelSummary, Member, Role, SignInSession } from '@phon/api-types'
 import { describe, expect, it, vi } from 'vitest'
 import { channelObjectName, HOLDER_HEADERS } from '../src/channel.ts'
+import type { ChurchDirectory } from '../src/church-directory.ts'
 import { syncAllChurches } from '../src/roster-sync.ts'
 import { envWithFailingEvict } from './support/bindings.ts'
 import {
@@ -1331,5 +1332,49 @@ describe('a sync that finds no one on any Services team', () => {
     // The session from before the held sync: leaving and coming back would have ended it.
     expect((await asSession(token, '/me')).status).toBe(200)
     expect((await asMember(churchId, 'cy', '/me')).status).toBe(404)
+  })
+})
+
+describe('a sync account connected again while its old tokens are being refreshed', () => {
+  /** A church's connection, by the name its tokens carry. */
+  function connection(churchId: string, name: string, expiresAt: number) {
+    return {
+      churchId,
+      tokens: { accessToken: `${name}-access`, refreshToken: `${name}-refresh`, expiresAt },
+      connectedBy: name,
+      connectedAt: new Date().toISOString(),
+    }
+  }
+
+  it.each([
+    [
+      'answers the old refresh with a new pair',
+      () => Response.json({ access_token: 'late-access', refresh_token: 'late', expires_in: 7200 }),
+    ],
+    ['refuses the old refresh', () => Response.json({}, { status: 401 })],
+  ])('keeps its new tokens when Planning Center %s', async (_name, refresh) => {
+    const churchId = `church-${crypto.randomUUID()}`
+    let answer = () => {}
+    const held = new Promise<void>((resolve) => {
+      answer = resolve
+    })
+    network.stub('POST', `${PLANNING_CENTER}/oauth/token`, async () => {
+      await held
+      return refresh()
+    })
+
+    await runInDurableObject(
+      env.CHURCH_DIRECTORY.getByName(churchId),
+      async (directory: ChurchDirectory) => {
+        directory.connectSync(connection(churchId, 'old', Date.now()))
+        const waiting = directory.syncAccessToken(churchId)
+        const reconnected = connection(churchId, 'new', Date.now() + 7_200_000)
+        directory.connectSync(reconnected)
+        answer()
+
+        expect(await waiting).toBe('new-access')
+        expect(directory.syncConnection(churchId)).toEqual(reconnected)
+      },
+    )
   })
 })
