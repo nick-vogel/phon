@@ -5,7 +5,7 @@
   "main": "expo-router/entry",
   "scripts": {
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p test/router",
-    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test 'test/*.test.ts' && jest",
+    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test --test-concurrency=2 'test/*.test.ts' && jest",
     "build": "expo export --platform ios --platform android --output-dir dist",
     "icons": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/render-icons.ts"
   },
