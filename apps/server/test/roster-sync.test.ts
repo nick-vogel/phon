@@ -1314,19 +1314,22 @@ describe('a sync that finds no one on any Services team', () => {
   })
 
   it('is followed by an ordinary sync once Services lists the people again', async () => {
-    const { services, churchId } = await connectedChurch([
+    const { services, planningCenter, organizationId, churchId } = await connectedChurch([
       { id: '11', name: 'Worship', members: [ana, bo, cy], leaders: [] },
     ])
     await runScheduled()
+    const run = await signIn(planningCenter, { organizationId, personId: 'ana' })
+    const { token } = JSON.parse(run.sessionBody) as SignInSession
     for (const { id } of [ana, bo, cy]) services.removeMember('11', id)
-    await loggedSync()
+    expect((await loggedSync()).filter((line) => line.includes('held'))).toHaveLength(1)
 
     services.addMember('11', ana)
     services.addMember('11', bo)
     const lines = await loggedSync()
 
     expect(lines).toEqual([])
-    expect((await asMember(churchId, 'ana', '/me')).status).toBe(200)
+    // The session from before the held sync: leaving and coming back would have ended it.
+    expect((await asSession(token, '/me')).status).toBe(200)
     expect((await asMember(churchId, 'cy', '/me')).status).toBe(404)
   })
 })
