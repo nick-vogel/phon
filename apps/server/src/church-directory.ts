@@ -1806,22 +1806,6 @@ export class ChurchDirectory extends DurableObject<Env> {
       .map((row) => row.person_id)
   }
 
-  /** Whether the latest applied sync found anyone on a Services team who is still current. */
-  hasTeamMembers(churchId: string): boolean {
-    if (!this.tablesExist()) return false
-    return (
-      this.ctx.storage.sql
-        .exec(
-          `SELECT 1 FROM memberships m
-           JOIN channels c ON c.church_id = m.church_id AND c.channel_id = m.channel_id
-           JOIN people p ON p.church_id = m.church_id AND p.person_id = m.person_id
-           WHERE m.church_id = ? AND c.kind = 'team' AND p.left_at IS NULL LIMIT 1`,
-          churchId,
-        )
-        .toArray().length > 0
-    )
-  }
-
   /**
    * The person a session belongs to, or null when there is no such session, it is past its
    * lifetime, or this directory no longer knows the person. A session past its lifetime is deleted.
@@ -2106,14 +2090,20 @@ export class ChurchDirectory extends DurableObject<Env> {
    * with that person's photo, and a dropped person's photo deleted; the Group types Planning Center
    * listed (when they were read); the synced channels created or renamed; and the memberships of
    * every synced channel made exactly the roster's.
+   * A roster with no one on any team is held back for the people the last sync found on one
+   * (`onTeams`): they stay current, on their teams, with their name. Everything else in it applies.
+   * Answers whether it was held.
    * Each channel a person could open before and cannot now is recorded as a pending eviction in
    * the same transaction, so their live sockets get closed even when this sync's eviction fails.
    */
-  applyRoster(churchId: string, roster: SyncedRoster): void {
+  applyRoster(churchId: string, roster: SyncedRoster): { teamsHeld: boolean } {
     const sql = this.ctx.storage.sql
-    this.ctx.storage.transactionSync(() => {
+    return this.ctx.storage.transactionSync(() => {
       this.createTables()
       const before = this.openable(churchId)
+      const held = roster.people.some((person) => person.serves)
+        ? new Set<string>()
+        : this.onTeams(churchId, [...roster.dropped, ...(roster.departed ?? [])])
       this.clearReturning(
         churchId,
         roster.people.map((person) => person.personId),
@@ -2124,13 +2114,14 @@ export class ChurchDirectory extends DurableObject<Env> {
         sql.exec(
           `INSERT INTO people (church_id, person_id, name, serves, left_at) VALUES (?, ?, ?, ?, NULL)
            ON CONFLICT (church_id, person_id)
-           DO UPDATE SET name = excluded.name, serves = excluded.serves,
+           DO UPDATE SET name = ${held.has(person.personId) ? 'people.name' : 'excluded.name'},
+             serves = excluded.serves,
              role = CASE WHEN people.left_at IS NOT NULL THEN 'member' ELSE people.role END,
              left_at = NULL`,
           churchId,
           person.personId,
           person.name,
-          person.serves ? 1 : 0,
+          person.serves || held.has(person.personId) ? 1 : 0,
         )
         this.storeSyncedProfile(churchId, person)
       }
@@ -2155,7 +2146,9 @@ export class ChurchDirectory extends DurableObject<Env> {
       const current = new Set(roster.people.map((person) => person.personId))
       const dropped = new Set(roster.dropped)
       const departed = new Set(roster.departed ?? [])
-      const roleHolders = new Map((roster.roleHolders ?? []).map((held) => [held.personId, held]))
+      const roleHolders = new Map(
+        (roster.roleHolders ?? []).map((holder) => [holder.personId, holder]),
+      )
       for (const { person_id, role } of sql
         .exec<{ person_id: string; role: string }>(
           'SELECT person_id, role FROM people WHERE church_id = ? AND left_at IS NULL',
@@ -2164,19 +2157,19 @@ export class ChurchDirectory extends DurableObject<Env> {
         .toArray()) {
         if (current.has(person_id)) continue
         if (
-          staysWithoutRoster(toRole(role)) &&
-          !dropped.has(person_id) &&
-          !departed.has(person_id)
+          held.has(person_id) ||
+          (staysWithoutRoster(toRole(role)) && !dropped.has(person_id) && !departed.has(person_id))
         ) {
-          // Kept current by their role on no team. Their role still counts them as serving
-          // (`countsAsServing`), until a demotion gives them the plain member rule.
+          // Kept current by a held team, or by their role on no team. Their role still counts them
+          // as serving (`countsAsServing`), until a demotion gives them the plain member rule.
           sql.exec(
-            'UPDATE people SET serves = 0 WHERE church_id = ? AND person_id = ?',
+            'UPDATE people SET serves = ? WHERE church_id = ? AND person_id = ?',
+            held.has(person_id) ? 1 : 0,
             churchId,
             person_id,
           )
-          const held = roleHolders.get(person_id)
-          if (held !== undefined) this.storeSyncedProfile(churchId, held)
+          const profile = roleHolders.get(person_id)
+          if (profile !== undefined) this.storeSyncedProfile(churchId, profile)
           continue
         }
         sql.exec(
@@ -2216,14 +2209,15 @@ export class ChurchDirectory extends DurableObject<Env> {
 
       const wanted = new Set(roster.memberships.map((m) => `${m.channelId}\n${m.personId}`))
       for (const row of sql
-        .exec<{ channel_id: string; person_id: string }>(
-          `SELECT m.channel_id, m.person_id FROM memberships m
+        .exec<{ channel_id: string; person_id: string; kind: string }>(
+          `SELECT m.channel_id, m.person_id, c.kind FROM memberships m
            JOIN channels c ON c.church_id = m.church_id AND c.channel_id = m.channel_id
            WHERE m.church_id = ? AND c.kind IN (${SYNCED_KINDS.map(() => '?').join(', ')})`,
           churchId,
           ...SYNCED_KINDS,
         )
         .toArray()) {
+        if (row.kind !== 'small-group' && held.has(row.person_id)) continue
         if (!wanted.has(`${row.channel_id}\n${row.person_id}`)) {
           sql.exec(
             'DELETE FROM memberships WHERE church_id = ? AND channel_id = ? AND person_id = ?',
@@ -2242,10 +2236,18 @@ export class ChurchDirectory extends DurableObject<Env> {
         )
       }
 
-      // Every synced team channel's leaders are exactly the roster's.
+      // Every synced team channel's leaders are exactly the roster's, or on held teams, those
+      // still on them.
       sql.exec(
         `DELETE FROM team_leaders WHERE church_id = ? AND channel_id IN (
-           SELECT channel_id FROM channels WHERE church_id = ? AND kind = 'team')`,
+           SELECT channel_id FROM channels WHERE church_id = ? AND kind = 'team')
+         ${
+           held.size === 0
+             ? ''
+             : `AND NOT EXISTS (
+           SELECT 1 FROM memberships m WHERE m.church_id = team_leaders.church_id
+             AND m.channel_id = team_leaders.channel_id AND m.person_id = team_leaders.person_id)`
+         }`,
         churchId,
         churchId,
       )
@@ -2277,7 +2279,26 @@ export class ChurchDirectory extends DurableObject<Env> {
         const [channelId, personId] = pair.split('\n') as [string, string]
         this.recordPendingEviction(churchId, channelId, personId, access)
       }
+      return { teamsHeld: held.size > 0 }
     })
+  }
+
+  /** The current people the last sync found on a Services team, without those in `except`. */
+  private onTeams(churchId: string, except: string[]): Set<string> {
+    const without = new Set(except)
+    return new Set(
+      this.ctx.storage.sql
+        .exec<{ person_id: string }>(
+          `SELECT DISTINCT m.person_id FROM memberships m
+           JOIN channels c ON c.church_id = m.church_id AND c.channel_id = m.channel_id
+           JOIN people p ON p.church_id = m.church_id AND p.person_id = m.person_id
+           WHERE m.church_id = ? AND c.kind = 'team' AND p.left_at IS NULL`,
+          churchId,
+        )
+        .toArray()
+        .map((row) => row.person_id)
+        .filter((personId) => !without.has(personId)),
+    )
   }
 
   /**
