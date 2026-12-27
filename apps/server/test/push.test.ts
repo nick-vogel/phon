@@ -3,7 +3,7 @@ import { env, exports } from 'cloudflare:workers'
 import { describe, expect, it, vi } from 'vitest'
 import { type Channel, channelObjectName } from '../src/channel.ts'
 import { REGISTRY_NAME } from '../src/church-registry.ts'
-import type { ExpoPushMessage } from '../src/expo-push.ts'
+import { type ExpoPushMessage, sendPushes } from '../src/expo-push.ts'
 import {
   envWithFailingClaim,
   envWithHeldClaim,
@@ -579,6 +579,73 @@ describe('a token from another Expo project', () => {
 
     expect(expo.requests).toHaveLength(1)
     expect(lines.some((line) => line.includes('refused 2 messages with 400'))).toBe(true)
+  })
+})
+
+describe("an answer of Expo's that names a problem", () => {
+  /** Sends one push to each of `count` devices, all registered to the church, and answers the log. */
+  function pushTo(count: number): Promise<string[]> {
+    const bindings = envWithRegistry(
+      passThrough(env.CHURCH_REGISTRY.getByName(REGISTRY_NAME), {
+        ownedBy: async (_churchId: string, tokens: string[]) => tokens,
+      }),
+    )
+    const messages = Array.from({ length: count }, (_, index) => ({
+      to: tokenOf(`device-${index}`),
+      title: '#staff',
+      body: 'Ana Ortiz: Budget meeting at noon',
+      data: {},
+      sound: 'default' as const,
+      priority: 'high' as const,
+      interruptionLevel: 'active' as const,
+      channelId: 'messages',
+      badge: 0,
+    }))
+    return loggedWhile(() => sendPushes(bindings, 'riverside', messages))
+  }
+
+  it("logs Expo's code for a device that is no longer registered, and never its token", async () => {
+    // Expo's documented ticket, whose message starts with the token.
+    scriptedExpo(([token]) =>
+      Response.json({
+        data: [
+          {
+            status: 'error',
+            message: `"${token}" is not a registered push notification recipient`,
+            details: { error: 'DeviceNotRegistered' },
+          },
+        ],
+      }),
+    )
+
+    const lines = await pushTo(1)
+
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain('DeviceNotRegistered')
+    expect(lines[0]).not.toContain('PushToken[')
+  })
+
+  it('logs neither the message nor the code when the code is not one word', async () => {
+    scriptedExpo(([token]) =>
+      Response.json({ data: [{ status: 'error', message: token, details: { error: token } }] }),
+    )
+
+    const lines = await pushTo(1)
+
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).not.toContain('PushToken[')
+  })
+
+  it.each([
+    ['data', () => Response.json({ data: [null] })],
+    ['errors', () => Response.json({ errors: [null] }, { status: 400 })],
+  ])('still sends the next request after a null in its `%s`', async (_where, answer) => {
+    const expo = scriptedExpo((tokens) => (tokens.length === 100 ? answer() : 'ok'))
+
+    await pushTo(101)
+
+    expect(expo.requests.map((tokens) => tokens.length)).toEqual([100, 1])
+    expect(expo.delivered()).toEqual([tokenOf('device-100')])
   })
 })
 
