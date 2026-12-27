@@ -23,6 +23,7 @@ export interface SyncedGroupType {
  */
 export interface SyncedGroup {
   groupId: string
+  groupTypeId: string
   name: string
   members: Array<{ personId: string; name: string; child: boolean }>
 }
@@ -72,6 +73,7 @@ export async function readGroups(
       }
       groups.push({
         groupId: group.id,
+        groupTypeId,
         name: String(group.attributes?.name ?? group.id),
         members: [...members].map(([personId, member]) => ({ personId, ...member })),
       })

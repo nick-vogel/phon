@@ -1213,6 +1213,172 @@ describe("the roster sync's token", () => {
   })
 })
 
+describe('a sync that finds no one on any Services team', () => {
+  /** Runs a sync tick with `console.error` quiet, and answers every line it logged. */
+  async function loggedSync(): Promise<string[]> {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await runScheduled()
+      return logged.mock.calls.map((call) => call.map(String).join(' '))
+    } finally {
+      logged.mockRestore()
+    }
+  }
+
+  it.each([
+    [
+      'no teams',
+      () => {
+        network.stubPath('GET', `${PLANNING_CENTER}/services/v2/teams`, () =>
+          Response.json({ data: [], included: [], links: {}, meta: { total_count: 0 } }),
+        )
+      },
+    ],
+    [
+      'teams with no one on them',
+      (services: ReturnType<typeof fakeServices>) => {
+        for (const team of TEAMS) {
+          services.setLeaders(team.id, [])
+          for (const { id } of team.members) services.removeMember(team.id, id)
+        }
+      },
+    ],
+    [
+      'teams with only someone under 13 on them',
+      (services: ReturnType<typeof fakeServices>) => {
+        for (const team of TEAMS) {
+          services.setLeaders(team.id, [])
+          for (const { id } of team.members) services.removeMember(team.id, id)
+        }
+        services.addMember('11', { id: 'kit', name: 'Kit Mensah', birthdate: birthdateFor(12) })
+      },
+    ],
+  ])('is held back and logged when the church had people on teams: %s', async (_name, empty) => {
+    const { services, planningCenter, organizationId, churchId } = await connectedChurch()
+    await runScheduled()
+    const run = await signIn(planningCenter, { organizationId, personId: 'bo' })
+    const { token } = JSON.parse(run.sessionBody) as SignInSession
+    const socket = await openSocket(churchId, 'cy', 'team-12')
+
+    empty(services)
+    const lines = await loggedSync()
+
+    expect(lines.filter((line) => line.includes(churchId) && line.includes('held'))).toHaveLength(1)
+    expect((await asSession(token, '/me')).status).toBe(200)
+    expect(await listedOfKind(churchId, 'bo', 'team')).toEqual(['team-11', 'team-14'])
+    socket.send({ type: 'send', body: 'Still here' })
+    expect(await socket.nextFrame()).toMatchObject({ message: { body: 'Still here' } })
+    socket.close()
+  })
+
+  it('still takes out someone it finds is under 13, whoever else it holds', async () => {
+    const { services, churchId } = await connectedChurch()
+    await runScheduled()
+    const socket = await openSocket(churchId, 'bo', 'team-11')
+
+    services.setBirthdate('bo', birthdateFor(12))
+    for (const id of ['ana', 'ivo', 'jun']) services.removeMember('11', id)
+    for (const id of ['cy', 'dee', 'eli', 'fay']) services.removeMember('12', id)
+    for (const id of ['ana', 'ivo']) services.removeMember('14', id)
+    await loggedSync()
+
+    expect(await socket.closed()).toEqual({ code: 4403, reason: 'No longer a member' })
+    expect((await asMember(churchId, 'bo', '/me')).status).toBe(404)
+    expect(await listedOfKind(churchId, 'ana', 'team')).toEqual(['team-11'])
+    expect(await listedOfKind(churchId, 'fay', 'team')).toEqual(['team-12'])
+  })
+
+  it('is applied when the age rule takes out everyone who was on a team', async () => {
+    const { services, churchId } = await connectedChurch([
+      { id: '11', name: 'Worship', members: [bo], leaders: [] },
+    ])
+    await runScheduled()
+    services.setBirthdate('bo', birthdateFor(12))
+
+    expect((await loggedSync()).filter((line) => line.includes('held'))).toEqual([])
+    expect((await asMember(churchId, 'bo', '/me')).status).toBe(404)
+  })
+
+  it('is applied, and logs nothing, at a church that never had people on a team', async () => {
+    const { planningCenter, organizationId, churchId } = await connectedChurch([])
+    const admin = await connectChurch(planningCenter, {
+      organizationId,
+      personId: 'ana',
+      administrator: true,
+    })
+    expect(admin.session.status).toBe(200)
+
+    const lines = await loggedSync()
+
+    expect(lines).toEqual([])
+    expect(await historyStatus(churchId, 'ana', 'announcements')).toBe(200)
+  })
+
+  it('is followed by an ordinary sync once Services lists the people again', async () => {
+    const { services, planningCenter, organizationId, churchId } = await connectedChurch([
+      { id: '11', name: 'Worship', members: [ana, bo, cy], leaders: [] },
+    ])
+    await runScheduled()
+    const run = await signIn(planningCenter, { organizationId, personId: 'ana' })
+    const { token } = JSON.parse(run.sessionBody) as SignInSession
+    for (const { id } of [ana, bo, cy]) services.removeMember('11', id)
+    expect((await loggedSync()).filter((line) => line.includes('held'))).toHaveLength(1)
+
+    services.addMember('11', ana)
+    services.addMember('11', bo)
+    const lines = await loggedSync()
+
+    expect(lines).toEqual([])
+    // The session from before the held sync: leaving and coming back would have ended it.
+    expect((await asSession(token, '/me')).status).toBe(200)
+    expect((await asMember(churchId, 'cy', '/me')).status).toBe(404)
+  })
+})
+
+describe('a sync account connected again while its old tokens are being refreshed', () => {
+  /** A church's connection, by the name its tokens carry. */
+  function connection(churchId: string, name: string, expiresAt: number) {
+    return {
+      churchId,
+      tokens: { accessToken: `${name}-access`, refreshToken: `${name}-refresh`, expiresAt },
+      connectedBy: name,
+      connectedAt: new Date().toISOString(),
+    }
+  }
+
+  it.each([
+    [
+      'answers the old refresh with a new pair',
+      () => Response.json({ access_token: 'late-access', refresh_token: 'late', expires_in: 7200 }),
+    ],
+    ['refuses the old refresh', () => Response.json({}, { status: 401 })],
+  ])('keeps its new tokens when Planning Center %s', async (_name, refresh) => {
+    const churchId = `church-${crypto.randomUUID()}`
+    let answer = () => {}
+    const held = new Promise<void>((resolve) => {
+      answer = resolve
+    })
+    network.stub('POST', `${PLANNING_CENTER}/oauth/token`, async () => {
+      await held
+      return refresh()
+    })
+
+    await runInDurableObject(
+      env.CHURCH_DIRECTORY.getByName(churchId),
+      async (directory: ChurchDirectory) => {
+        directory.connectSync(connection(churchId, 'old', Date.now()))
+        const waiting = directory.syncAccessToken(churchId)
+        const reconnected = connection(churchId, 'new', Date.now() + 7_200_000)
+        directory.connectSync(reconnected)
+        answer()
+
+        expect(await waiting).toBe('new-access')
+        expect(directory.syncConnection(churchId)).toEqual(reconnected)
+      },
+    )
+  })
+})
+
 describe('a token refresh Planning Center never answers', () => {
   it('is given up on after a set time, which frees every caller waiting on it, and the next call refreshes again', async () => {
     const churchId = `church-${crypto.randomUUID()}`
@@ -1265,49 +1431,5 @@ describe('a token refresh Planning Center never answers', () => {
     } finally {
       timeout.mockRestore()
     }
-  })
-})
-
-describe('a sync account connected again while its old tokens are being refreshed', () => {
-  /** A church's connection, by the name its tokens carry. */
-  function connection(churchId: string, name: string, expiresAt: number) {
-    return {
-      churchId,
-      tokens: { accessToken: `${name}-access`, refreshToken: `${name}-refresh`, expiresAt },
-      connectedBy: name,
-      connectedAt: new Date().toISOString(),
-    }
-  }
-
-  it.each([
-    [
-      'answers the old refresh with a new pair',
-      () => Response.json({ access_token: 'late-access', refresh_token: 'late', expires_in: 7200 }),
-    ],
-    ['refuses the old refresh', () => Response.json({}, { status: 401 })],
-  ])('keeps its new tokens when Planning Center %s', async (_name, refresh) => {
-    const churchId = `church-${crypto.randomUUID()}`
-    let answer = () => {}
-    const held = new Promise<void>((resolve) => {
-      answer = resolve
-    })
-    network.stub('POST', `${PLANNING_CENTER}/oauth/token`, async () => {
-      await held
-      return refresh()
-    })
-
-    await runInDurableObject(
-      env.CHURCH_DIRECTORY.getByName(churchId),
-      async (directory: ChurchDirectory) => {
-        directory.connectSync(connection(churchId, 'old', Date.now()))
-        const waiting = directory.syncAccessToken(churchId)
-        const reconnected = connection(churchId, 'new', Date.now() + 7_200_000)
-        directory.connectSync(reconnected)
-        answer()
-
-        expect(await waiting).toBe('new-access')
-        expect(directory.syncConnection(churchId)).toEqual(reconnected)
-      },
-    )
   })
 })

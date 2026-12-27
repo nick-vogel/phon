@@ -2097,14 +2097,23 @@ export class ChurchDirectory extends DurableObject<Env> {
    * with that person's photo, and a dropped person's photo deleted; the Group types Planning Center
    * listed (when they were read); the synced channels created or renamed; and the memberships of
    * every synced channel made exactly the roster's.
+   * A roster with no one on any team is held back for the people the last sync found on one
+   * (`lastOnTeams`): they stay current, on their teams, with their name. One that lost its Groups
+   * is held back the same way for the people in them (`heldGroupMemberships`). Everything else in it
+   * applies. Answers which of the two it held.
    * Each channel a person could open before and cannot now is recorded as a pending eviction in
    * the same transaction, so their live sockets get closed even when this sync's eviction fails.
    */
-  applyRoster(churchId: string, roster: SyncedRoster): void {
+  applyRoster(churchId: string, roster: SyncedRoster): { teamsHeld: boolean; groupsHeld: boolean } {
     const sql = this.ctx.storage.sql
-    this.ctx.storage.transactionSync(() => {
+    return this.ctx.storage.transactionSync(() => {
       this.createTables()
       const before = this.openable(churchId)
+      const heldTeams = roster.people.some((person) => person.serves)
+        ? new Set<string>()
+        : this.lastOnTeams(churchId, roster)
+      const heldInGroups = this.heldGroupMemberships(churchId, roster)
+      const heldGroups = new Set([...heldInGroups].map((pair) => pair.split('\n')[1] as string))
       this.clearReturning(
         churchId,
         roster.people.map((person) => person.personId),
@@ -2115,13 +2124,14 @@ export class ChurchDirectory extends DurableObject<Env> {
         sql.exec(
           `INSERT INTO people (church_id, person_id, name, serves, left_at) VALUES (?, ?, ?, ?, NULL)
            ON CONFLICT (church_id, person_id)
-           DO UPDATE SET name = excluded.name, serves = excluded.serves,
+           DO UPDATE SET name = ${heldTeams.has(person.personId) ? 'people.name' : 'excluded.name'},
+             serves = excluded.serves,
              role = CASE WHEN people.left_at IS NOT NULL THEN 'member' ELSE people.role END,
              left_at = NULL`,
           churchId,
           person.personId,
           person.name,
-          person.serves ? 1 : 0,
+          person.serves || heldTeams.has(person.personId) ? 1 : 0,
         )
         this.storeSyncedProfile(churchId, person)
       }
@@ -2146,7 +2156,9 @@ export class ChurchDirectory extends DurableObject<Env> {
       const current = new Set(roster.people.map((person) => person.personId))
       const dropped = new Set(roster.dropped)
       const departed = new Set(roster.departed ?? [])
-      const roleHolders = new Map((roster.roleHolders ?? []).map((held) => [held.personId, held]))
+      const roleHolders = new Map(
+        (roster.roleHolders ?? []).map((holder) => [holder.personId, holder]),
+      )
       for (const { person_id, role } of sql
         .exec<{ person_id: string; role: string }>(
           'SELECT person_id, role FROM people WHERE church_id = ? AND left_at IS NULL',
@@ -2155,19 +2167,20 @@ export class ChurchDirectory extends DurableObject<Env> {
         .toArray()) {
         if (current.has(person_id)) continue
         if (
-          staysWithoutRoster(toRole(role)) &&
-          !dropped.has(person_id) &&
-          !departed.has(person_id)
+          heldTeams.has(person_id) ||
+          heldGroups.has(person_id) ||
+          (staysWithoutRoster(toRole(role)) && !dropped.has(person_id) && !departed.has(person_id))
         ) {
-          // Kept current by their role on no team. Their role still counts them as serving
-          // (`countsAsServing`), until a demotion gives them the plain member rule.
+          // Kept current by a held team or Group, or by their role on no team. Their role still
+          // counts them as serving (`countsAsServing`), until a demotion gives them the plain member rule.
           sql.exec(
-            'UPDATE people SET serves = 0 WHERE church_id = ? AND person_id = ?',
+            'UPDATE people SET serves = ? WHERE church_id = ? AND person_id = ?',
+            heldTeams.has(person_id) ? 1 : 0,
             churchId,
             person_id,
           )
-          const held = roleHolders.get(person_id)
-          if (held !== undefined) this.storeSyncedProfile(churchId, held)
+          const profile = roleHolders.get(person_id)
+          if (profile !== undefined) this.storeSyncedProfile(churchId, profile)
           continue
         }
         sql.exec(
@@ -2178,7 +2191,8 @@ export class ChurchDirectory extends DurableObject<Env> {
         )
       }
 
-      if (roster.groupTypes !== null) {
+      // Group types held back with their Groups stay listed, so an admin can still turn one off.
+      if (roster.groupTypes !== null && (roster.groupTypes.length > 0 || heldGroups.size === 0)) {
         sql.exec('UPDATE group_types SET present = 0 WHERE church_id = ?', churchId)
         for (const type of roster.groupTypes) {
           sql.exec(
@@ -2203,19 +2217,31 @@ export class ChurchDirectory extends DurableObject<Env> {
           channel.name,
           channel.kind,
         )
+        if (channel.groupTypeId === undefined) continue
+        sql.exec(
+          `INSERT INTO group_channels (church_id, channel_id, group_type_id) VALUES (?, ?, ?)
+           ON CONFLICT (church_id, channel_id) DO UPDATE SET group_type_id = excluded.group_type_id`,
+          churchId,
+          channel.channelId,
+          channel.groupTypeId,
+        )
       }
 
       const wanted = new Set(roster.memberships.map((m) => `${m.channelId}\n${m.personId}`))
       for (const row of sql
-        .exec<{ channel_id: string; person_id: string }>(
-          `SELECT m.channel_id, m.person_id FROM memberships m
+        .exec<{ channel_id: string; person_id: string; kind: string }>(
+          `SELECT m.channel_id, m.person_id, c.kind FROM memberships m
            JOIN channels c ON c.church_id = m.church_id AND c.channel_id = m.channel_id
            WHERE m.church_id = ? AND c.kind IN (${SYNCED_KINDS.map(() => '?').join(', ')})`,
           churchId,
           ...SYNCED_KINDS,
         )
         .toArray()) {
-        if (!wanted.has(`${row.channel_id}\n${row.person_id}`)) {
+        const pair = `${row.channel_id}\n${row.person_id}`
+        if (row.kind === 'small-group' ? heldInGroups.has(pair) : heldTeams.has(row.person_id)) {
+          continue
+        }
+        if (!wanted.has(pair)) {
           sql.exec(
             'DELETE FROM memberships WHERE church_id = ? AND channel_id = ? AND person_id = ?',
             churchId,
@@ -2233,10 +2259,18 @@ export class ChurchDirectory extends DurableObject<Env> {
         )
       }
 
-      // Every synced team channel's leaders are exactly the roster's.
+      // Every synced team channel's leaders are exactly the roster's, or on held teams, those
+      // still on them.
       sql.exec(
         `DELETE FROM team_leaders WHERE church_id = ? AND channel_id IN (
-           SELECT channel_id FROM channels WHERE church_id = ? AND kind = 'team')`,
+           SELECT channel_id FROM channels WHERE church_id = ? AND kind = 'team')
+         ${
+           heldTeams.size === 0
+             ? ''
+             : `AND NOT EXISTS (
+           SELECT 1 FROM memberships m WHERE m.church_id = team_leaders.church_id
+             AND m.channel_id = team_leaders.channel_id AND m.person_id = team_leaders.person_id)`
+         }`,
         churchId,
         churchId,
       )
@@ -2268,7 +2302,72 @@ export class ChurchDirectory extends DurableObject<Env> {
         const [channelId, personId] = pair.split('\n') as [string, string]
         this.recordPendingEviction(churchId, channelId, personId, access)
       }
+      return { teamsHeld: heldTeams.size > 0, groupsHeld: heldGroups.size > 0 }
     })
+  }
+
+  /**
+   * The memberships of synced Groups, as `channelId\npersonId`, that a roster with no one in any
+   * synced Group must not take away: those the last sync found, in a Group of a type that is on
+   * and should have Groups to read. The people of a type an admin turned off are not among them,
+   * nor those of a type gone from a list that still names others, since either explains why they
+   * are missing. Neither is anyone the age rule or their People profile takes out. Empty when the
+   * roster has someone in a Group, or the Group types were not read.
+   */
+  private heldGroupMemberships(churchId: string, roster: SyncedRoster): Set<string> {
+    if (roster.groupTypes === null) return new Set()
+    const groups = new Set(
+      roster.channels.filter((c) => c.kind === 'small-group').map((c) => c.channelId),
+    )
+    if (roster.memberships.some((membership) => groups.has(membership.channelId))) return new Set()
+    const read = new Set(roster.enabledGroupTypes)
+    const listed = new Set(roster.groupTypes.map((type) => type.groupTypeId))
+    const held = new Set(
+      this.enabledGroupTypes(churchId)
+        .filter((type) => type.present && read.has(type.groupTypeId))
+        .map((type) => type.groupTypeId)
+        .filter((groupTypeId) => listed.size === 0 || listed.has(groupTypeId)),
+    )
+    if (held.size === 0) return new Set()
+    const without = new Set([...roster.dropped, ...(roster.departed ?? [])])
+    return new Set(
+      this.ctx.storage.sql
+        .exec<{ channel_id: string; person_id: string; group_type_id: string | null }>(
+          `SELECT m.channel_id, m.person_id, g.group_type_id FROM memberships m
+           JOIN channels c ON c.church_id = m.church_id AND c.channel_id = m.channel_id
+           JOIN people p ON p.church_id = m.church_id AND p.person_id = m.person_id
+           LEFT JOIN group_channels g
+             ON g.church_id = m.church_id AND g.channel_id = m.channel_id
+           WHERE m.church_id = ? AND c.kind = 'small-group' AND p.left_at IS NULL`,
+          churchId,
+        )
+        .toArray()
+        // A Group last read before its type was stored has none, and is held while any type is.
+        .filter((row) => row.group_type_id === null || held.has(row.group_type_id))
+        .filter((row) => !without.has(row.person_id))
+        .map((row) => `${row.channel_id}\n${row.person_id}`),
+    )
+  }
+
+  /**
+   * The current people the last sync found on a Services team, without those this roster takes out
+   * by the age rule or by their People profile.
+   */
+  private lastOnTeams(churchId: string, roster: SyncedRoster): Set<string> {
+    const without = new Set([...roster.dropped, ...(roster.departed ?? [])])
+    return new Set(
+      this.ctx.storage.sql
+        .exec<{ person_id: string }>(
+          `SELECT DISTINCT m.person_id FROM memberships m
+           JOIN channels c ON c.church_id = m.church_id AND c.channel_id = m.channel_id
+           JOIN people p ON p.church_id = m.church_id AND p.person_id = m.person_id
+           WHERE m.church_id = ? AND c.kind = 'team' AND p.left_at IS NULL`,
+          churchId,
+        )
+        .toArray()
+        .map((row) => row.person_id)
+        .filter((personId) => !without.has(personId)),
+    )
   }
 
   /**
@@ -3097,6 +3196,13 @@ export class ChurchDirectory extends DurableObject<Env> {
         present INTEGER NOT NULL DEFAULT 1,
         PRIMARY KEY (church_id, group_type_id)
       );
+      -- The Group type each small group channel's Group is of, as the latest sync that read it saw.
+      CREATE TABLE IF NOT EXISTS group_channels (
+        church_id TEXT NOT NULL,
+        channel_id TEXT NOT NULL,
+        group_type_id TEXT NOT NULL,
+        PRIMARY KEY (church_id, channel_id)
+      );
       -- One row per time an admin opened a private channel they are not a member of.
       CREATE TABLE IF NOT EXISTS oversight_views (
         church_id TEXT NOT NULL,
@@ -3593,8 +3699,19 @@ export interface SyncedRoster {
    * could not read them, which keeps the list the last sync saw.
    */
   groupTypes: Array<{ groupTypeId: string; name: string }> | null
-  /** The channels the sync keeps. `keepName` channels are named once, at creation. */
-  channels: Array<{ channelId: string; name: string; kind: ChannelKind; keepName: boolean }>
+  /** The Group types that were on when this sync read the Groups. None when absent. */
+  enabledGroupTypes?: string[]
+  /**
+   * The channels the sync keeps. `keepName` channels are named once, at creation. A small group's
+   * has the Group type its Group is of.
+   */
+  channels: Array<{
+    channelId: string
+    name: string
+    kind: ChannelKind
+    keepName: boolean
+    groupTypeId?: string
+  }>
   /** Every membership of a synced channel. Any other membership of one is removed. */
   memberships: Array<{ channelId: string; personId: string }>
   /** Every leader of a synced team channel. Any other leader of one is removed. */
