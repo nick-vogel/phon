@@ -1806,6 +1806,22 @@ export class ChurchDirectory extends DurableObject<Env> {
       .map((row) => row.person_id)
   }
 
+  /** Whether the latest applied sync found anyone on a Services team who is still current. */
+  hasTeamMembers(churchId: string): boolean {
+    if (!this.tablesExist()) return false
+    return (
+      this.ctx.storage.sql
+        .exec(
+          `SELECT 1 FROM memberships m
+           JOIN channels c ON c.church_id = m.church_id AND c.channel_id = m.channel_id
+           JOIN people p ON p.church_id = m.church_id AND p.person_id = m.person_id
+           WHERE m.church_id = ? AND c.kind = 'team' AND p.left_at IS NULL LIMIT 1`,
+          churchId,
+        )
+        .toArray().length > 0
+    )
+  }
+
   /**
    * The person a session belongs to, or null when there is no such session, it is past its
    * lifetime, or this directory no longer knows the person. A session past its lifetime is deleted.

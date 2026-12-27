@@ -77,7 +77,8 @@ export async function syncAllChurches(env: Env): Promise<void> {
  * new pair before anything else), reads the whole roster (Services teams, the Group types, and the
  * Groups of the enabled types) and the People profile of each admin and chat admin it does not
  * list, and applies it only once all of it was read. With no Group type on that the latest sync
- * saw, a failed Group types read does not stop it: Services alone is applied. A person who lost a channel, in this sync or an earlier one, has their live sockets on
+ * saw, a failed Group types read does not stop it: Services alone is applied. A roster with no one
+ * on any Services team is held back, not applied, when the church had people on teams. A person who lost a channel, in this sync or an earlier one, has their live sockets on
  * it closed, and the email sign-in rows no one can use again and the sessions past their lifetime
  * are swept, whether or not this sync's read succeeds.
  */
@@ -139,6 +140,14 @@ async function readAndApplyRoster(
   if (!named) await backfillName(env, churchId, accessToken)
 
   const roster = await readRoster(accessToken)
+  // An account that lost its Services access can read empty lists rather than an error, and
+  // applying them would sign out every member. A church whose teams really emptied is held too.
+  if (roster.people.length === 0 && (await directory.hasTeamMembers(churchId))) {
+    console.error(
+      `Roster sync for ${churchId} held back: Planning Center listed no one on any Services team, and the last sync did. Nothing changed; the next tick tries again`,
+    )
+    return
+  }
   // Read before the Groups: a toggle that lands during the read is applied at the next tick.
   const enabledTypes = await directory.enabledGroupTypes(churchId)
   const enabled = new Set(enabledTypes.map((type) => type.groupTypeId))
