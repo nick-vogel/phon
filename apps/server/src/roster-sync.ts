@@ -179,10 +179,10 @@ async function readAndApplyRoster(
       `Roster sync for ${churchId} held back its teams: Planning Center listed no one on any Services team, and the last sync did. Everyone on a team stays on it; the next tick tries again`,
     )
   }
-  // The same for Groups. An admin lets the people go by turning the Group type's sync off.
+  // The same for Groups. An admin lets the people of a Group type go by turning its sync off.
   if (groupsHeld) {
     console.error(
-      `Roster sync for ${churchId} held back its Groups: Planning Center listed no one in any synced Group, and the last sync did. Everyone in a Group stays in it; the next tick tries again`,
+      `Roster sync for ${churchId} held back its Groups: Planning Center listed no one in any synced Group, and the last sync did. Everyone in a Group of a type whose sync is on stays in it; the next tick tries again`,
     )
   }
 }
@@ -432,6 +432,7 @@ function toSyncedRoster(
         name: group.name,
         kind: 'small-group' as const,
         keepName: false,
+        groupTypeId: group.groupTypeId,
       })),
       ...CHURCH_WIDE.map((channel) => ({ ...channel, keepName: true })),
     ],

@@ -690,6 +690,84 @@ describe('a sync that finds no one in any synced Group', () => {
     expect(await heldLines()).toEqual([])
     expect((await asMember(churchId, 'hal', '/me')).status).toBe(404)
   })
+
+  /** Small Groups and Classes, both synced. Bo is in a Group of each. */
+  async function twoTypes() {
+    const classes = GROUP_TYPES.filter((type) => type.id === '22').map((type) => ({
+      ...type,
+      groups: type.groups.map((group) => ({ ...group, members: [...group.members, bo] })),
+    }))
+    const church = await groupChurch([TUESDAY_ONLY, ...classes])
+    await runScheduled()
+    await enable(church.churchId, '21')
+    await enable(church.churchId, '22')
+    await runScheduled()
+    return church
+  }
+
+  it.each([
+    [
+      'turned off, with no Groups of either',
+      async (churchId: string) => {
+        emptyRead('group_types/21/groups')
+        emptyRead('group_types/22/groups')
+        await enable(churchId, '22', false)
+      },
+    ],
+    [
+      'turned off, with no Group types at all',
+      async (churchId: string) => {
+        emptyRead('group_types')
+        await enable(churchId, '22', false)
+      },
+    ],
+    [
+      'turned off while the sync reads the Groups',
+      async (churchId: string) => {
+        emptyRead('group_types/22/groups')
+        network.stubPath('GET', `${PLANNING_CENTER}/groups/v2/group_types/21/groups`, async () => {
+          await enable(churchId, '22', false)
+          return Response.json({ data: [], included: [], links: {}, meta: { total_count: 0 } })
+        })
+        expect(await heldLines()).toHaveLength(1)
+      },
+    ],
+    [
+      'deleted in Planning Center',
+      async (_churchId: string, planningCenter: ReturnType<typeof fakePlanningCenter>) => {
+        fakeGroups(planningCenter, { syncPersonId: 'sync', groupTypes: [TUESDAY_ONLY] })
+        emptyRead('group_types/21/groups')
+      },
+    ],
+  ])('holds one Group type and lets go of the other: %s', async (_name, end) => {
+    const { planningCenter, organizationId, churchId } = await twoTypes()
+    const run = await signIn(planningCenter, { organizationId, personId: 'cy' })
+    const { token } = JSON.parse(run.sessionBody) as SignInSession
+    const bosSocket = await openSocket(churchId, 'bo', 'group-311')
+
+    await end(churchId, planningCenter)
+
+    expect(await heldLines()).toHaveLength(1)
+    expect((await asSession(token, '/me')).status).toBe(200)
+    expect(await listedOfKind(churchId, 'cy', 'small-group')).toEqual(['group-301'])
+    expect((await asMember(churchId, 'hal', '/me')).status).toBe(404)
+    expect(await listedOfKind(churchId, 'bo', 'small-group')).toEqual(['group-301'])
+    expect(await bosSocket.closed()).toEqual({ code: 4403, reason: 'No longer a member' })
+  })
+
+  it('still holds a Group type when another was turned on and off again before a sync', async () => {
+    const { churchId } = await groupChurch()
+    await runScheduled()
+    await enable(churchId, '21')
+    await runScheduled()
+
+    await enable(churchId, '22')
+    await enable(churchId, '22', false)
+    emptyRead('group_types/21/groups')
+
+    expect(await heldLines()).toHaveLength(1)
+    expect(await listedOfKind(churchId, 'cy', 'small-group')).toEqual(['group-301'])
+  })
 })
 
 /**
