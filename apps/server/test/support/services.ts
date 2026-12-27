@@ -121,7 +121,7 @@ export function fakeServices(
 
     /** Replaces a team's leaders. */
     setLeaders(teamId: string, leaders: FakeServicesPerson[]): void {
-      team(teamId).leaders = leaders
+      team(teamId).leaders = structuredClone(leaders)
       for (const leader of leaders) planningCenter.ensureProfile(leader.id)
     },
 
