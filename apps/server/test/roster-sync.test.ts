@@ -1378,3 +1378,58 @@ describe('a sync account connected again while its old tokens are being refreshe
     )
   })
 })
+
+describe('a token refresh Planning Center never answers', () => {
+  it('is given up on after a set time, which frees every caller waiting on it, and the next call refreshes again', async () => {
+    const churchId = `church-${crypto.randomUUID()}`
+    const deadline = new AbortController()
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal)
+    let asked = () => {}
+    const reached = new Promise<void>((resolve) => {
+      asked = resolve
+    })
+    network.stub(
+      'POST',
+      `${PLANNING_CENTER}/oauth/token`,
+      (request) =>
+        new Promise((_resolve, reject) => {
+          request.signal.addEventListener('abort', () => reject(request.signal.reason))
+          asked()
+        }),
+    )
+
+    try {
+      await runInDurableObject(
+        env.CHURCH_DIRECTORY.getByName(churchId),
+        async (directory: ChurchDirectory) => {
+          directory.connectSync({
+            churchId,
+            tokens: { accessToken: 'old', refreshToken: 'old-refresh', expiresAt: Date.now() },
+            connectedBy: 'sync',
+            connectedAt: new Date().toISOString(),
+          })
+          const waiting = [1, 2].map(() =>
+            directory.syncAccessToken(churchId).then(
+              () => 'answered',
+              () => 'freed',
+            ),
+          )
+          await reached
+          expect(timeout).toHaveBeenCalledTimes(1)
+          expect(timeout.mock.calls[0]?.[0]).toBeLessThanOrEqual(60_000)
+
+          deadline.abort(new DOMException('Timed out', 'TimeoutError'))
+
+          expect(await Promise.all(waiting)).toEqual(['freed', 'freed'])
+          network.stub('POST', `${PLANNING_CENTER}/oauth/token`, () =>
+            Response.json({ access_token: 'new', refresh_token: 'new-refresh', expires_in: 7200 }),
+          )
+          timeout.mockRestore()
+          expect(await directory.syncAccessToken(churchId)).toBe('new')
+        },
+      )
+    } finally {
+      timeout.mockRestore()
+    }
+  })
+})

@@ -188,7 +188,7 @@ The app's connect screen (`apps/app/app/connect.tsx`), linked from the sign-in s
 
 A Cron Trigger runs the sync every 15 minutes (`*/15 * * * *` in `apps/server/wrangler.jsonc`), for every connected church in turn. For each church it:
 
-1. Refreshes the sync account's access token when it expires within 5 minutes, and stores the new access and refresh tokens before anything else, because Planning Center issues a new refresh token on every refresh.
+1. Refreshes the sync account's access token when it expires within 5 minutes, and stores the new access and refresh tokens before anything else, because Planning Center issues a new refresh token on every refresh. A refresh Planning Center does not answer within 30 seconds is given up on, and the next call tries again.
 2. Reads `GET /services/v2/teams`, then each team's `people` and `team_leaders`, 100 records a page, skipping archived or deleted teams and archived people. A leader counts as a member of their own team. Each person's `birthdate` comes from the same Services person records.
 3. Reads `GET /groups/v2/group_types`, then, for each Group type whose sync an admin turned on, its Groups that are not archived (`/groups/v2/group_types/<id>/groups?where[archive_status]=not_archived`) and each Group's `memberships?include=person&fields[Person]=first_name,last_name,child`. A Group leader counts as a member. A Group type that is off is never read past the type list.
 4. Reads the birthdate, and whether People marks them a child, of each person in a synced Group who is on no Services team and whom Groups does not mark as a child, from Planning Center People (`GET /people/v2/people/<id>`).
