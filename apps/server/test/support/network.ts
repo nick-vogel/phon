@@ -88,6 +88,26 @@ export const network = {
     return pathStubs.has(key(method, urlWithoutQuery))
   },
 
+  /**
+   * Holds the answer to the next call with `method` to a path that has a path stub. The stub makes
+   * the answer at once, `reached` settles, and the caller gets the answer only after `release`.
+   * Every later call is answered as before.
+   */
+  holdNextPath(method: string, urlWithoutQuery: string) {
+    const stub = pathStubs.get(key(method, urlWithoutQuery))
+    if (stub === undefined) throw new Error(`No path stub for ${key(method, urlWithoutQuery)}`)
+    const reached = Promise.withResolvers<void>()
+    const released = Promise.withResolvers<void>()
+    pathStubs.set(key(method, urlWithoutQuery), async (request) => {
+      pathStubs.set(key(method, urlWithoutQuery), stub)
+      const answer = await stub(request)
+      reached.resolve()
+      await released.promise
+      return answer
+    })
+    return { reached: reached.promise, release: released.resolve }
+  },
+
   /** Every call made since the last reset, in order, stubbed or not. */
   calls(): RecordedCall[] {
     return [...recorded]

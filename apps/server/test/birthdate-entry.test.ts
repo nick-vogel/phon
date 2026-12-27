@@ -1,4 +1,5 @@
-import { exports } from 'cloudflare:workers'
+import { runInDurableObject } from 'cloudflare:test'
+import { env, exports } from 'cloudflare:workers'
 import type { Member } from '@phon/api-types'
 import { describe, expect, it } from 'vitest'
 import {
@@ -19,7 +20,7 @@ import {
 } from './support/church.ts'
 import { runScheduled } from './support/deployed.ts'
 import { EXPO_PUSH_ENDPOINT, fakeExpoPush, tokenOf } from './support/expo-push.ts'
-import { connectSyncAccount, pcoChurchId } from './support/flows.ts'
+import { connectSyncAccount, pcoChurchId, signIn } from './support/flows.ts'
 import { network } from './support/network.ts'
 import { birthdateFor, fakePeople } from './support/people.ts'
 import {
@@ -92,7 +93,7 @@ async function syncedChurch(
   for (const personId of personIds) {
     expect((await registerDevice(churchId, personId, tokenOf(personId))).status).toBe(204)
   }
-  return { planningCenter, services, people, churchId }
+  return { planningCenter, services, people, organizationId, churchId }
 }
 
 /** The Planning Center People calls made so far. */
@@ -939,5 +940,140 @@ describe('when Planning Center already holds a birthdate before a write', () => 
     expect(peopleCalls()).toEqual([])
     expect((await readBirthdate(churchId, 'ned')).pendingBirthdate).toBe(birthdateFor(30))
     expect((await readBirthdateRequests(churchId, 'ada')).requests).toHaveLength(1)
+  })
+})
+
+describe('a birthdate stored while a roster sync is between its read and its apply', () => {
+  /**
+   * Runs `during` while a sync waits on one Planning Center answer, then lets the sync finish. The
+   * answer held is the Group types, which the sync reads after Services, unless another is named.
+   */
+  async function whileSyncing(during: () => Promise<void>, path = '/groups/v2/group_types') {
+    const held = network.holdNextPath('GET', `${PLANNING_CENTER}${path}`)
+    const sync = runScheduled()
+    await held.reached
+    try {
+      await during()
+    } finally {
+      held.release()
+      await sync
+    }
+  }
+
+  /** What the church's storage holds of a person, whether or not they are still in Phon. */
+  function stored(churchId: string, personId: string) {
+    return runInDurableObject(env.CHURCH_DIRECTORY.getByName(churchId), (_directory, state) => {
+      const column = (name: string, table: string) =>
+        state.storage.sql
+          .exec(
+            `SELECT ${name} AS value FROM ${table} WHERE church_id = ? AND person_id = ?`,
+            churchId,
+            personId,
+          )
+          .toArray()
+          .map((row) => row.value)
+      return {
+        birthdates: column('birthdate', 'birthdates'),
+        photos: column('url', 'avatars'),
+        memberships: column('channel_id', 'memberships'),
+        leads: column('channel_id', 'team_leaders'),
+      }
+    })
+  }
+
+  it('keeps a person it makes under 13 out, until a later sync reads a corrected one', async () => {
+    const { planningCenter, services, organizationId, churchId } = await syncedChurch()
+    services.setLeaders('31', [lou, ned])
+    await runScheduled()
+    const socket = await openSocket(churchId, 'ned', 'team-31')
+    const birthdate = birthdateFor(10)
+
+    await whileSyncing(async () => {
+      expect((await enterBirthdate(churchId, 'ned', birthdate)).status).toBe(200)
+    })
+
+    const refused = await signIn(planningCenter, { organizationId, personId: 'ned' })
+    expect(refused.session.status).toBe(403)
+    expect((await asMember(churchId, 'ned', '/me')).status).toBe(404)
+    expect(await socket.closed()).toEqual({ code: 4403, reason: 'No longer a member' })
+    expect(await stored(churchId, 'ned')).toEqual({
+      birthdates: [birthdate],
+      photos: [],
+      memberships: [],
+      leads: [],
+    })
+
+    await runScheduled()
+    expect((await asMember(churchId, 'ned', '/me')).status).toBe(404)
+
+    services.setBirthdate('ned', birthdateFor(14))
+    await runScheduled()
+    expect((await signIn(planningCenter, { organizationId, personId: 'ned' })).session.status).toBe(
+      200,
+    )
+    expect((await readBirthdate(churchId, 'ned')).birthdate).toBe(birthdateFor(14))
+  })
+
+  it('stays on file when it makes them 13 to 17, in a directory from before stored birthdates were counted too', async () => {
+    const { services, churchId } = await syncedChurch()
+    await runInDurableObject(env.CHURCH_DIRECTORY.getByName(churchId), (_directory, state) => {
+      state.storage.sql.exec('DROP TABLE IF EXISTS birthdate_writes')
+    })
+
+    await whileSyncing(async () => {
+      expect((await enterBirthdate(churchId, 'ned', birthdateFor(15))).status).toBe(200)
+    })
+
+    expect((await readBirthdate(churchId, 'ned')).birthdate).toBe(birthdateFor(15))
+
+    services.setBirthdate('ned', birthdateFor(17))
+    await runScheduled()
+    expect((await readBirthdate(churchId, 'ned')).birthdate).toBe(birthdateFor(17))
+  })
+
+  it('stays on file when it is the one Planning Center holds, without the photo the sync read for an adult', async () => {
+    const { services, people, churchId } = await syncedChurch()
+    services.setBirthdate('ned', birthdateFor(41))
+    services.setPhoto('ned', 'https://avatars.planningcenteronline.com/uploads/person/ned.jpg')
+    // Staff correct the year in Planning Center after the sync read it.
+    people.setBirthdate('ned', birthdateFor(14))
+
+    await whileSyncing(async () => {
+      expect((await enterBirthdate(churchId, 'ned', birthdateFor(15))).status).toBe(409)
+    })
+
+    expect(await stored(churchId, 'ned')).toMatchObject({
+      birthdates: [birthdateFor(14)],
+      photos: [],
+    })
+  })
+
+  it('stays on file when an admin approves it', async () => {
+    fakeExpoPush()
+    const { churchId } = await syncedChurch()
+    expect((await enterBirthdate(churchId, 'ned', birthdateFor(30))).status).toBe(200)
+
+    // Ned is on Worship, which the sync reads before Kids.
+    await whileSyncing(async () => {
+      expect((await approveBirthdate(churchId, 'ada', 'ned')).status).toBe(204)
+    }, '/services/v2/teams/32/people')
+
+    expect(await readBirthdate(churchId, 'ned')).toEqual({
+      birthdate: birthdateFor(30),
+      pendingBirthdate: null,
+      ageGroup: 'adult',
+    })
+  })
+
+  it('stays on file for a chat admin on no team, whose People profile the sync had read', async () => {
+    const { churchId } = await syncedChurch({
+      extra: [{ personId: 'oli', name: 'Oli Reyes', role: 'chat-admin' }],
+    })
+
+    await whileSyncing(async () => {
+      expect((await enterBirthdate(churchId, 'oli', birthdateFor(16))).status).toBe(200)
+    }, '/people/v2/people/oli')
+
+    expect((await readBirthdate(churchId, 'oli')).birthdate).toBe(birthdateFor(16))
   })
 })
