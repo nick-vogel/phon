@@ -13,8 +13,11 @@ import {
   removeMessage,
   reportMessage,
   seedChurch,
+  setAlertLevel,
+  setQuietHours,
 } from './support/church.ts'
 import { fakeExpoPush, tokenOf } from './support/expo-push.ts'
+import { quietWindowAround, zoneAhead } from './support/time-zones.ts'
 
 const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
 const ben = { personId: 'ben', name: 'Ben Okafor' }
@@ -91,8 +94,8 @@ describe('reporting a message', () => {
       },
       sound: 'default',
       priority: 'high',
-      interruptionLevel: 'active',
-      channelId: 'messages',
+      interruptionLevel: 'time-sensitive',
+      channelId: 'urgent',
       badge: 0,
     })
     expect(expo.pushes()).toEqual([
@@ -102,6 +105,28 @@ describe('reporting a message', () => {
       payload(tokenOf('hal')),
     ])
   })
+
+  it('pushes a moderator inside their quiet hours, and one who turned the channel off, as urgent', async () => {
+    const churchId = await churchWithDevices([general])
+    const message = await postAs(churchId, 'ben', 'general', 'Something unkind')
+    const zone = zoneAhead(0)
+    const quiet = { quietHours: { ...quietWindowAround(zone), timeZone: zone } }
+    expect((await setQuietHours(churchId, 'ana', quiet)).status).toBe(204)
+    expect((await setQuietHours(churchId, 'fay', quiet)).status).toBe(204)
+    expect((await setAlertLevel(churchId, 'gus', 'general', 'off')).status).toBe(204)
+    const expo = fakeExpoPush()
+
+    expect((await reportMessage(churchId, 'cy', 'general', message.id)).status).toBe(204)
+
+    expect(expo.pushes().map((push) => [push.to, push.interruptionLevel, push.channelId])).toEqual(
+      ['ana', 'fay', 'gus', 'hal'].map((personId) => [
+        tokenOf(personId),
+        'time-sensitive',
+        'urgent',
+      ]),
+    )
+  })
+
   it("pushes no device the registry now lists for another church, though this church's row of it is left", async () => {
     const churchId = await churchWithDevices([general])
     const other = await seedChurch({ people: [ana], channels: [general] })
