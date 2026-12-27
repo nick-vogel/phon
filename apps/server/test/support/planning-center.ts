@@ -80,11 +80,13 @@ export type FakeProfile =
 
 /**
  * What a held People profile says of the person, active or inactive: their birthdate, an adult's
- * unless the test names one (`null` is none on file), and their photo, none unless it names one.
+ * unless the test names one (`null` is none on file), their photo, none unless it names one, and
+ * whether People marks them a child, false unless it says so.
  */
 export interface FakeProfileFields {
   birthdate?: string | null
   avatar?: string | null
+  child?: boolean
 }
 
 export interface FakePlanningCenterOptions {
@@ -380,7 +382,8 @@ export function fakePlanningCenter(options: FakePlanningCenterOptions = {}) {
     /**
      * Sets how a person's People profile answers from now on, as an administrator would by setting
      * it inactive, deleting it or merging it into another, or as a failing Planning Center would.
-     * `fields` replace the birthdate and photo it holds; left out, those stay as they were.
+     * `fields` replace the birthdate, photo and child mark it holds; left out, those stay as they
+     * were.
      */
     holdProfile(personId: string, profile: FakeProfile, fields?: FakeProfileFields): void {
       profiles.set(personId, profile)
@@ -445,7 +448,7 @@ function profileUrl(personId: string): string {
 function profileRecord(
   personId: string,
   inactivatedAt: string | null,
-  { birthdate = ADULT_BIRTHDATE, avatar = null }: FakeProfileFields = {},
+  { birthdate = ADULT_BIRTHDATE, avatar = null, child = false }: FakeProfileFields = {},
 ) {
   return {
     type: 'Person',
@@ -455,6 +458,7 @@ function profileRecord(
       last_name: '',
       status: inactivatedAt === null ? 'active' : 'inactive',
       inactivated_at: inactivatedAt,
+      child,
       birthdate,
       avatar,
     },

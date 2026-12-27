@@ -1003,17 +1003,36 @@ describe('the roster sync and the birthdate and photo of a role holder on no tea
     },
   )
 
-  it('takes out an admin whose profile turns out to be under 13, live socket included', async () => {
+  it.each([
+    ['turns out to be under 13', { birthdate: birthdateFor(12) }],
+    ['is marked a child, whatever its birthdate', { child: true, birthdate: birthdateFor(30) }],
+  ])('takes out an admin whose profile %s, live socket included', async (_what, fields) => {
     const { planningCenter, organizationId, ivyToken } = await churchWithOfficeAdmin()
     await runScheduled()
     const socket = await sessionSocket(ivyToken, 'announcements')
-    planningCenter.holdProfile('ivy', 'active', { birthdate: birthdateFor(12) })
+    planningCenter.holdProfile('ivy', 'active', { avatar: IVY_PHOTO, ...fields })
 
     await runScheduled()
 
     expect(await socket.closed()).toEqual({ code: 4403, reason: 'No longer a member' })
     expect(await meOf(ivyToken)).toEqual({ status: 401, role: undefined })
     expect(await signInAndMe(planningCenter, organizationId, 'ivy')).toEqual({
+      status: 403,
+      role: undefined,
+    })
+  })
+
+  it('takes out a chat admin taken off every team whose profile is marked a child with no birthdate', async () => {
+    const { planningCenter, services, organizationId, ivyToken } = await churchWithOfficeAdmin()
+    await runScheduled()
+    await assignRole(ivyToken, 'bo', 'chat-admin')
+    services.removeMember('11', 'bo')
+    services.removeMember('14', 'bo')
+    planningCenter.holdProfile('bo', 'active', { birthdate: null, child: true })
+
+    await runScheduled()
+
+    expect(await signInAndMe(planningCenter, organizationId, 'bo')).toEqual({
       status: 403,
       role: undefined,
     })

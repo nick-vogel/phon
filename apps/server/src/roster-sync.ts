@@ -175,7 +175,7 @@ async function readAndApplyRoster(
 interface UnlistedRoleHolders {
   /** Those whose profile is active, with the birthdate and photo they keep. */
   kept: NonNullable<SyncedRoster['roleHolders']>
-  /** Those whose active profile makes them under 13. */
+  /** Those whose active profile makes them under 13, or marks them a child. */
   dropped: string[]
   /** Those whose profile is inactive or gone. */
   departed: string[]
@@ -183,8 +183,8 @@ interface UnlistedRoleHolders {
 
 /**
  * Reads the People profile of each admin and chat admin the roster does not list. An active one
- * gives them their birthdate and photo by the same rules as everyone else in the roster: under 13
- * drops them, and only an adult keeps a photo (`syncedAvatar`). An inactive one, or one that is
+ * gives them their birthdate and photo by the same rules as everyone else in the roster: under 13,
+ * or marked a child, drops them, and only an adult keeps a photo (`syncedAvatar`). An inactive one, or one that is
  * gone (404: deleted, or merged into another profile, which deletes it), takes them out.
  * A gone profile counts only while the sync account is still an organization administrator, who
  * can read every profile, so a narrowed sync account never takes anyone out. Any other answer,
@@ -208,8 +208,8 @@ async function unlistedRoleHolders(
   for (const personId of holders) {
     const read = await readProfile(accessToken, personId)
     if (read.found === 'active') {
-      const { birthdate, avatar } = read.profile
-      if (ageGroup(birthdate, today) === 'under-13') dropped.push(personId)
+      const { birthdate, avatar, child } = read.profile
+      if (child || ageGroup(birthdate, today) === 'under-13') dropped.push(personId)
       else kept.push({ personId, birthdate, avatar: syncedAvatar(avatar, birthdate, today) })
     } else if (read.found === 'inactive') departed.push(personId)
     else if (read.found === 'missing') gone.push(personId)
@@ -387,7 +387,10 @@ function toSyncedRoster(
     })
   }
   const people = [...everyone.values()].filter(
-    (person) => !children.has(person.personId) && ageGroup(person.birthdate, today) !== 'under-13',
+    (person) =>
+      !children.has(person.personId) &&
+      profiles.get(person.personId)?.child !== true &&
+      ageGroup(person.birthdate, today) !== 'under-13',
   )
   const kept = new Set(people.map((person) => person.personId))
   const dropped = [...everyone.keys()].filter((personId) => !kept.has(personId))
@@ -448,15 +451,17 @@ function groupOnlyPeople(roster: ServicesRoster, groups: SyncedGroup[]): string[
 
 /**
  * What the sync reads of a person from their Planning Center People profile: the `YYYY-MM-DD`
- * birthdate on file or null for none, and their `avatar` as People sent it or null for none.
+ * birthdate on file or null for none, their `avatar` as People sent it or null for none, and whether
+ * People marks them a child.
  */
 export interface PeopleProfile {
   birthdate: string | null
   avatar: string | null
+  child: boolean
 }
 
 /**
- * Reads each person's birthdate and photo from Planning Center People
+ * Reads each person's birthdate, photo and child mark from Planning Center People
  * (`GET /people/v2/people/:id`), with the sync account's token.
  */
 export async function readProfiles(
@@ -470,14 +475,17 @@ export async function readProfiles(
       accessToken,
     )
     const person = read.data.find((record) => record.id === personId)
-    profiles.set(personId, person ? profileOf(person) : { birthdate: null, avatar: null })
+    profiles.set(
+      personId,
+      person ? profileOf(person) : { birthdate: null, avatar: null, child: false },
+    )
   }
   return profiles
 }
 
 /**
  * What one read of a People profile found: an active or an inactive one (its `status`), with the
- * birthdate and photo it holds; none at all (`missing`, a 404); or nothing to go on (`unknown`).
+ * birthdate, photo and child mark it holds; none at all (`missing`, a 404); or nothing to go on (`unknown`).
  */
 export type ProfileRead =
   | { found: 'active' | 'inactive'; profile: PeopleProfile }
@@ -506,9 +514,13 @@ export async function readProfile(accessToken: string, personId: string): Promis
   return { found: status, profile: profileOf(person) }
 }
 
-/** The birthdate and photo a People profile holds. */
+/** The birthdate, photo and child mark a People profile holds. */
 function profileOf(person: Resource): PeopleProfile {
-  return { birthdate: personBirthdate(person), avatar: photoOf(person, 'avatar') }
+  return {
+    birthdate: personBirthdate(person),
+    avatar: photoOf(person, 'avatar'),
+    child: person.attributes?.child === true,
+  }
 }
 
 function personName(person: Resource): string {

@@ -3562,8 +3562,8 @@ export interface SyncedRoster {
     avatar: string | null
   }>
   /**
-   * Everyone the age rule dropped: under 13, or marked a child by Groups. They are on a team, in a
-   * synced Group, or an admin or chat admin in neither whose People profile makes them under 13.
+   * Everyone the age rule dropped: under 13, or marked a child by Groups or by their People
+   * profile. They are on a team, in a synced Group, or an admin or chat admin in neither.
    * Each has left, whatever their role.
    */
   dropped: string[]

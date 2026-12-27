@@ -905,6 +905,25 @@ describe('the age rules for Group members', () => {
     ).toBe(true)
   })
 
+  it('never syncs a Group-only person People marks as a child when Groups does not', async () => {
+    const { churchId } = await groupChurch(oneGroup([cy, dee, eli, kit]))
+    network.stubPath('GET', `${PLANNING_CENTER}/people/v2/people/kit`, () =>
+      Response.json({
+        data: {
+          type: 'Person',
+          id: 'kit',
+          attributes: { child: true, birthdate: birthdateFor(30) },
+        },
+      }),
+    )
+    await runScheduled()
+    await enable(churchId, '21')
+    await runScheduled()
+
+    expect((await asMember(churchId, 'kit', '/channels')).status).toBe(404)
+    expect(await listedOfKind(churchId, 'cy', 'small-group')).toEqual(['group-301'])
+  })
+
   it("gives a Group-only person the age group their People birthdate makes, or a minor's with none", async () => {
     const teen = birthdateFor(15)
     const adult = birthdateFor(30)
