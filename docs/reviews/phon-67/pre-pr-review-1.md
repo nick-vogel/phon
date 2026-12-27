@@ -169,3 +169,11 @@ Tests added: 6 test cases (`apps/server/test/roster-sync.test.ts:947-1039`, acro
 ## Verdict
 
 **Not ready to open a PR.** Gate: fix Finding 1 (MEDIUM) so the roster sync drops off-roster admins and chat admins whose Planning Center People profile has `child: true` instead of keeping them active or promoting them to adult access, then re-run `pnpm --filter @phon/server test`, `pnpm typecheck`, `pnpm lint`, and `pnpm check:private --range origin/main..HEAD`.
+
+## Remediation (2026-12-27)
+
+| Finding | Commit | Proof | Comments added | Verify verdict |
+| --- | --- | --- | --- | --- |
+| 1 (MEDIUM) | `b4a1f62` take out a role holder People marks as a child | red to green: `roster-sync.test.ts`, `small-group-sync.test.ts` and the repro | 0 new, 7 existing doc comments updated | proved by execution |
+
+The ordering nit in `applyRoster` is not changed, since no caller can reach it.
