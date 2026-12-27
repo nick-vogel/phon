@@ -122,7 +122,7 @@ export function pushMessages(
 /**
  * One Expo push message per device of an admin or team leader, telling them a person entered an
  * 18+ birthdate that an admin approves in Phon. It is not a channel message, so it alerts as an
- * ordinary message alert does.
+ * ordinary message alert does. `birthdateEntry` leaves out anyone inside their quiet hours.
  */
 export function birthdateRequestPushes(
   name: string,
