@@ -114,7 +114,7 @@ The app asks for the badge with the notification permission, sets the icon's bad
 
 After sign-in the app registers the phone's Expo push token with `POST /devices` and `{ "token" }`. The server takes only an Expo token, `ExponentPushToken[...]` or `ExpoPushToken[...]`, of at most 256 characters, and anything else gets 400. Expo documents the token only by its example, 41 characters, and its server SDK checks only the prefix and the closing bracket, so the cap leaves room for a longer token later. A person keeps the 10 devices they registered last: an eleventh drops the oldest, which gets no push from then on. Ten covers a phone, a tablet and a few reinstalls, each of which brings a new token. A registration whose session was signed out after the Worker checked it gets 404 and writes nothing.
 
-Pushes go to Expo at most 100 to a request. Expo refuses a whole request whose tokens belong to more than one Expo project, so when it does, the server sends each project's pushes again as a request of their own. A token from another app then gets nowhere, and the church's other pushes still go out. The log names how many pushes, never a token.
+Pushes go to Expo at most 100 to a request. Expo refuses a whole request whose tokens belong to more than one Expo project, so when it does, the server sends each project's pushes again as a request of their own. A push to a token from another app is then sent in that app's request, and no longer stops the church's other pushes. The log names how many pushes, or Expo's error code for one it could not deliver, never a token.
 
 ### Connecting a church
 

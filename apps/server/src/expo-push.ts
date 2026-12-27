@@ -252,12 +252,13 @@ async function sendToExpo(messages: ExpoPushMessage<object>[]): Promise<void> {
 /** What Expo answered a request it refused whole. */
 interface ExpoRefusal {
   status: number
-  errors: Array<{ code?: unknown; details?: unknown }>
+  errors: Array<{ code?: unknown; details?: unknown } | null>
 }
 
 /**
- * Posts one request to Expo and logs each ticket it answers with an error. Answers `null` when
- * Expo took the request, and what it said when it refused it whole.
+ * Posts one request to Expo and logs each ticket it answers with an error, by Expo's error code
+ * alone: a ticket's message can hold the push token. Answers `null` when Expo took the request, and
+ * what it said when it refused it whole. An entry that is null is passed over.
  */
 async function postToExpo(batch: ExpoPushMessage<object>[]): Promise<ExpoRefusal | null> {
   const response = await fetch(EXPO_PUSH_URL, {
@@ -266,16 +267,23 @@ async function postToExpo(batch: ExpoPushMessage<object>[]): Promise<ExpoRefusal
     body: JSON.stringify(batch),
   })
   const answer = (await response.json().catch(() => null)) as {
-    data?: Array<{ status?: string; message?: string }>
+    data?: Array<{ status?: string; details?: { error?: unknown } | null } | null>
     errors?: unknown
   } | null
   if (!response.ok) {
     return { status: response.status, errors: Array.isArray(answer?.errors) ? answer.errors : [] }
   }
   for (const ticket of Array.isArray(answer?.data) ? answer.data : []) {
-    if (ticket.status === 'error') console.error(`Expo push ticket error: ${ticket.message}`)
+    if (ticket?.status === 'error') {
+      console.error(`Expo push ticket error: ${errorCode(ticket.details?.error)}`)
+    }
   }
   return null
+}
+
+/** Expo's error code for a ticket, such as `DeviceNotRegistered`, when it is a plain word. */
+function errorCode(code: unknown): string {
+  return typeof code === 'string' && /^\w+$/.test(code) ? code : 'no error code'
 }
 
 /**
@@ -287,7 +295,7 @@ function projectGroups(
   batch: ExpoPushMessage<object>[],
   refusal: ExpoRefusal,
 ): ExpoPushMessage<object>[][] | null {
-  const mixed = refusal.errors.find((error) => error.code === 'PUSH_TOO_MANY_EXPERIENCE_IDS')
+  const mixed = refusal.errors.find((error) => error?.code === 'PUSH_TOO_MANY_EXPERIENCE_IDS')
   const details = mixed?.details
   if (typeof details !== 'object' || details === null || Array.isArray(details)) return null
   const projectOf = new Map<string, string>()
