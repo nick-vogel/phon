@@ -2053,12 +2053,19 @@ export class ChurchDirectory extends DurableObject<Env> {
     return this.refreshing
   }
 
-  /** Refreshes the sync account's tokens and stores the new pair, answering its access token. */
+  /**
+   * Refreshes the sync account's tokens and stores the new pair, answering its access token. When
+   * the church's sync account was connected again during the refresh, the new connection's tokens
+   * stay as they are, and its access token is the answer, whatever became of the old pair.
+   */
   private async refreshSyncTokens(churchId: string, refreshToken: string): Promise<string> {
     const refreshed = await refreshTokens(refreshToken, {
       clientId: this.env.PCO_CLIENT_ID,
       clientSecret: this.env.PCO_CLIENT_SECRET,
     })
+    // Read again after the awaited fetch, in the same synchronous turn as the store below.
+    const current = this.syncConnection(churchId)?.tokens
+    if (current !== undefined && current.refreshToken !== refreshToken) return current.accessToken
     if (refreshed === null) throw new Error('Planning Center refused to refresh the sync token')
     this.storeSyncTokens(churchId, refreshed)
     return refreshed.accessToken
