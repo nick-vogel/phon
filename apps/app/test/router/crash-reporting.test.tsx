@@ -58,12 +58,17 @@ describe('crash reporting', () => {
     })
 
     it('names no one: not the person, their device, or anyone whose ID a path holds', async () => {
+      // The ID is long so that no random event, trace or span ID in the report holds it by chance.
       Sentry.setUser({ id: 'person-1', email: 'jamie@example.com', username: 'Jamie Rivera' })
       Sentry.setContext('device', { name: "Jamie's iPhone", model: 'iPhone17,1' })
       Sentry.addBreadcrumb({
         category: 'fetch',
         type: 'http',
-        data: { method: 'PUT', status_code: 500, url: 'https://phon.example/people/4821/role' },
+        data: {
+          method: 'PUT',
+          status_code: 500,
+          url: 'https://phon.example/people/40218765309/role',
+        },
       })
       Sentry.addBreadcrumb({
         category: 'xhr',
@@ -71,10 +76,10 @@ describe('crash reporting', () => {
         data: {
           method: 'GET',
           status_code: 200,
-          url: 'https://phon.example/channels/c4821/messages',
+          url: 'https://phon.example/channels/c40218765309/messages',
         },
       })
-      Sentry.captureException(new Error('/people/4821/role answered 500'))
+      Sentry.captureException(new Error('/people/40218765309/role answered 500'))
       await Sentry.flush()
 
       const [report, ...more] = sentReports()
@@ -92,7 +97,7 @@ describe('crash reporting', () => {
           data: expect.objectContaining({ url: 'https://phon.example/channels/:id/messages' }),
         }),
       ])
-      expect(JSON.stringify(report)).not.toMatch(/Jamie|jamie@|person-1|4821/)
+      expect(JSON.stringify(report)).not.toMatch(/Jamie|jamie@|person-1|40218765309/)
     })
 
     it('carries nothing a person wrote or searched for', async () => {
