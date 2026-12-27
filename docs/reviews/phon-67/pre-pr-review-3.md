@@ -112,3 +112,11 @@ sql.exec(
 ## Verdict
 
 **Not ready to merge**: 1 proven break (1 MEDIUM, 0 HIGH, 0 CRITICAL, 0 LOW). Finding 1 (MEDIUM) is a merge blocker; fix it via `/pr-review-remediate docs/reviews/phon-67/pre-pr-review-3.md` before merging.
+
+## Remediation (2026-12-27)
+
+| Finding    | Commit                                                          | Proof                                                      | Comments added                        | Verify verdict      |
+| ---------- | --------------------------------------------------------------- | ---------------------------------------------------------- | ------------------------------------- | ------------------- |
+| 1 (MEDIUM) | `29ec561` no old birthdate or photo for an admin who comes back | red to green: two cases in `connect.test.ts` and the repro | 0 new, 1 existing doc comment updated | proved by execution |
+
+The fix sits in `clearReturning` (was `endSessionsOfReturning`), which both ways back already call: a roster sync stores the fresh birthdate and photo right after it, and `connectChurch` leaves both empty until the next sync that reads the profile.
