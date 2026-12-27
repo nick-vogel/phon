@@ -1772,7 +1772,7 @@ export class ChurchDirectory extends DurableObject<Env> {
         this.insertSession(identity, tokenHash)
         return { outcome: 'already-admin' }
       }
-      this.endSessionsOfReturning(identity.churchId, [identity.personId])
+      this.clearReturning(identity.churchId, [identity.personId])
       sql.exec(
         `INSERT INTO people (church_id, person_id, name, role) VALUES (?, ?, ?, 'admin')
          ON CONFLICT (church_id, person_id) DO UPDATE SET role = 'admin', left_at = NULL`,
@@ -1942,10 +1942,12 @@ export class ChurchDirectory extends DurableObject<Env> {
   /**
    * Deletes every session and device of each of these people who left the church, as they return,
    * so a token from before they left never signs them in again and a phone from before never
-   * alerts them. A session outlives its person's leaving, since a person who left can still sign
-   * out, so it is ended here rather than then. Anyone who is current is left alone.
+   * alerts them. Clears their birthdate and photo too, so a person who returns by connecting the
+   * church has none on file until a sync reads them. A session outlives its
+   * person's leaving, since a person who left can still sign out, so it is ended here rather than
+   * then. Anyone who is current is left alone.
    */
-  private endSessionsOfReturning(churchId: string, personIds: string[]): void {
+  private clearReturning(churchId: string, personIds: string[]): void {
     const sql = this.ctx.storage.sql
     for (const personId of personIds) {
       const left =
@@ -1972,6 +1974,7 @@ export class ChurchDirectory extends DurableObject<Env> {
       }
       sql.exec('DELETE FROM sessions WHERE church_id = ? AND person_id = ?', churchId, personId)
       sql.exec('DELETE FROM devices WHERE church_id = ? AND person_id = ?', churchId, personId)
+      this.storeSyncedProfile(churchId, { personId, birthdate: null, avatar: null })
     }
   }
 
@@ -2098,8 +2101,8 @@ export class ChurchDirectory extends DurableObject<Env> {
    * synced Group (and back, still a member, when they return), except that an admin or chat admin on no team and in no Group stays, and anyone the
    * age rule dropped or whose People profile is inactive or gone (`departed`) leaves whatever their
    * role. Every admin and chat admin counts as serving whether or not they are on a team or in a
-   * Group (`countsAsServing`); each roster person's
-   * birthdate and photo made exactly the roster's, any birthdate on file before 1900-01-01 cleared
+   * Group (`countsAsServing`); the birthdate and photo of each roster person, and of each role
+   * holder whose People profile the sync read (`roleHolders`), made exactly the roster's, any birthdate on file before 1900-01-01 cleared
    * with that person's photo, and a dropped person's photo deleted; the Group types Planning Center
    * listed (when they were read); the synced channels created or renamed; and the memberships of
    * every synced channel made exactly the roster's.
@@ -2111,7 +2114,7 @@ export class ChurchDirectory extends DurableObject<Env> {
     this.ctx.storage.transactionSync(() => {
       this.createTables()
       const before = this.openable(churchId)
-      this.endSessionsOfReturning(
+      this.clearReturning(
         churchId,
         roster.people.map((person) => person.personId),
       )
@@ -2129,38 +2132,7 @@ export class ChurchDirectory extends DurableObject<Env> {
           person.name,
           person.serves ? 1 : 0,
         )
-        // Planning Center is the one source of a birthdate: none there is none here.
-        if (person.birthdate === null) {
-          sql.exec(
-            'DELETE FROM birthdates WHERE church_id = ? AND person_id = ?',
-            churchId,
-            person.personId,
-          )
-        } else {
-          sql.exec(
-            `INSERT INTO birthdates (church_id, person_id, birthdate) VALUES (?, ?, ?)
-             ON CONFLICT (church_id, person_id) DO UPDATE SET birthdate = excluded.birthdate`,
-            churchId,
-            person.personId,
-            person.birthdate,
-          )
-        }
-        // The same for a photo, which the sync keeps only for an adult (`syncedAvatar`).
-        if (person.avatar === null) {
-          sql.exec(
-            'DELETE FROM avatars WHERE church_id = ? AND person_id = ?',
-            churchId,
-            person.personId,
-          )
-        } else {
-          sql.exec(
-            `INSERT INTO avatars (church_id, person_id, url) VALUES (?, ?, ?)
-             ON CONFLICT (church_id, person_id) DO UPDATE SET url = excluded.url`,
-            churchId,
-            person.personId,
-            person.avatar,
-          )
-        }
+        this.storeSyncedProfile(churchId, person)
       }
       for (const personId of roster.dropped) {
         sql.exec('DELETE FROM avatars WHERE church_id = ? AND person_id = ?', churchId, personId)
@@ -2183,6 +2155,7 @@ export class ChurchDirectory extends DurableObject<Env> {
       const current = new Set(roster.people.map((person) => person.personId))
       const dropped = new Set(roster.dropped)
       const departed = new Set(roster.departed ?? [])
+      const roleHolders = new Map((roster.roleHolders ?? []).map((held) => [held.personId, held]))
       for (const { person_id, role } of sql
         .exec<{ person_id: string; role: string }>(
           'SELECT person_id, role FROM people WHERE church_id = ? AND left_at IS NULL',
@@ -2202,6 +2175,8 @@ export class ChurchDirectory extends DurableObject<Env> {
             churchId,
             person_id,
           )
+          const held = roleHolders.get(person_id)
+          if (held !== undefined) this.storeSyncedProfile(churchId, held)
           continue
         }
         sql.exec(
@@ -2303,6 +2278,48 @@ export class ChurchDirectory extends DurableObject<Env> {
         this.recordPendingEviction(churchId, channelId, personId, access)
       }
     })
+  }
+
+  /**
+   * Makes a person's birthdate and photo on file exactly what a sync read. Planning Center is the
+   * one source of both, so none there is none here, and the sync keeps a photo only for an adult
+   * (`syncedAvatar`).
+   */
+  private storeSyncedProfile(
+    churchId: string,
+    person: { personId: string; birthdate: string | null; avatar: string | null },
+  ): void {
+    const sql = this.ctx.storage.sql
+    if (person.birthdate === null) {
+      sql.exec(
+        'DELETE FROM birthdates WHERE church_id = ? AND person_id = ?',
+        churchId,
+        person.personId,
+      )
+    } else {
+      sql.exec(
+        `INSERT INTO birthdates (church_id, person_id, birthdate) VALUES (?, ?, ?)
+         ON CONFLICT (church_id, person_id) DO UPDATE SET birthdate = excluded.birthdate`,
+        churchId,
+        person.personId,
+        person.birthdate,
+      )
+    }
+    if (person.avatar === null) {
+      sql.exec(
+        'DELETE FROM avatars WHERE church_id = ? AND person_id = ?',
+        churchId,
+        person.personId,
+      )
+    } else {
+      sql.exec(
+        `INSERT INTO avatars (church_id, person_id, url) VALUES (?, ?, ?)
+         ON CONFLICT (church_id, person_id) DO UPDATE SET url = excluded.url`,
+        churchId,
+        person.personId,
+        person.avatar,
+      )
+    }
   }
 
   /**
@@ -3564,8 +3581,9 @@ export interface SyncedRoster {
     avatar: string | null
   }>
   /**
-   * Everyone on a team or in a synced Group whom the age rule dropped: under 13, or marked a child
-   * by Groups. Each has left, whatever their role.
+   * Everyone the age rule dropped: under 13, or marked a child by Groups or by their People
+   * profile. They are on a team, in a synced Group, or an admin or chat admin in neither.
+   * Each has left, whatever their role.
    */
   dropped: string[]
   /**
@@ -3573,6 +3591,12 @@ export interface SyncedRoster {
    * answered as inactive or gone. Each has left, whatever their role. None when absent.
    */
   departed?: string[]
+  /**
+   * The admins and chat admins the roster does not list whose People profile is active, none under
+   * 13, each with the birthdate and photo to keep on file as `people` has them. One whose profile
+   * gave no answer is not here and keeps what is on file. None when absent.
+   */
+  roleHolders?: Array<{ personId: string; birthdate: string | null; avatar: string | null }>
   /**
    * Every Group type Planning Center listed, whether or not its sync is on, or null when this sync
    * could not read them, which keeps the list the last sync saw.
