@@ -51,7 +51,7 @@ export function alertChoices(kind: ChannelKind | string): AlertLevel[] {
 
 /**
  * How a push interrupts the person: `active` for an ordinary alert, `time-sensitive` for an urgent
- * message, which iOS lets through Focus when the person allows it.
+ * message or a new report, which iOS lets through Focus when the person allows it.
  */
 export type InterruptionLevel = 'active' | 'time-sensitive'
 

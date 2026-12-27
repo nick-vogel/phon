@@ -382,7 +382,7 @@ export interface PeopleWithoutBirthdate {
  * - `off`: never, not even for an @mention.
  *
  * Announcements always alert, whatever is set, and an urgent message alerts at every level.
- * Quiet hours hold every alert but an urgent message's.
+ * Quiet hours hold every message alert but an urgent message's.
  */
 export type AlertLevel = 'every-message' | 'mentions-and-team-announcements' | 'mentions' | 'off'
 
@@ -411,9 +411,10 @@ export interface ReadMarkerRequest {
 
 /**
  * A person's quiet hours: one window a day, from `start` to `end` on the clock in `timeZone`, during
- * which nothing pushes to them but an urgent message. `start` and `end` are `HH:MM` on a 24-hour
- * clock; `start` is in the window and `end` is not. A window whose end is before its start runs
- * past midnight. `timeZone` is an IANA time zone ID, such as `America/Los_Angeles`.
+ * which no message pushes to them but an urgent one, and a new report still pushes to a moderator.
+ * `start` and `end` are `HH:MM` on a 24-hour clock; `start` is in the window and `end` is not. A
+ * window whose end is before its start runs past midnight. `timeZone` is an IANA time zone ID, such
+ * as `America/Los_Angeles`.
  */
 export interface QuietHours {
   start: string

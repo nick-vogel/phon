@@ -14,6 +14,7 @@ import {
   readPeopleWithoutBirthdate,
   registerDevice,
   seedChurch,
+  setQuietHours,
   setRole,
 } from './support/church.ts'
 import { runScheduled } from './support/deployed.ts'
@@ -28,6 +29,7 @@ import {
   PLANNING_CENTER,
 } from './support/planning-center.ts'
 import { type FakeTeam, fakeServices } from './support/services.ts'
+import { quietWindowAround, quietWindowAway, zoneAhead } from './support/time-zones.ts'
 
 const ada = { id: 'ada', name: 'Ada Brandt', birthdate: birthdateFor(44) }
 const gil = { id: 'gil', name: 'Gil Sato', birthdate: null }
@@ -413,6 +415,52 @@ describe('a birthdate a person enters that makes them 18 or older', () => {
     expect((await postMessage(churchId, 'ned', 'general', 'Glad to be here')).body).toBe(
       'Glad to be here',
     )
+  })
+
+  it('alerts no admin or team leader inside their quiet hours, and the admin finds the request once they end', async () => {
+    const expo = fakeExpoPush()
+    const { churchId } = await syncedChurch()
+    const zone = zoneAhead(0)
+    const quiet = { quietHours: { ...quietWindowAround(zone), timeZone: zone } }
+    for (const personId of ['ada', 'lou']) {
+      expect((await setQuietHours(churchId, personId, quiet)).status).toBe(204)
+    }
+
+    expect((await enterBirthdate(churchId, 'ned', birthdateFor(30))).status).toBe(200)
+
+    expect(expo.pushes().map((push) => push.to)).toEqual([tokenOf('gil')])
+
+    const over = { quietHours: { ...quietWindowAway(zone), timeZone: zone } }
+    expect((await setQuietHours(churchId, 'ada', over)).status).toBe(204)
+    expect(await readBirthdateRequests(churchId, 'ada')).toEqual({
+      requests: [
+        {
+          personId: 'ned',
+          name: 'Ned Achebe',
+          birthdate: birthdateFor(30),
+          requestedAt: expect.any(String),
+        },
+      ],
+    })
+    expect((await approveBirthdate(churchId, 'ada', 'ned')).status).toBe(204)
+  })
+
+  it('alerts an admin and a team leader whose quiet hours do not hold now', async () => {
+    const expo = fakeExpoPush()
+    const { churchId } = await syncedChurch()
+    const zone = zoneAhead(0)
+    const away = { quietHours: { ...quietWindowAway(zone), timeZone: zone } }
+    for (const personId of ['ada', 'lou']) {
+      expect((await setQuietHours(churchId, personId, away)).status).toBe(204)
+    }
+
+    expect((await enterBirthdate(churchId, 'ned', birthdateFor(30))).status).toBe(200)
+
+    expect(expo.pushes().map((push) => push.to)).toEqual([
+      tokenOf('ada'),
+      tokenOf('gil'),
+      tokenOf('lou'),
+    ])
   })
 
   it("alerts no device the registry now lists for another church, though this church's row of it is left", async () => {
