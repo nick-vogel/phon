@@ -267,17 +267,27 @@ export class ChurchDirectory extends DurableObject<Env> {
   }
 
   /**
-   * Stores a birthdate Planning Center holds or has accepted for a current person, and clears
+   * Stores a birthdate Planning Center holds or has accepted for a person of the church, and clears
    * their pending request. Any stored photo is deleted when the birthdate does not make them an
    * adult. A birthdate under 13 takes the person out of Phon in the same transaction: they are
    * marked as left, and each channel anyone of the church can no longer open the same way, theirs
-   * and any left with too few members, is recorded as a pending eviction.
+   * and any left with too few members, is recorded as a pending eviction. The write takes the
+   * church's next number (`latestBirthdateWrite`), so a roster sync that read the person before it
+   * does not put its older read back. That holds for someone another sync has just taken out too:
+   * they get the number and stay as they left.
    */
   recordBirthdate(churchId: string, personId: string, birthdate: string): void {
-    const person = this.currentPerson({ churchId, personId })
-    if (person === null) return
-    const group = ageGroup(birthdate)
+    if (!this.tablesExist()) return
     const sql = this.ctx.storage.sql
+    const person = sql
+      .exec<{ left_at: string | null }>(
+        'SELECT left_at FROM people WHERE church_id = ? AND person_id = ?',
+        churchId,
+        personId,
+      )
+      .toArray()[0]
+    if (person === undefined) return
+    const group = ageGroup(birthdate)
     this.ctx.storage.transactionSync(() => {
       sql.exec(
         `INSERT INTO birthdates (church_id, person_id, birthdate) VALUES (?, ?, ?)
@@ -285,6 +295,15 @@ export class ChurchDirectory extends DurableObject<Env> {
         churchId,
         personId,
         birthdate,
+      )
+      sql.exec(BIRTHDATE_WRITES_TABLE)
+      sql.exec(
+        `INSERT INTO birthdate_writes (church_id, person_id, number)
+         SELECT ?, ?, COALESCE(MAX(number), 0) + 1 FROM birthdate_writes WHERE church_id = ?
+         ON CONFLICT (church_id, person_id) DO UPDATE SET number = excluded.number`,
+        churchId,
+        personId,
+        churchId,
       )
       sql.exec(
         'DELETE FROM birthdate_requests WHERE church_id = ? AND person_id = ?',
@@ -294,7 +313,7 @@ export class ChurchDirectory extends DurableObject<Env> {
       if (group !== 'adult' && this.tableExists('avatars')) {
         sql.exec('DELETE FROM avatars WHERE church_id = ? AND person_id = ?', churchId, personId)
       }
-      if (group !== 'under-13') return
+      if (group !== 'under-13' || person.left_at !== null) return
       const before = this.openable(churchId)
       sql.exec(
         "UPDATE people SET left_at = ?, role = 'member' WHERE church_id = ? AND person_id = ?",
@@ -310,6 +329,21 @@ export class ChurchDirectory extends DurableObject<Env> {
         this.recordPendingEviction(churchId, channelId, lostBy, access)
       }
     })
+  }
+
+  /**
+   * The number of the church's latest birthdate write (`recordBirthdate`), or 0 for none. A roster
+   * sync asks before it reads anyone and hands it back with what it read
+   * (`SyncedRoster.birthdatesAsOf`).
+   */
+  latestBirthdateWrite(churchId: string): number {
+    if (!this.tableExists('birthdate_writes')) return 0
+    return this.ctx.storage.sql
+      .exec<{ latest: number }>(
+        'SELECT COALESCE(MAX(number), 0) AS latest FROM birthdate_writes WHERE church_id = ?',
+        churchId,
+      )
+      .one().latest
   }
 
   /** Every birthdate waiting for approval, oldest first: admins only. */
@@ -2101,13 +2135,16 @@ export class ChurchDirectory extends DurableObject<Env> {
    * (`lastOnTeams`): they stay current, on their teams, with their name. One that lost its Groups
    * is held back the same way for the people in them (`heldGroupMemberships`). Everything else in it
    * applies. Answers which of the two it held.
+   * A birthdate stored after the sync began to read is newer than the roster's and wins over it
+   * (`withNewerBirthdates`), so someone it took out stays out.
    * Each channel a person could open before and cannot now is recorded as a pending eviction in
    * the same transaction, so their live sockets get closed even when this sync's eviction fails.
    */
-  applyRoster(churchId: string, roster: SyncedRoster): { teamsHeld: boolean; groupsHeld: boolean } {
+  applyRoster(churchId: string, read: SyncedRoster): { teamsHeld: boolean; groupsHeld: boolean } {
     const sql = this.ctx.storage.sql
     return this.ctx.storage.transactionSync(() => {
       this.createTables()
+      const roster = this.withNewerBirthdates(churchId, read)
       const before = this.openable(churchId)
       const heldTeams = roster.people.some((person) => person.serves)
         ? new Set<string>()
@@ -2307,6 +2344,52 @@ export class ChurchDirectory extends DurableObject<Env> {
   }
 
   /**
+   * The roster with every birthdate stored since the sync began to read (`birthdatesAsOf`) in place
+   * of the older one it read. Someone with a newer birthdate who has left since is dropped, as the
+   * age rule drops anyone, with their memberships and the teams they lead: whether they left
+   * decides it, not the birthdate on file. Anyone else keeps the birthdate on file, and the
+   * roster's photo only when that birthdate makes them an adult. Someone the roster already drops
+   * stays dropped. The next sync reads after these writes, so it applies as it is.
+   */
+  private withNewerBirthdates(churchId: string, roster: SyncedRoster): SyncedRoster {
+    if (roster.birthdatesAsOf === undefined) return roster
+    const left = new Set<string>()
+    const newer = new Map<string, string | null>()
+    for (const row of this.ctx.storage.sql
+      .exec<{ person_id: string; left_at: string | null; birthdate: string | null }>(
+        `SELECT w.person_id, p.left_at, b.birthdate FROM birthdate_writes w
+         JOIN people p ON p.church_id = w.church_id AND p.person_id = w.person_id
+         LEFT JOIN birthdates b ON b.church_id = w.church_id AND b.person_id = w.person_id
+         WHERE w.church_id = ? AND w.number > ?`,
+        churchId,
+        roster.birthdatesAsOf,
+      )
+      .toArray()) {
+      if (row.left_at !== null) left.add(row.person_id)
+      else newer.set(row.person_id, row.birthdate)
+    }
+    if (left.size === 0 && newer.size === 0) return roster
+    const stays = ({ personId }: { personId: string }) => !left.has(personId)
+    const current = <
+      T extends { personId: string; birthdate: string | null; avatar: string | null },
+    >(
+      person: T,
+    ): T => {
+      const birthdate = newer.get(person.personId)
+      if (birthdate === undefined) return person
+      return { ...person, birthdate, avatar: isMinor(birthdate) ? null : person.avatar }
+    }
+    return {
+      ...roster,
+      people: roster.people.filter(stays).map(current),
+      dropped: [...roster.dropped, ...left],
+      roleHolders: (roster.roleHolders ?? []).filter(stays).map(current),
+      memberships: roster.memberships.filter(stays),
+      leaders: roster.leaders.filter(stays),
+    }
+  }
+
+  /**
    * The memberships of synced Groups, as `channelId\npersonId`, that a roster with no one in any
    * synced Group must not take away: those the last sync found, in a Group of a type that is on
    * and should have Groups to read. The people of a type an admin turned off are not among them,
@@ -2371,7 +2454,7 @@ export class ChurchDirectory extends DurableObject<Env> {
   }
 
   /**
-   * Makes a person's birthdate and photo on file exactly what a sync read. Planning Center is the
+   * Makes a person's birthdate and photo on file exactly what the roster has. Planning Center is the
    * one source of both, so none there is none here, and the sync keeps a photo only for an adult
    * (`syncedAvatar`).
    */
@@ -3342,6 +3425,7 @@ export class ChurchDirectory extends DurableObject<Env> {
       );
       ${MENTION_TOTALS_TABLE}
       ${PENDING_OVERSIGHT_EVICTIONS_TABLE}
+      ${BIRTHDATE_WRITES_TABLE}
     `)
   }
 }
@@ -3378,6 +3462,21 @@ const MENTION_TOTALS_TABLE = `
     church_id TEXT NOT NULL,
     person_id TEXT NOT NULL,
     total INTEGER NOT NULL,
+    PRIMARY KEY (church_id, person_id)
+  );`
+
+/**
+ * One row per person whose birthdate was stored outside a roster sync (`recordBirthdate`): the
+ * number of their latest such write, one more than the church's highest before it. A sync compares
+ * it with the highest from before it read anyone, and never deletes a row, since another sync may
+ * still be reading. Created by every write to it as well as by `createTables`, so a directory made
+ * before it existed gets it on the first birthdate.
+ */
+const BIRTHDATE_WRITES_TABLE = `
+  CREATE TABLE IF NOT EXISTS birthdate_writes (
+    church_id TEXT NOT NULL,
+    person_id TEXT NOT NULL,
+    number INTEGER NOT NULL,
     PRIMARY KEY (church_id, person_id)
   );`
 
@@ -3716,4 +3815,9 @@ export interface SyncedRoster {
   memberships: Array<{ channelId: string; personId: string }>
   /** Every leader of a synced team channel. Any other leader of one is removed. */
   leaders: Array<{ channelId: string; personId: string }>
+  /**
+   * The church's latest birthdate write (`latestBirthdateWrite`) from before the sync read anyone.
+   * A birthdate stored after it is newer than the one here. Nothing is newer when absent.
+   */
+  birthdatesAsOf?: number
 }
