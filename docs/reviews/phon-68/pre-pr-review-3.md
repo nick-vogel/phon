@@ -316,3 +316,12 @@ const heldGroups = this.lostItsGroups(churchId, roster)
 ## Verdict
 
 Not ready to merge: **2 MEDIUM** breaks proved by execution (0 CRITICAL, 0 HIGH, 2 MEDIUM, 0 LOW). Both MEDIUM breaks are merge blockers and share one root cause (missing `small-group` channel-to-`group_type_id` ownership). Remediate Findings 1 and 2 together via `/pr-review-remediate docs/reviews/phon-68/pre-pr-review-3.md` so both preserved repros (`a1-group-type-hold-wiped.test.ts` and `a2-turned-off-group-type-held.test.ts`) go green alongside the full `@phon/server` suite.
+
+## Remediation (2026-12-27)
+
+| Finding    | Commit                                    | Proof                                                               | Comments added            | Verify verdict      |
+| ---------- | ----------------------------------------- | ------------------------------------------------------------------- | ------------------------- | ------------------- |
+| 1 (MEDIUM) | `24964da` hold each Group type on its own | red to green: four cases in `small-group-sync.test.ts` and repro a1 | 5 new, 5 existing updated | proved by execution |
+| 2 (MEDIUM) | `24964da` hold each Group type on its own | red to green: one case in `small-group-sync.test.ts` and repro a2   | with finding 1            | proved by execution |
+
+Both findings have one cause and one fix, so they share a commit. `TURNED_OFF` is gone, and `group_types.sync_enabled` holds only 0 and 1 again. The new table `group_channels` is created by `createTables` like the others.
