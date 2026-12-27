@@ -342,3 +342,19 @@ Tests added: 4 test cases in `apps/server/test/roster-sync.test.ts:1215-1293` (1
 ## Verdict
 
 **Not ready to open a PR.** Gate: fix Findings 1, 2, and 3 (all MEDIUM) so empty Small Groups reads and post-age-filter empty Services reads are held back and logged alongside raw empty Services reads, and strengthen the recovery test in `apps/server/test/roster-sync.test.ts:1278-1293` so it proves the empty sync was held back and preserved pre-outage sessions; then re-run `pnpm --filter @phon/server test`, `pnpm typecheck`, `pnpm lint`, and `pnpm check:private --range origin/main..HEAD`.
+
+## Remediation (2026-12-27)
+
+| Finding    | Commit                                                        | Proof                                                                 | Comments added            | Verify verdict      |
+| ---------- | ------------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------- | ------------------- |
+| 2 (MEDIUM) | `60c0189` hold the teams when no one on them may be in Phon   | red to green: two cases in `roster-sync.test.ts` and repro f2         | 2 new, 3 existing updated | proved by execution |
+| 1 (MEDIUM) | `803e35c` hold the synced Groups when none of them has anyone | red to green: six cases in `small-group-sync.test.ts` and repro f1    | 7 new, 4 existing updated | proved by execution |
+| 3 (MEDIUM) | `7db8da7` prove a held sync keeps a member signed in          | the test fails on the source of `main` (`de61bd6`) and passes on HEAD | 1 new                     | proved by execution |
+
+The fix differs from the recommended one in where it holds. The recommended checks return before `applyRoster`, so they hold back the whole sync. Three things would then go wrong:
+
+- Someone the sync finds is under 13 stays in Phon for as long as the rest of the teams read empty.
+- A church whose only Group ends has its Services changes held back too, with nothing in the app to say so.
+- An admin who turns a Group type off while another type that is on has no one yet never sees it take effect, since the check cannot tell the two types' people apart.
+
+The check now sits in `applyRoster`, in its transaction, and holds only the teams or only the Groups. `group_types.sync_enabled` holds 2 for a type turned off since the last sync applied it. That is a new value in an existing column, with no change of schema, and a version from before reads it as off.
