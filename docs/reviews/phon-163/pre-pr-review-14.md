@@ -15,7 +15,7 @@
 The closure table names the same six. Finding 5 has no commit: its fix is the body of pull request #178. The merge `b2e551d` is read only where its conflict touched finding 2's lines.
 **Reviewed against:** the seven findings and briefs of review 12
 **Date:** 2026-12-28
-**Reviewer:** Claude Opus 5.6, one reader, re-check pass
+**Reviewer:** Claude Opus 5.6 (high), one reader, re-check pass
 
 ## What was verified and how
 
