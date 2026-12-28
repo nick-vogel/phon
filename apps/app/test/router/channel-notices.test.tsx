@@ -1,7 +1,8 @@
-import type { ChannelHistory, ChannelPeople, Message } from '@phon/api-types'
+import type { ChannelHistory, ChannelPeople } from '@phon/api-types'
 import { act, fireEvent, screen, waitFor } from 'expo-router/testing-library'
 import { AccessibilityInfo } from 'react-native'
-import { longPressTheBubble } from './bubble-gestures'
+import { message } from '../fixtures'
+import { longPressTheBubble, tapSend } from './bubble-gestures'
 import { installChannelSocket } from './channel-socket'
 import { layOutChat } from './chat-layout'
 import { answerServer, holdServer } from './fakes'
@@ -14,17 +15,10 @@ import { startApp } from './start-app'
 // phon#97). What these tests cannot observe, and the Simulator walk that covers them: see
 // `startApp` and `chat-layout.ts`.
 
-const QUESTION: Message = {
-  id: 'message-1',
-  churchId: 'church-1',
-  channelId: 'channel-1',
-  authorId: 'person-2',
+const QUESTION = message({
   body: 'Who is bringing the coffee?',
-  sentAt: '2026-12-01T09:01:00.000Z',
-  mentions: [],
-  image: null,
   reactions: [{ emoji: '👍', personIds: ['person-2'] }],
-}
+})
 const HISTORY: ChannelHistory = {
   messages: [QUESTION],
   authors: [{ personId: 'person-2', name: 'Bea Example', avatar: null }],
@@ -49,20 +43,11 @@ async function openChannel() {
   await layOutChat()
 }
 
-const { fireGestureHandler, getByGestureTestId } = jest.requireActual<
-  typeof import('react-native-gesture-handler/jest-utils')
->('react-native-gesture-handler/lib/module/jestUtils')
-
-/** Types the message and taps Send, whose button is a Gesture Handler gesture. */
+/** Types the message and taps Send. */
 async function send(body: string) {
   await fireEvent.changeText(screen.getByPlaceholderText('Type a message...'), body)
   await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled())
-  await act(async () => {
-    fireGestureHandler(getByGestureTestId('GC_SEND_TOUCHABLE'), [
-      { pointerInside: true },
-      { pointerInside: true },
-    ])
-  })
+  await tapSend()
   await layOutChat()
 }
 

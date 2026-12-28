@@ -475,6 +475,7 @@ describe('pnpm check:private', () => {
         check(['--stdin'], { input: allowed.join('\n') }),
       ])
         expect([result.status, result.stderr]).toEqual([0, ''])
+      await rm(dir, { recursive: true, force: true })
       // The same shapes with one number changed are found, so the lines above were read.
       const close = [`Chrome ${IPV4}`, `on node2.${IPV4}`, `intersection ${IPV4}`, `::ffff:${IPV4}`]
       expect(await named(close, HOLDS_IPV4)).toEqual(all(close, true))

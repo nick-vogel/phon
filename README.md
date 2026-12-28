@@ -269,7 +269,7 @@ To roll back, find the version a release deployed. `wrangler versions list` show
 pnpm --filter @phon/server exec wrangler versions list
 ```
 
-Roll back no further than `server-2026-12-23.2`. A server from before it sends no client ID back, so the app shows each message it stored a second time, as not sent, and sending that one again stores it twice.
+Roll back no further than `server-2026-12-23.2`. A server from before it sends no client ID back, so the app shows each text message it stored a second time, as not sent, and sending that one again stores it twice.
 
 Then run the workflow on the newest release's tag, which `gh release list --repo nick-vogel/phon --limit 1` shows:
 

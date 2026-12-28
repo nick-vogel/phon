@@ -1,8 +1,7 @@
-import type { ChannelHistory, ChannelPeople, Message } from '@phon/api-types'
+import type { Message } from '@phon/api-types'
 import { act, fireEvent, screen, waitFor } from 'expo-router/testing-library'
-import { saveSession } from '../../src/api/session'
-import { markUrgentSetupSeen } from '../../src/urgent-setup'
-import { longPressTheBubble } from './bubble-gestures'
+import { message } from '../fixtures'
+import { longPressTheBubble, tapSend } from './bubble-gestures'
 import { installChannelSocket } from './channel-socket'
 import { layOutChat } from './chat-layout'
 import { answerServer } from './fakes'
@@ -16,24 +15,16 @@ import { startApp } from './start-app'
 // Simulator walk that covers them: see `startApp` and `chat-layout.ts`. Nor can they change a
 // phone's network, so a socket that stays open after the phone moves networks is for a phone.
 
-const EMPTY: ChannelHistory = { messages: [], authors: [] }
-const PEOPLE: ChannelPeople = { people: [] }
 const BODY = 'Doors open at 8:30'
 
 /** The stored copy of a send, as the server echoes it. */
 function storedCopy(fields: Partial<Message>): Message {
-  return {
-    id: 'message-1',
-    churchId: 'church-1',
-    channelId: 'channel-1',
+  return message({
     authorId: 'person-1',
     body: BODY,
     sentAt: new Date().toISOString(),
-    mentions: [],
-    image: null,
-    reactions: [],
     ...fields,
-  }
+  })
 }
 
 async function openChannel() {
@@ -46,21 +37,12 @@ async function openChannel() {
   return socket
 }
 
-const { fireGestureHandler, getByGestureTestId } = jest.requireActual<
-  typeof import('react-native-gesture-handler/jest-utils')
->('react-native-gesture-handler/lib/module/jestUtils')
-
-/** Types the message and taps Send, whose button is a Gesture Handler gesture. */
+/** Types the message and taps Send. */
 async function send(socket: ReturnType<typeof installChannelSocket>, body = BODY) {
   await fireEvent.changeText(screen.getByPlaceholderText('Type a message...'), body)
   await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled())
   const before = socket.sent.length
-  await act(async () => {
-    fireGestureHandler(getByGestureTestId('GC_SEND_TOUCHABLE'), [
-      { pointerInside: true },
-      { pointerInside: true },
-    ])
-  })
+  await tapSend()
   await waitFor(() => expect(socket.sent).toHaveLength(before + 1))
   await layOutChat()
   const frame = socket.sent.at(-1)
@@ -90,15 +72,6 @@ test('a send carries a client ID, shows as sending, and once its echo arrives sh
   expect(screen.queryByText('Not sent')).toBeNull()
 })
 
-test('each send gets its own client ID', async () => {
-  const socket = await openChannel()
-
-  const first = await send(socket, 'First')
-  const second = await send(socket, 'Second')
-
-  expect(first.clientId).not.toBe(second.clientId)
-})
-
 test('a send the server could not store shows as not sent with its text, and Send again sends it with the same ID', async () => {
   const socket = await openChannel()
   const frame = await send(socket)
@@ -118,19 +91,6 @@ test('a send the server could not store shows as not sent with its text, and Sen
   await layOutChat()
   expect(socket.sent.at(-1)).toEqual(frame)
   expect(screen.getByText('Sending')).toBeOnTheScreen()
-})
-
-test('a not-sent message can be discarded', async () => {
-  const socket = await openChannel()
-  const frame = await send(socket)
-  await socket.deliver({ type: 'error', reason: 'Refused', clientId: frame.clientId })
-  await layOutChat()
-
-  await longPressTheBubble()
-  await fireEvent.press(await screen.findByRole('button', { name: 'Discard' }))
-  await layOutChat()
-
-  expect(screen.queryByText(BODY)).toBeNull()
 })
 
 test("a send's not-sent notice goes once Send again stores it", async () => {
@@ -154,7 +114,7 @@ test("a send's not-sent notice goes once Send again stores it", async () => {
   expect(screen.queryByText('The message was not sent. Try again.')).toBeNull()
 })
 
-test("a send's not-sent notice goes once the send is discarded", async () => {
+test('a not-sent message can be discarded, and its notice goes with it', async () => {
   const socket = await openChannel()
   const frame = await send(socket)
   await socket.deliver({ type: 'error', reason: 'Refused', clientId: frame.clientId })
@@ -165,6 +125,7 @@ test("a send's not-sent notice goes once the send is discarded", async () => {
   await fireEvent.press(await screen.findByRole('button', { name: 'Discard' }))
   await layOutChat()
 
+  expect(screen.queryByText(BODY)).toBeNull()
   expect(screen.queryByText('Refused')).toBeNull()
 })
 
@@ -186,6 +147,7 @@ test("another send stored leaves the latest send's not-sent notice in place", as
   const first = await send(socket, 'First')
   await socket.deliver({ type: 'error', reason: 'Refused', clientId: first.clientId })
   const second = await send(socket, 'Second')
+  expect(first.clientId).not.toBe(second.clientId)
   await socket.deliver({
     type: 'error',
     reason: 'The message was not sent. Try again.',
@@ -256,12 +218,8 @@ test("another person's message with the same client ID does not settle the membe
 
 test('a send echoed before the member is read is settled once the read lands, not shown twice as not sent', async () => {
   const socket = installChannelSocket()
-  await saveSession('test-session')
-  await markUrgentSetupSeen()
-  answerServer('GET', '/me/oversight-notice', { status: 200, body: { seen: true } })
+  await signIn()
   answerServer('GET', '/me', { status: 500, body: { error: 'transient' } })
-  answerServer('GET', '/channels/channel-1/messages', { status: 200, body: EMPTY })
-  answerServer('GET', '/channels/channel-1/people', { status: 200, body: PEOPLE })
   await startApp({ initialUrl: '/channels/channel-1' })
   await screen.findByRole('button', { name: 'Send' })
   await layOutChat()

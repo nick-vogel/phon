@@ -202,6 +202,16 @@ export function startScrollingFromTheBubble(): Promise<void> {
   })
 }
 
+/** A tap on Send, whose button is a Gesture Handler gesture. */
+export function tapSend(): Promise<void> {
+  return act(async () => {
+    fireGestureHandler(getByGestureTestId('GC_SEND_TOUCHABLE'), [
+      { pointerInside: true },
+      { pointerInside: true },
+    ])
+  })
+}
+
 /** The photo's button in the shown bubble, the one a finger on the photo presses. */
 export type PhotoButton = ReturnType<typeof getByGestureTestId>
 
