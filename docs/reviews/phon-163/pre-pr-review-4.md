@@ -94,6 +94,3 @@ Name the oldest safe version in the rollback steps, as a paragraph of its own be
 ## Verdict
 
 **Ready with follow-ups.** 1 proven break: 0 CRITICAL, 0 HIGH, 0 MEDIUM, 1 LOW. Nothing blocks the merge. Finding 1 is a follow-up, one line in the README.
-
-```
-```
