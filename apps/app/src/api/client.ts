@@ -38,6 +38,7 @@ import { imagePart } from './image-part'
 import {
   authorizationHeader,
   bearerToken,
+  churchOf,
   clearSession,
   signOutsToFinish,
   subscribeSession,
@@ -504,15 +505,18 @@ export async function signOut(readDeviceToken: () => Promise<string | null>): Pr
 
 /**
  * Tries again to end each session a sign-out on this phone left to finish, and to delete it from the
- * phone. One the current sign-out is still ending is left to it. This phone's push token goes along
- * only while nobody is signed in: the server would stop alerting the same person's newer session.
+ * phone. One the current sign-out is still ending is left to it. This phone's push token goes along,
+ * so the server stops alerting it for that church, unless someone is signed in at the same church by
+ * the time it is read: that may be the same person, whose alerts would stop.
  */
 export async function finishSignOuts(readDeviceToken: () => Promise<string | null>): Promise<void> {
   for (const token of await signOutsToFinish.list()) {
     if (token === bearerToken()) continue
-    const over = await endSession(token, async () =>
-      bearerToken() === null ? readDeviceToken() : null,
-    )
+    const over = await endSession(token, async () => {
+      const deviceToken = await readDeviceToken()
+      const current = bearerToken()
+      return current !== null && churchOf(current) === churchOf(token) ? null : deviceToken
+    })
     // With nobody signed in, a stored session is one the phone failed to delete.
     if (bearerToken() === null) await clearSession()
     if (over) await signOutsToFinish.remove(token)

@@ -72,6 +72,11 @@ export function bearerToken(): string | null {
   return state.get().token
 }
 
+/** The church a session is for: the server makes a token as `<churchId>.<secret>`. */
+export function churchOf(token: string): string {
+  return token.slice(0, token.lastIndexOf('.'))
+}
+
 /** The `Authorization` header for the current token, or no header when there is none. */
 export function authorizationHeader(): Record<string, string> {
   const token = bearerToken()

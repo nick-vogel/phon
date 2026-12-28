@@ -47,7 +47,7 @@ async function launch({ failing = [] }: { failing?: ('setItemAsync' | 'deleteIte
 /** The sign-out on an earlier launch that the server never answered. */
 async function signOutOffline() {
   const earlier = await launch()
-  await earlier.saveSession('left-session')
+  await earlier.saveSession('church-1.left')
   await earlier.signOutOnThisPhone()
   serverRequests.length = 0
 }
@@ -68,7 +68,7 @@ test('the app finishes it at the next start, and again as it comes to the front'
 
   await startApp()
   await findSignInButton()
-  expect(sentSignOuts()).toEqual([['Bearer left-session', PUSH_TOKEN]])
+  expect(sentSignOuts()).toEqual([['Bearer church-1.left', PUSH_TOKEN]])
 
   answerServer('POST', '/me/sign-out', { status: 204 })
   const toFront = async () => {
@@ -123,20 +123,47 @@ test('a later launch names the phone too, while nobody is signed in', async () =
 
   await (await launch()).finishSignOuts()
 
-  expect(sentSignOuts()).toEqual([['Bearer left-session', PUSH_TOKEN]])
+  expect(sentSignOuts()).toEqual([['Bearer church-1.left', PUSH_TOKEN]])
 })
 
 test('someone signed in meanwhile stays signed in, and this phone keeps alerting them', async () => {
   await signOutOffline()
   const app = await launch()
-  await app.saveSession('newer-session')
+  await app.saveSession('church-1.newer')
   answerServer('POST', '/me/sign-out', { status: 204 })
 
   await app.finishSignOuts()
 
-  expect(sentSignOuts()).toEqual([['Bearer left-session', undefined]])
-  expect(app.bearerToken()).toBe('newer-session')
-  expect((await launch()).bearerToken()).toBe('newer-session')
+  expect(sentSignOuts()).toEqual([['Bearer church-1.left', undefined]])
+  expect(app.bearerToken()).toBe('church-1.newer')
+  expect((await launch()).bearerToken()).toBe('church-1.newer')
+})
+
+test('someone from another church signed in meanwhile gets no more alerts of the last person', async () => {
+  await signOutOffline()
+  const app = await launch()
+  await app.saveSession('church-2.newer')
+  answerServer('POST', '/me/sign-out', { status: 204 })
+
+  await app.finishSignOuts()
+
+  expect(sentSignOuts()).toEqual([['Bearer church-1.left', PUSH_TOKEN]])
+})
+
+test('someone who signs in while the phone looks up its push token keeps their alerts', async () => {
+  await signOutOffline()
+  answerServer('POST', '/me/sign-out', { status: 204 })
+  const app = await launch()
+  jest
+    .mocked(jest.requireMock<typeof Push>('../../src/push').registeredPushToken)
+    .mockImplementation(async () => {
+      await app.saveSession('church-1.newer')
+      return PUSH_TOKEN
+    })
+
+  await app.finishSignOuts()
+
+  expect(sentSignOuts()).toEqual([['Bearer church-1.left', undefined]])
 })
 
 test('a sign-out still under way is not sent a second time', async () => {
