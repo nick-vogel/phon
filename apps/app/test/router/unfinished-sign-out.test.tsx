@@ -217,6 +217,9 @@ test('an app stopped in the middle of a sign-out starts signed out', async () =>
   await act(async () => {})
 
   expect((await launch()).bearerToken()).toBeNull()
+  // Nor when that start cannot read what is left to finish.
+  const unread = await launch({ failingRead: 'phon.unfinished-sign-outs' })
+  expect(unread.bearerToken()).toBeNull()
 })
 
 test('a session refused while its sign-out runs does not come back when the phone never deleted it', async () => {

@@ -26,17 +26,19 @@ export const signOutsToFinish = unfinishedSignOuts(SecureStore)
 
 /**
  * Reads the stored session once. A store that cannot be read counts as signed out, and so does a
- * session the person signed out of that is still stored.
+ * session the person signed out of that is still stored. Nothing is deleted here, so a good session
+ * is back at the next start that can read both.
  */
 export function loadSession(): Promise<void> {
   if (loading === null) {
     loading = Promise.all([
       SecureStore.getItemAsync(SESSION_STORAGE_KEY).catch(() => null),
-      signOutsToFinish.list().catch((): string[] => []),
+      signOutsToFinish.list().catch(() => null),
     ]).then(([stored, signedOut]) => {
       // A sign-in that finished while the store was being read wins over what was stored.
       if (state.get().loaded) return
-      const over = stored === null || stored === '' || signedOut.includes(stored)
+      const over =
+        stored === null || stored === '' || signedOut === null || signedOut.includes(stored)
       state.set({ loaded: true, token: over ? null : stored })
     })
   }
