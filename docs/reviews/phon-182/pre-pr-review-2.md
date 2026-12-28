@@ -136,3 +136,10 @@ The fixes add three test files and extend two. Every edit in the table above mad
 ## Verdict
 
 **Not ready to open a PR.** Fix finding 1 first. Question A can wait for the device walk that must happen before the flag is turned on.
+
+## Remediation
+
+| Finding    | Commit    | What changed                                                                                                                                                                                 |
+| ---------- | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1          | `0d690d9` | The tapped message sets where the list opens until the person leaves the screen. The repro is now `apps/app/test/router/return-to-channel.test.tsx`: 2 of its 3 cases failed before the fix. |
+| Question A | none      | Left for the walk on real phones, before the flag is turned on.                                                                                                                              |
