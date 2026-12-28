@@ -583,27 +583,6 @@ describe('a token from another Expo project', () => {
 })
 
 describe("an answer of Expo's that names a problem", () => {
-  /** Sends one push to each of `count` devices, all registered to the church, and answers the log. */
-  function pushTo(count: number): Promise<string[]> {
-    const bindings = envWithRegistry(
-      passThrough(env.CHURCH_REGISTRY.getByName(REGISTRY_NAME), {
-        ownedBy: async (_churchId: string, tokens: string[]) => tokens,
-      }),
-    )
-    const messages = Array.from({ length: count }, (_, index) => ({
-      to: tokenOf(`device-${index}`),
-      title: '#staff',
-      body: 'Ana Ortiz: Budget meeting at noon',
-      data: {},
-      sound: 'default' as const,
-      priority: 'high' as const,
-      interruptionLevel: 'active' as const,
-      channelId: 'messages',
-      badge: 0,
-    }))
-    return loggedWhile(() => sendPushes(bindings, 'riverside', messages))
-  }
-
   it("logs Expo's code for a device that is no longer registered, and never its token", async () => {
     // Expo's documented ticket, whose message starts with the token.
     scriptedExpo(([token]) =>
@@ -649,9 +628,85 @@ describe("an answer of Expo's that names a problem", () => {
   })
 })
 
+describe('a request that never reaches Expo', () => {
+  it('is dropped and logged with its count, and the next batch is still sent', async () => {
+    const expo = scriptedExpo((tokens) => {
+      if (tokens.length === 100) throw new TypeError('Network connection lost')
+      return 'ok'
+    })
+
+    const lines = await pushTo(101)
+
+    expect(expo.requests.map((tokens) => tokens.length)).toEqual([100, 1])
+    expect(expo.delivered()).toEqual([tokenOf('device-100')])
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toMatch(/\b100\b.*riverside.*TypeError/)
+  })
+
+  it("is dropped when it holds one project's pushes, and the other projects' are still sent", async () => {
+    const [first, second, third] = [0, 1, 2].map((index) => tokenOf(`device-${index}`))
+    const expo = scriptedExpo((tokens) => {
+      if (tokens.length > 1) {
+        return mixedRefusal({
+          '@someone/another-app': [first],
+          [PHON_EXPERIENCE]: [second],
+          '@someone/third-app': [third],
+        })
+      }
+      if (tokens[0] === first) throw new TypeError('Network connection lost')
+      return 'ok'
+    })
+
+    await pushTo(3)
+
+    expect(expo.requests).toEqual([[first, second, third], [first], [second], [third]])
+    expect(expo.delivered()).toEqual([second, third])
+  })
+
+  it('logs no token, even one the error itself holds', async () => {
+    scriptedExpo((tokens) => {
+      const error = new TypeError(`Could not send ${JSON.stringify(tokens)}`)
+      error.name = tokens[0] ?? ''
+      throw error
+    })
+
+    const lines = await loggedWhile(async () => {
+      const { churchId } = await seedChurch({ people: [ana, ben, cy], channels: [staff] })
+      await registerAll(churchId, ['ben', 'cy'])
+      await postMessage(churchId, 'ana', 'staff', 'Budget meeting at noon')
+      await alertsSent(churchId, 'staff')
+    })
+
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).not.toContain('PushToken[')
+  })
+})
+
+/** Sends one push to each of `count` devices, all registered to the church, and answers the log. */
+function pushTo(count: number): Promise<string[]> {
+  const bindings = envWithRegistry(
+    passThrough(env.CHURCH_REGISTRY.getByName(REGISTRY_NAME), {
+      ownedBy: async (_churchId: string, tokens: string[]) => tokens,
+    }),
+  )
+  const messages = Array.from({ length: count }, (_, index) => ({
+    to: tokenOf(`device-${index}`),
+    title: '#staff',
+    body: 'Ana Ortiz: Budget meeting at noon',
+    data: {},
+    sound: 'default' as const,
+    priority: 'high' as const,
+    interruptionLevel: 'active' as const,
+    channelId: 'messages',
+    badge: 0,
+  }))
+  return loggedWhile(() => sendPushes(bindings, 'riverside', messages))
+}
+
 /**
  * A stand-in for Expo's push endpoint that answers each request as `answer` says from its tokens:
- * `'ok'` delivers it, and a `Response` refuses it whole. Records each request's tokens.
+ * `'ok'` delivers it, a `Response` refuses it whole, and a throw fails the call. Records each
+ * request's tokens.
  */
 function scriptedExpo(answer: (tokens: string[]) => 'ok' | Response) {
   const requests: string[][] = []

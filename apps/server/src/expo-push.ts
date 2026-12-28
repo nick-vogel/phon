@@ -214,12 +214,16 @@ export async function sendPushes(
     console.error(`Reading ${churchId}'s devices from the registry failed; no push sent`, error)
     return
   }
-  await sendToExpo(messages.filter((message) => owned.has(message.to)))
+  await sendToExpo(
+    churchId,
+    messages.filter((message) => owned.has(message.to)),
+  )
 }
 
 /**
- * Sends pushes to Expo, at most 100 to a request. A refused request or a ticket Expo answers with
- * an error is logged and dropped: no retry and no receipts yet.
+ * Sends a church's pushes to Expo, at most 100 to a request. A request that fails on the network, a
+ * refused one, or a ticket Expo answers with an error is logged and dropped, and the next request
+ * still goes out: no retry and no receipts yet.
  *
  * Expo refuses a whole request whose tokens belong to more than one Expo project
  * (`PUSH_TOO_MANY_EXPERIENCE_IDS`), and its `details` map each project to its tokens from the
@@ -227,10 +231,10 @@ export async function sendPushes(
  * batch, so the batch is sent again as one request per project, and the tokens `details` leaves out
  * as one more. Those requests are not split again. The log names counts only, never a token.
  */
-async function sendToExpo(messages: ExpoPushMessage<object>[]): Promise<void> {
+async function sendToExpo(churchId: string, messages: ExpoPushMessage<object>[]): Promise<void> {
   for (let start = 0; start < messages.length; start += EXPO_BATCH_LIMIT) {
     const batch = messages.slice(start, start + EXPO_BATCH_LIMIT)
-    const refusal = await postToExpo(batch)
+    const refusal = await postToExpo(churchId, batch)
     if (refusal === null) continue
     const groups = projectGroups(batch, refusal)
     if (groups === null) {
@@ -241,7 +245,7 @@ async function sendToExpo(messages: ExpoPushMessage<object>[]): Promise<void> {
       `Expo push refused ${batch.length} messages for holding tokens of ${groups.length} Expo projects; sending each apart`,
     )
     for (const group of groups) {
-      const again = await postToExpo(group)
+      const again = await postToExpo(churchId, group)
       if (again !== null) {
         console.error(`Expo push refused ${group.length} messages with ${again.status}`)
       }
@@ -257,15 +261,26 @@ interface ExpoRefusal {
 
 /**
  * Posts one request to Expo and logs each ticket it answers with an error, by Expo's error code
- * alone: a ticket's message can hold the push token. Answers `null` when Expo took the request, and
- * what it said when it refused it whole. An entry that is null is passed over.
+ * alone: a ticket's message can hold the push token. A request that fails on the network is logged
+ * by its error's name alone, for the same reason. Answers what Expo said when it refused the
+ * request whole, and `null` otherwise. An entry that is null is passed over.
  */
-async function postToExpo(batch: ExpoPushMessage<object>[]): Promise<ExpoRefusal | null> {
-  const response = await fetch(EXPO_PUSH_URL, {
-    method: 'POST',
-    headers: { accept: 'application/json', 'content-type': 'application/json' },
-    body: JSON.stringify(batch),
-  })
+async function postToExpo(
+  churchId: string,
+  batch: ExpoPushMessage<object>[],
+): Promise<ExpoRefusal | null> {
+  let response: Response
+  try {
+    response = await fetch(EXPO_PUSH_URL, {
+      method: 'POST',
+      headers: { accept: 'application/json', 'content-type': 'application/json' },
+      body: JSON.stringify(batch),
+    })
+  } catch (error) {
+    const kind = error instanceof Error && /^\w+$/.test(error.name) ? error.name : 'unknown error'
+    console.error(`Sending ${batch.length} of ${churchId}'s pushes to Expo failed (${kind})`)
+    return null
+  }
   const answer = (await response.json().catch(() => null)) as {
     data?: Array<{ status?: string; details?: { error?: unknown } | null } | null>
     errors?: unknown
