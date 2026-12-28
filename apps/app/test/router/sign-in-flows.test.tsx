@@ -161,7 +161,12 @@ test('the screen reader is handed the reason each time the church list does not 
 test('the churches and the names to pick from are rows to press, and a name takes one press', async () => {
   answerServer('GET', '/churches', {
     status: 200,
-    body: { churches: [{ churchId: 'church-1', name: 'Riverside Chapel' }] },
+    body: {
+      churches: [
+        { churchId: 'church-1', name: 'Riverside Chapel' },
+        { churchId: 'church-2', name: 'Hilltop Chapel' },
+      ],
+    },
   })
   answerServer('POST', '/auth/email/code', { status: 204 })
   answerServer('POST', '/auth/email/session', {
@@ -177,7 +182,7 @@ test('the churches and the names to pick from are rows to press, and a name take
   await startApp({ initialUrl: '/sign-in' })
   await fireEvent.press(await screen.findByRole('button', { name: 'Sign in with an email code' }))
 
-  await fireEvent.press(await screen.findByRole('button', { name: 'Riverside Chapel' }))
+  await fireEvent.press(await screen.findByRole('button', { name: 'Hilltop Chapel' }))
   await fireEvent.changeText(screen.getByLabelText('Email address'), 'ruth@example.com')
   await fireEvent.press(screen.getByRole('button', { name: 'Send a code' }))
   await fireEvent.changeText(await screen.findByLabelText('Sign-in code'), '111111')
@@ -189,7 +194,11 @@ test('the churches and the names to pick from are rows to press, and a name take
   await fireEvent.press(screen.getByRole('button', { name: 'Tess Example' }))
   await fireEvent.press(screen.getByRole('button', { name: 'Ruth Example' }))
   expect(chosen.count).toBe(1)
-  expect(serverRequests.at(-1)?.body).toMatchObject({ choiceToken: 'choice-1', personId: 'tess' })
+  expect(serverRequests.at(-1)?.body).toEqual({
+    churchId: 'church-2',
+    choiceToken: 'choice-1',
+    personId: 'tess',
+  })
   await chosen.answer(0, { status: 500, body: {} })
   expect(await screen.findByText(/Something went wrong/)).toBeOnTheScreen()
 })
