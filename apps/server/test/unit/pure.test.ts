@@ -112,6 +112,7 @@ describe('inQuietHours', () => {
     for (const [start, end, quiet, awake] of [
       ['22:00', '02:00', ['22:00', '23:30', '00:30', '01:59'], ['21:59', '02:00', '12:00']],
       ['13:00', '15:00', ['13:00', '14:59'], ['12:59', '15:00', '00:30']],
+      ['07:15', '07:45', ['07:15', '07:44'], ['07:14', '07:45']],
     ] as const) {
       const holds = (time: string) =>
         inQuietHours({ start, end, timeZone: 'Etc/GMT' }, new Date(`2026-03-10T${time}:00Z`))
