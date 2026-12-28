@@ -6,6 +6,7 @@ import { Platform, StyleSheet, Text, View } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { KeyboardProvider } from 'react-native-keyboard-controller'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
+import { forgetImages } from '../src/api/images'
 import { loadSession, useSession } from '../src/api/session'
 import { showMentionBadge } from '../src/app-badge'
 import { startCrashReporting } from '../src/crash-reporting'
@@ -78,10 +79,12 @@ export default function RootLayout() {
     return keepRegisteredForPush()
   }, [session.token])
 
-  // Signed out, there are no mentions to count, so the last member's number leaves the app icon:
-  // when the session ends, whoever ended it, and at a signed-out start. Nothing waits for it.
+  // Signed out, there are no mentions to count, so the last member's number leaves the app icon,
+  // and their photos leave the phone: when the session ends, whoever ended it, and at a signed-out
+  // start. Nothing waits for either.
   useEffect(() => {
     if (session.loaded && session.token === null) {
+      forgetImages()
       void showMentionBadge([], setAppBadgeCount, Platform.OS)
     }
   }, [session.loaded, session.token])
