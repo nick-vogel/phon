@@ -25,6 +25,7 @@ import {
   setChannelMembers,
 } from './support/church.ts'
 import { EXPO_PUSH_ENDPOINT, fakeExpoPush, PHON_EXPERIENCE, tokenOf } from './support/expo-push.ts'
+import { loggedWhile } from './support/logged.ts'
 import { network } from './support/network.ts'
 
 const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
@@ -730,17 +731,6 @@ function mixedRefusal(details: unknown): Response {
     { errors: [{ code: 'PUSH_TOO_MANY_EXPERIENCE_IDS', message: 'Mixed projects', details }] },
     { status: 400 },
   )
-}
-
-/** Runs `work` with `console.error` quiet, and answers every line it logged. */
-async function loggedWhile(work: () => Promise<void>): Promise<string[]> {
-  const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
-  try {
-    await work()
-    return logged.mock.calls.map((call) => call.map(String).join(' '))
-  } finally {
-    logged.mockRestore()
-  }
 }
 
 describe('who stops getting pushes', () => {

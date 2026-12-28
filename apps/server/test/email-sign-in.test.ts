@@ -11,7 +11,13 @@ import {
 } from './support/callers.ts'
 import { json } from './support/church.ts'
 import { fetchDeployed, runScheduled } from './support/deployed.ts'
-import { asSession, connectSyncAccount, pcoChurchId, signIn } from './support/flows.ts'
+import {
+  asSession,
+  connectedOrganization,
+  connectSyncAccount,
+  pcoChurchId,
+  signIn,
+} from './support/flows.ts'
 import type { FakeJsonApiOptions } from './support/json-api.ts'
 import {
   codeIn,
@@ -28,7 +34,7 @@ import {
   newOrganizationId,
   PLANNING_CENTER,
 } from './support/planning-center.ts'
-import { type FakeServicesPerson, fakeServices } from './support/services.ts'
+import type { FakeServicesPerson } from './support/services.ts'
 
 const ada: FakeServicesPerson = { id: 'ada', name: 'Ada Brandt' }
 /** Stays on the team when Ada leaves it: a sync that finds no one on any team is held back. */
@@ -45,20 +51,13 @@ async function syncedChurch(
   planningCenter = fakePlanningCenter(),
   emailsOptions: { rateLimit?: FakeJsonApiOptions['rateLimit'] } = {},
 ) {
-  const organizationId = newOrganizationId()
-  const services = fakeServices(planningCenter, {
-    syncPersonId: 'sync',
-    teams: [{ id: '21', name: 'Worship', members, leaders: [] }],
-  })
+  const { services, organizationId, churchId } = await connectedOrganization(
+    { teams: [{ id: '21', name: 'Worship', members, leaders: [] }] },
+    planningCenter,
+  )
   const emails = fakeEmails(planningCenter, { syncPersonId: 'sync', ...emailsOptions })
-  const connect = await connectSyncAccount(planningCenter, {
-    organizationId,
-    personId: 'sync',
-    administrator: true,
-  })
-  expect(connect.session.status).toBe(204)
   await runScheduled()
-  return { planningCenter, services, emails, organizationId, churchId: pcoChurchId(organizationId) }
+  return { planningCenter, services, emails, organizationId, churchId }
 }
 
 function post(path: string, body: unknown): RequestInit & { path: string } {

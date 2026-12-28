@@ -1,9 +1,7 @@
 import { env } from 'cloudflare:workers'
-import type { ChannelList, Member, Role, SignInSession } from '@phon/api-types'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { syncChurch } from '../src/roster-sync.ts'
 import {
-  acceptSocket,
   asMember,
   historyStatus,
   json,
@@ -22,21 +20,28 @@ import {
 import { fetchDeployed, runScheduled } from './support/deployed.ts'
 import {
   asSession,
-  connectChurch,
-  connectSyncAccount,
-  pcoChurchId,
+  assignRole,
+  CHURCH_WIDE_POSTING,
+  channelsOf,
+  churchWideOf,
+  connectAs,
+  connectedOrganization,
+  meWith,
+  openSessionSocket,
+  sendWith,
   signIn,
+  signInAs,
 } from './support/flows.ts'
 import { type FakeGroupType, fakeGroups } from './support/groups.ts'
+import { loggedWhile } from './support/logged.ts'
 import { network } from './support/network.ts'
 import { birthdateFor } from './support/people.ts'
 import {
-  fakePlanningCenter,
+  type fakePlanningCenter,
   fastForwardSecondWaits,
-  newOrganizationId,
   PLANNING_CENTER,
 } from './support/planning-center.ts'
-import { type FakeTeam, fakeServices } from './support/services.ts'
+import type { FakeTeam } from './support/services.ts'
 
 const ana = { id: 'ana', name: 'Ana Ortiz' }
 const bo = { id: 'bo', name: 'Bo Lindqvist' }
@@ -101,29 +106,11 @@ const EMPTY_TYPE: FakeGroupType = {
  * Worship, as the church's admin.
  */
 async function groupChurch(groupTypes: FakeGroupType[] = GROUP_TYPES, teams: FakeTeam[] = TEAMS) {
-  const planningCenter = fakePlanningCenter()
-  const organizationId = newOrganizationId()
-  const services = fakeServices(planningCenter, { syncPersonId: 'sync', teams })
+  const church = await connectedOrganization({ teams })
+  const { planningCenter, organizationId } = church
   const groups = fakeGroups(planningCenter, { syncPersonId: 'sync', groupTypes })
-  const sync = await connectSyncAccount(planningCenter, {
-    organizationId,
-    personId: 'sync',
-    administrator: true,
-  })
-  expect(sync.session.status).toBe(204)
-  const admin = await connectChurch(planningCenter, {
-    organizationId,
-    personId: 'ana',
-    administrator: true,
-  })
-  expect(admin.session.status).toBe(200)
-  return {
-    planningCenter,
-    services,
-    groups,
-    organizationId,
-    churchId: pcoChurchId(organizationId),
-  }
+  await connectAs(planningCenter, organizationId, 'ana')
+  return { ...church, groups }
 }
 
 /** Sets a Group type's sync as the caller, through `PUT /group-types/:groupTypeId/sync`. */
@@ -263,9 +250,7 @@ describe('small group sync', () => {
       expect(await socketStatus(churchId, 'cy', channelId), channelId).toBe(404)
     }
     expect(await historyStatus(churchId, 'cy', 'group-301')).toBe(200)
-    const signedIn = await signIn(planningCenter, { organizationId, personId: 'cy' })
-    expect(signedIn.session.status).toBe(200)
-    const { token } = JSON.parse(signedIn.sessionBody) as SignInSession
+    const token = await signInAs(planningCenter, organizationId, 'cy')
     expect((await asSession(token, '/me')).status).toBe(200)
 
     // Bo serves on Worship and is in the same Group: he lists both kinds.
@@ -565,15 +550,7 @@ describe('a sync that finds no one in any synced Group', () => {
 
   /** Runs a sync tick with `console.error` quiet, and answers the lines that say it held back. */
   async function heldLines(): Promise<string[]> {
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
-    try {
-      await runScheduled()
-      return logged.mock.calls
-        .map((call) => call.map(String).join(' '))
-        .filter((line) => line.includes('held back'))
-    } finally {
-      logged.mockRestore()
-    }
+    return (await loggedWhile(runScheduled)).filter((line) => line.includes('held back'))
   }
 
   it.each([
@@ -586,8 +563,7 @@ describe('a sync that finds no one in any synced Group', () => {
     await runScheduled()
     await enable(churchId, '21')
     await runScheduled()
-    const run = await signIn(planningCenter, { organizationId, personId: 'cy' })
-    const { token } = JSON.parse(run.sessionBody) as SignInSession
+    const token = await signInAs(planningCenter, organizationId, 'cy')
     const socket = await openSocket(churchId, 'cy', 'group-301')
 
     emptyRead(path)
@@ -708,8 +684,7 @@ describe('a sync that finds no one in any synced Group', () => {
     ],
   ])('holds one Group type and lets go of the other: %s', async (_name, end) => {
     const { planningCenter, organizationId, churchId } = await twoTypes()
-    const run = await signIn(planningCenter, { organizationId, personId: 'cy' })
-    const { token } = JSON.parse(run.sessionBody) as SignInSession
+    const token = await signInAs(planningCenter, organizationId, 'cy')
     const bosSocket = await openSocket(churchId, 'bo', 'group-311')
 
     await end(churchId, planningCenter)
@@ -749,50 +724,6 @@ function failGroupTypesRead(): void {
   )
 }
 
-/** The church-wide channels, each as a person who may post in all four lists it as a member. */
-const CHURCH_WIDE_POSTING = [
-  {
-    id: 'announcements',
-    name: 'announcements',
-    kind: 'announcements',
-    canPost: true,
-    unread: false,
-    mentions: 0,
-    lastMessage: null,
-    alertLevel: 'every-message',
-  },
-  {
-    id: 'general',
-    name: 'general',
-    kind: 'open',
-    canPost: true,
-    unread: false,
-    mentions: 0,
-    lastMessage: null,
-    alertLevel: 'mentions',
-  },
-  {
-    id: 'off-topic',
-    name: 'off-topic',
-    kind: 'open',
-    canPost: true,
-    unread: false,
-    mentions: 0,
-    lastMessage: null,
-    alertLevel: 'mentions',
-  },
-  {
-    id: 'prayer-requests',
-    name: 'prayer-requests',
-    kind: 'open',
-    canPost: true,
-    unread: false,
-    mentions: 0,
-    lastMessage: null,
-    alertLevel: 'mentions',
-  },
-]
-
 /**
  * A Group church synced with Small Groups on, so Cy, Dee, Eli and Kit are in Tuesday Night only,
  * and a sign-in through the deployed entry, as a session token, for Ana and for `personId`.
@@ -802,35 +733,8 @@ async function syncedGroupChurchWith(personId: string) {
   await runScheduled()
   await enable(church.churchId, '21')
   await runScheduled()
-  const sessionOf = async (id: string) => {
-    const run = await signIn(church.planningCenter, {
-      organizationId: church.organizationId,
-      personId: id,
-    })
-    expect(run.session.status, id).toBe(200)
-    return (JSON.parse(run.sessionBody) as SignInSession).token
-  }
+  const sessionOf = (id: string) => signInAs(church.planningCenter, church.organizationId, id)
   return { ...church, anaToken: await sessionOf('ana'), token: await sessionOf(personId) }
-}
-
-/** Sets a person's role with an admin's session, through the deployed entry. */
-async function assignRole(adminToken: string, personId: string, role: Role) {
-  const response = await asSession(adminToken, `/people/${personId}/role`, json('PUT', { role }))
-  expect(response.status).toBe(204)
-}
-
-/** Every channel a person lists with a session. */
-async function channelsOf(token: string): Promise<ChannelList['channels']> {
-  const response = await asSession(token, '/channels')
-  expect(response.status).toBe(200)
-  return ((await response.json()) as ChannelList).channels
-}
-
-/** The church-wide channels a person lists with a session: the `open` and `announcements` kinds. */
-async function churchWideOf(token: string) {
-  return (await channelsOf(token)).filter(
-    (channel) => channel.kind === 'open' || channel.kind === 'announcements',
-  )
 }
 
 /** The status of a person's request for a channel's history, with a session. */
@@ -846,32 +750,6 @@ async function sessionSocketStatus(token: string, channelId: string) {
   response.webSocket?.accept()
   response.webSocket?.close(1000, 'test done')
   return response.status
-}
-
-/** Opens a channel's WebSocket with a session, through the deployed entry. */
-async function sessionSocket(token: string, channelId: string) {
-  const response = await asSession(token, `/channels/${channelId}/socket`, {
-    headers: { upgrade: 'websocket' },
-  })
-  return acceptSocket(response, channelId)
-}
-
-/** Sends one message with a session on a fresh socket, and answers the first frame back. */
-async function sendWith(token: string, channelId: string, body: string) {
-  const socket = await sessionSocket(token, channelId)
-  try {
-    socket.send({ type: 'send', body })
-    return await socket.nextFrame()
-  } finally {
-    socket.close()
-  }
-}
-
-/** A person's own `/me` with a session. */
-async function meWith(token: string): Promise<Member> {
-  const response = await asSession(token, '/me')
-  expect(response.status).toBe(200)
-  return response.json()
 }
 
 const TUESDAY_NIGHT = {
@@ -934,7 +812,7 @@ describe('small group sync and the people who hold a role', () => {
     const { anaToken, token: cyToken } = await syncedGroupChurchWith('cy')
     await assignRole(anaToken, 'cy', 'admin')
     await runScheduled()
-    const cysSocket = await sessionSocket(cyToken, 'general')
+    const cysSocket = await openSessionSocket(cyToken, 'general')
 
     await assignRole(anaToken, 'cy', 'member')
     await runScheduled()

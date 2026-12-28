@@ -13,15 +13,11 @@ import {
   setRole,
 } from './support/church.ts'
 import { runScheduled } from './support/deployed.ts'
-import { connectSyncAccount, pcoChurchId, signIn } from './support/flows.ts'
+import { connectedOrganization, signIn } from './support/flows.ts'
 import { network } from './support/network.ts'
 import { birthdateFor, fakePeople } from './support/people.ts'
-import {
-  fakePlanningCenter,
-  newOrganizationId,
-  PLANNING_CENTER,
-} from './support/planning-center.ts'
-import { type FakeTeam, fakeServices } from './support/services.ts'
+import { PLANNING_CENTER } from './support/planning-center.ts'
+import type { FakeTeam } from './support/services.ts'
 
 const ada = { id: 'ada', name: 'Ada Brandt', birthdate: birthdateFor(30) }
 const tess = { id: 'tess', name: 'Tess Okafor', birthdate: birthdateFor(15) }
@@ -48,22 +44,13 @@ function teams(): FakeTeam[] {
  * through the test seed under the same church ID, before the first sync.
  */
 async function connectedChurch(churchTeams: FakeTeam[] = teams()) {
-  const planningCenter = fakePlanningCenter()
-  const organizationId = newOrganizationId()
-  const services = fakeServices(planningCenter, { syncPersonId: 'sync', teams: churchTeams })
-  const connect = await connectSyncAccount(planningCenter, {
-    organizationId,
-    personId: 'sync',
-    administrator: true,
-  })
-  expect(connect.session.status).toBe(204)
-  const churchId = pcoChurchId(organizationId)
+  const church = await connectedOrganization({ teams: churchTeams })
   await seedChurch({
-    churchId,
+    churchId: church.churchId,
     people: [{ personId: 'ada', name: 'Ada Brandt', role: 'admin' }],
     channels: [],
   })
-  return { planningCenter, services, organizationId, churchId }
+  return church
 }
 
 /** A request with no identity at all. */

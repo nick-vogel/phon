@@ -15,9 +15,7 @@ import {
   summaryOf,
 } from './support/church.ts'
 import { runScheduled } from './support/deployed.ts'
-import { asSession, connectSyncAccount, pcoChurchId, signInAs } from './support/flows.ts'
-import { fakePlanningCenter, newOrganizationId } from './support/planning-center.ts'
-import { fakeServices } from './support/services.ts'
+import { asSession, connectedOrganization, signInAs } from './support/flows.ts'
 
 const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
 const ben = { personId: 'ben', name: 'Ben Okafor' }
@@ -298,10 +296,7 @@ describe('a refused marker', () => {
 
 describe('a marker across sessions', () => {
   it("is the person's, not the session's: a read through one session shows read through another", async () => {
-    const planningCenter = fakePlanningCenter()
-    const organizationId = newOrganizationId()
-    fakeServices(planningCenter, {
-      syncPersonId: 'sync',
+    const { planningCenter, organizationId, churchId } = await connectedOrganization({
       teams: [
         {
           id: '21',
@@ -315,14 +310,7 @@ describe('a marker across sessions', () => {
         },
       ],
     })
-    const connect = await connectSyncAccount(planningCenter, {
-      organizationId,
-      personId: 'sync',
-      administrator: true,
-    })
-    expect(connect.session.status).toBe(204)
     await runScheduled()
-    const churchId = pcoChurchId(organizationId)
     const phone = await signInAs(planningCenter, organizationId, 'ada')
     const tablet = await signInAs(planningCenter, organizationId, 'ada')
     const message = await postMessage(churchId, 'ben', 'team-21', 'Set list is up')

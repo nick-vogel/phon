@@ -11,10 +11,9 @@ import {
 } from './support/church.ts'
 import { runScheduled } from './support/deployed.ts'
 import { tokenOf } from './support/expo-push.ts'
-import { connectChurch, connectSyncAccount, pcoChurchId } from './support/flows.ts'
+import { connectAs, connectedOrganization } from './support/flows.ts'
 import { birthdateFor } from './support/people.ts'
-import { fakePlanningCenter, newOrganizationId } from './support/planning-center.ts'
-import { type FakeTeam, fakeServices } from './support/services.ts'
+import type { FakeTeam } from './support/services.ts'
 
 /**
  * A team or team leads channel opens to its members only while at least three people belong to it,
@@ -36,26 +35,12 @@ const kid = { id: 'kid', name: 'Kid Rowe', birthdate: birthdateFor(11) }
  * with none on file counts as a minor, and oversight never widens a minor.
  */
 async function church(teams: FakeTeam[]) {
-  const planningCenter = fakePlanningCenter()
-  const organizationId = newOrganizationId()
-  const services = fakeServices(planningCenter, {
-    syncPersonId: 'sync',
+  const { planningCenter, services, organizationId, churchId } = await connectedOrganization({
     teams: [{ id: '30', name: 'Office', members: [ana], leaders: [] }, ...teams],
   })
-  const sync = await connectSyncAccount(planningCenter, {
-    organizationId,
-    personId: 'sync',
-    administrator: true,
-  })
-  expect(sync.session.status).toBe(204)
-  const admin = await connectChurch(planningCenter, {
-    organizationId,
-    personId: 'ana',
-    administrator: true,
-  })
-  expect(admin.session.status).toBe(200)
+  await connectAs(planningCenter, organizationId, 'ana')
   await runScheduled()
-  return { services, churchId: pcoChurchId(organizationId) }
+  return { services, churchId }
 }
 
 async function listedIds(churchId: string, personId: string): Promise<string[]> {

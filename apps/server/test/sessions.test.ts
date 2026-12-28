@@ -19,7 +19,7 @@ import { fetchDeployed, runScheduled } from './support/deployed.ts'
 import { fakeExpoPush, tokenOf } from './support/expo-push.ts'
 import {
   asSession,
-  connectSyncAccount,
+  connectedOrganization,
   openSessionSocket,
   pcoChurchId,
   signInAs,
@@ -27,7 +27,6 @@ import {
 import { codeIn, fetchWith, recordingMailer, refusingMailer } from './support/mailer.ts'
 import { fakeEmails } from './support/people.ts'
 import { fakePlanningCenter, newOrganizationId } from './support/planning-center.ts'
-import { fakeServices } from './support/services.ts'
 
 const DAY = 24 * 60 * 60 * 1000
 /** A session's lifetime, written out here rather than taken from the code under test. */
@@ -38,10 +37,7 @@ const LIFETIME = 90 * DAY
  * roster sync tick reaches it. The People emails list is empty until the test holds an address.
  */
 async function syncedChurch() {
-  const planningCenter = fakePlanningCenter()
-  const organizationId = newOrganizationId()
-  fakeServices(planningCenter, {
-    syncPersonId: 'sync',
+  const { planningCenter, organizationId, churchId } = await connectedOrganization({
     teams: [
       {
         id: '21',
@@ -55,14 +51,8 @@ async function syncedChurch() {
     ],
   })
   const emails = fakeEmails(planningCenter, { syncPersonId: 'sync' })
-  const connect = await connectSyncAccount(planningCenter, {
-    organizationId,
-    personId: 'sync',
-    administrator: true,
-  })
-  expect(connect.session.status).toBe(204)
   await runScheduled()
-  return { planningCenter, emails, organizationId, churchId: pcoChurchId(organizationId) }
+  return { planningCenter, emails, organizationId, churchId }
 }
 
 /** Signs a person in with a code sent to an address only they have, and answers the token. */
