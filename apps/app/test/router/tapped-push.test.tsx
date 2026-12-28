@@ -4,6 +4,7 @@ import { act, fireEvent, screen, waitFor } from 'expo-router/testing-library'
 import { clearSession, saveSession } from '../../src/api/session'
 import { member, message } from '../fixtures'
 import { installChannelSocket } from './channel-socket'
+import { layOutChat } from './chat-layout'
 import { answerServer, holdServer, pushWaits, storeOpenedPush, tapPush } from './fakes'
 import { CHANNELS, signIn } from './signed-in'
 import { startApp } from './start-app'
@@ -80,6 +81,44 @@ test('a tap that was opened is not opened again when the phone hands it over aga
   await tapPush(MESSAGE_PUSH, 'opened-now')
   await waitFor(() => expect(pushWaits()).toBe(false))
   expect(app.getPathname()).toBe('/')
+})
+
+// A sheet is a window of its own, which on an iPhone stays over whatever opens behind it.
+test.each([
+  ['the reports', REPORT_PUSH, '/reports'],
+  [
+    'another message of the channel',
+    { channelId: 'channel-1', messageId: 'message-2' },
+    '/channels/channel-1',
+  ],
+])('a tap that opens %s closes the sheets of the channel on screen', async (_what, push, path) => {
+  answerServer('GET', '/me', {
+    status: 200,
+    body: { ...ME, flags: { release_push_taps: true, ops_gif_search: true } },
+  })
+  const messages = [message({ reactions: [{ emoji: '👍', personIds: ['person-2'] }] })]
+  answerServer('GET', '/channels/channel-1/messages', {
+    status: 200,
+    body: { messages, authors: [] },
+  })
+  const app = await startApp()
+  await settle()
+  await tapPush(MESSAGE_PUSH)
+  await shows(app, '/channels/channel-1')
+  await layOutChat()
+  await fireEvent(screen.getByRole('button', { name: '👍, 1 person' }), 'longPress')
+  await screen.findByLabelText('Who reacted')
+  await fireEvent.press(screen.getByRole('button', { name: 'Add a GIF' }))
+  await screen.findByPlaceholderText('Search KLIPY')
+
+  await tapPush(push)
+  await waitFor(() => expect(pushWaits()).toBe(false))
+  await shows(app, path)
+
+  // A plain query finds nothing on a screen another one covers.
+  const covered = { includeHiddenElements: true }
+  expect(screen.queryByLabelText('Who reacted', covered)).toBeNull()
+  expect(screen.queryByPlaceholderText('Search KLIPY', covered)).toBeNull()
 })
 
 test('someone made a moderator while the app runs opens the reports', async () => {

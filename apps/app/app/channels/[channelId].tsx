@@ -492,10 +492,18 @@ export default function ChannelScreen() {
     openAt.current = null
     chat.current?.scrollToMessage(target, { animated: false, isHighlighted: true })
   }, [])
+  // On an iPhone a sheet stays over whatever opens behind it, so a tap that leads to another screen,
+  // or to another message here, closes the ones this channel has open.
+  const closeSheets = useCallback(() => {
+    setChoosingGif(false)
+    setReactorsOf(null)
+  }, [])
+  useFocusEffect(useCallback(() => closeSheets, [closeSheets]))
   useEffect(() => {
+    if (messageId !== undefined) closeSheets()
     openAt.current = messageId ?? null
     openAtMessage()
-  }, [messageId, openAtMessage])
+  }, [messageId, openAtMessage, closeSheets])
   useEffect(() => {
     loadedIds.current = new Set(messages.map(({ id }) => id))
     openAtMessage()
