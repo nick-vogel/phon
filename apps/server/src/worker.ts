@@ -19,7 +19,7 @@ import type {
 import { refuseOutdatedApp } from './app-version.ts'
 import { approveBirthdate, enterBirthdate, type WriteRefusal } from './birthdates.ts'
 import { refuseLimitedCaller } from './caller-limits.ts'
-import { channelObjectName, HOLDER_HEADERS, type PostRefusal } from './channel.ts'
+import { type Channel, channelObjectName, HOLDER_HEADERS, type PostRefusal } from './channel.ts'
 import type { NewChannel, PostFlags, Refusal } from './church-directory.ts'
 import { type ChurchListCache, churchListRoute } from './church-list.ts'
 import { connectRoute } from './connect.ts'
@@ -39,6 +39,7 @@ import {
 import type { Authenticate, Identity } from './identity.ts'
 import {
   acceptImage,
+  deleteImage,
   type ImageRefusal,
   imageKey,
   MAX_IMAGE_BYTES,
@@ -516,7 +517,8 @@ async function deleteMessage(
  * gate comes first, so a person who may not post here learns nothing from the upload: a channel
  * they may not open answers 404, and one they may only read 403. The image is checked, loses its
  * metadata, and is put in R2 under a key built from the caller's identity and the gated channel,
- * then posted the way a text message is.
+ * then posted the way a text message is. A post the channel refuses has its file deleted, and one
+ * that fails has it deleted once the channel says no message has the image or will.
  */
 async function postImage(
   request: Request,
@@ -562,17 +564,53 @@ async function postImage(
   }
 
   const imageId = crypto.randomUUID()
-  await storeImage(env.IMAGES, imageKey(identity.churchId, channelId, imageId), image)
-  const posted = await env.CHANNEL.getByName(
-    channelObjectName(identity.churchId, channelId),
-  ).postImage(
-    { ...identity, channelId },
-    caption,
-    { id: imageId, contentType: image.contentType },
-    flags,
-  )
-  if (posted.access !== 'granted') return postRefused(posted.access)
+  const key = imageKey(identity.churchId, channelId, imageId)
+  await storeImage(env.IMAGES, key, image)
+  const channelName = channelObjectName(identity.churchId, channelId)
+  let posted: Awaited<ReturnType<Channel['postImage']>>
+  try {
+    posted = await env.CHANNEL.getByName(channelName).postImage(
+      { ...identity, channelId },
+      caption,
+      { id: imageId, contentType: image.contentType },
+      flags,
+    )
+  } catch (error) {
+    if (await abandonImage(env, identity.churchId, channelId, imageId)) {
+      await deleteImage(env.IMAGES, key)
+    }
+    throw error
+  }
+  if (posted.access !== 'granted') {
+    await deleteImage(env.IMAGES, key)
+    return postRefused(posted.access)
+  }
   return Response.json({ message: posted.message } satisfies ImagePosted, { status: 201 })
+}
+
+/**
+ * Whether the file of an image whose post failed may be deleted. The call can fail after the
+ * message was stored, or while the channel is still at it, so only the channel can say. When it
+ * cannot answer, that is logged and the file stays: a leftover file harms no one, and a posted
+ * message without its image does.
+ */
+async function abandonImage(
+  env: Env,
+  churchId: string,
+  channelId: string,
+  imageId: string,
+): Promise<boolean> {
+  try {
+    // A stub of its own: one whose call failed may fail every later call.
+    const channel = env.CHANNEL.getByName(channelObjectName(churchId, channelId))
+    return await channel.abandonImage(churchId, channelId, imageId)
+  } catch (error) {
+    console.error(
+      `Asking ${channelId} of ${churchId} about image ${imageId} failed; its file stays`,
+      error,
+    )
+    return false
+  }
 }
 
 /**

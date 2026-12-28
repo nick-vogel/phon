@@ -119,6 +119,12 @@ export class Channel extends DurableObject<Env> {
    */
   private alerting: Promise<void> = Promise.resolve()
 
+  /**
+   * The images given up on (`abandonImage`), which no message may be stored with any more. Memory is
+   * enough: a post still running when this object stops, stops with it.
+   */
+  private readonly abandonedImages = new Set<string>()
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
     // The runtime answers each ping itself, so a sleeping channel is not woken for one.
@@ -1002,6 +1008,11 @@ export class Channel extends DurableObject<Env> {
       content.flags,
     )
     if (post.access !== 'granted') return { access: post.access }
+    // Nothing is awaited from here until the message is stored, so an image cannot be given up on
+    // in between.
+    if (content.image !== null && this.abandonedImages.delete(content.image.id)) {
+      throw new Error(`Image ${content.image.id} was given up on before it was posted`)
+    }
 
     const message: Message = {
       id: crypto.randomUUID(),
@@ -1075,6 +1086,17 @@ export class Channel extends DurableObject<Env> {
       )
       .toArray()[0]
     return row === undefined ? null : { contentType: row.image_type }
+  }
+
+  /**
+   * Gives up on an image whose post failed as the Worker sees it. Answers false when a message here
+   * has the image, deleted or not. Otherwise no message ever will, since a post of it that is still
+   * running is refused before it is stored, and the answer is true: its file may be deleted.
+   */
+  abandonImage(churchId: string, channelId: string, imageId: string): boolean {
+    if (this.image(churchId, channelId, imageId, { withDeleted: true }) !== null) return false
+    this.abandonedImages.add(imageId)
+    return true
   }
 
   /**
