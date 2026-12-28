@@ -499,6 +499,17 @@ export default function ChannelScreen() {
     setReactorsOf(null)
   }, [])
   useFocusEffect(useCallback(() => closeSheets, [closeSheets]))
+  // The message the person was led to before they left the screen. Coming back is a new opening of
+  // the channel, at its newest.
+  const [ledTo, setLedTo] = useState<string>()
+  useFocusEffect(
+    useCallback(
+      () => () => {
+        if (openAt.current === null) setLedTo(messageId)
+      },
+      [messageId],
+    ),
+  )
   useEffect(() => {
     if (messageId !== undefined) closeSheets()
     openAt.current = messageId ?? null
@@ -576,7 +587,8 @@ export default function ChannelScreen() {
   // The row of the message a tapped notification names. The library takes the messages newest first
   // and draws the newest last. The newest needs no row: the list opens there, and follows its end.
   const newerThanTarget = chatMessages.findIndex(({ _id }) => String(_id) === messageId)
-  const openAtRow = newerThanTarget > 0 ? chatMessages.length - 1 - newerThanTarget : null
+  const openAtRow =
+    newerThanTarget > 0 && messageId !== ledTo ? chatMessages.length - 1 - newerThanTarget : null
   // The list draws its first rows at that message, so the newer ones are never on screen, and never
   // marked read, on the way there. The viewability config's own `id` keeps these rows apart from the
   // chat library's pair (READ_MARKER_VIEWABILITY).
