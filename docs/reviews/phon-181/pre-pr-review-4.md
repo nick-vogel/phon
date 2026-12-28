@@ -35,7 +35,7 @@ Test runs used copies of the commits in a temporary folder, on Node 26.3.0. Lint
 
 ## Confirmed Issues
 
-### 1. After a failed under-18 entry, the app still says the dropped date waits for an admin: LOW
+### 1. After a failed under-18 entry, the app still says the dropped date waits for an admin — LOW
 
 - **Location:** `apps/app/app/birthdate.tsx:60-79` (the `catch` in `save`)
 - **Attribution:** introduced by `32dbe81`. The app's code did not change, but before that commit the request stayed after a failure, so the text was true. Review 3's brief and its closure note name this and leave it open.
