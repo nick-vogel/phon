@@ -160,15 +160,32 @@ export function forgetMe(): void {
  */
 export function getMe(): Promise<Member> {
   if (me === null) {
-    const loading = withinLimit(MEMBER_LIMIT_MS, async (signal, restart) =>
-      jsonInParts<Member>(await call('/me', { method: 'GET', signal }), signal, restart),
-    )
+    const loading = loadMe()
     me = loading
     loading.catch(() => {
       if (me === loading) me = null
     })
   }
   return me
+}
+
+/**
+ * The signed-in member as the server has them now. The answer replaces the kept one only once it
+ * is here, so a load that fails leaves `getMe()` as it was, and not after a sign-out or a
+ * `forgetMe()` in between.
+ */
+export async function readMeAgain(): Promise<Member> {
+  const kept = me
+  const loading = loadMe()
+  const member = await loading
+  if (kept !== null && me === kept) me = loading
+  return member
+}
+
+function loadMe(): Promise<Member> {
+  return withinLimit(MEMBER_LIMIT_MS, async (signal, restart) =>
+    jsonInParts<Member>(await call('/me', { method: 'GET', signal }), signal, restart),
+  )
 }
 
 /** The channels the server says the signed-in member may open, in the server's order. */

@@ -1,6 +1,7 @@
 import type { ChannelHistory } from '@phon/api-types'
 import { router } from 'expo-router'
 import { act, fireEvent, screen, waitFor } from 'expo-router/testing-library'
+import { channelsChanged } from '../../src/api/client'
 import { clearSession, saveSession } from '../../src/api/session'
 import { member, message } from '../fixtures'
 import { installChannelSocket } from './channel-socket'
@@ -183,6 +184,20 @@ test.each(['/me', '/channels'])('the app stays as it was when %s fails', async (
   await waitFor(() => expect(pushWaits()).toBe(false))
 
   expect(app.getPathname()).toBe('/settings')
+})
+
+test('a tap the server does not answer keeps what the app knows of the person', async () => {
+  answerServer('GET', '/me', { status: 200, body: { ...ME, canCreate: ['open'] } })
+  await startApp()
+  await screen.findByLabelText('New channel')
+  answerServer('GET', '/me', { status: 500 })
+
+  await tapPush(MESSAGE_PUSH)
+  await waitFor(() => expect(pushWaits()).toBe(false))
+  await act(async () => channelsChanged())
+  await settle()
+
+  expect(screen.getByLabelText('New channel')).toBeOnTheScreen()
 })
 
 test('an answer that comes too late moves no one', async () => {

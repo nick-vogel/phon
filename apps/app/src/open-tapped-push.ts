@@ -1,6 +1,6 @@
 import { router, usePathname } from 'expo-router'
 import { useEffect } from 'react'
-import { forgetMe, getChannels, getMe } from './api/client'
+import { getChannels, readMeAgain } from './api/client'
 import { PUSH_TAP_LIMIT_MS, withinLimit } from './api/time-limit'
 import { markPushOpened, wasPushOpened } from './opened-push'
 import { forgetTappedPush, useTappedPush } from './push'
@@ -47,8 +47,7 @@ async function destinationOf(data: unknown): Promise<PushDestination | null> {
   const subject = pushSubject(data)
   if (subject === null) return null
   // The answer kept since the app started may be older than the role or the flag the push came by.
-  forgetMe()
-  const me = await getMe()
+  const me = await readMeAgain()
   if (me.flags?.release_push_taps !== true) return null
   const channels = subject.kind === 'message' ? (await getChannels()).channels : []
   return pushDestination(subject, me, channels)
