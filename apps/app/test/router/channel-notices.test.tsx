@@ -277,6 +277,28 @@ test('phon#96: after a reconnect, a late member read leaves "could not be loaded
   expect(screen.queryByText(NOT_LOADED)).toBeNull()
 })
 
+test('phon#160: a member read that never answers says the channel could not be loaded, and is asked again only on Reconnect', async () => {
+  installChannelSocket()
+  await signIn()
+  const me = holdServer('GET', '/me')
+  await openChannel()
+  expect(me.count).toBe(1)
+  expect(screen.queryByText(NOT_LOADED)).toBeNull()
+
+  await elapse(10_000)
+  expect(screen.getByText(NOT_LOADED)).toBeOnTheScreen()
+  // The socket stays open meanwhile, its pings answered.
+  for (let second = 0; second < 60; second += 1) await elapse(1000)
+  expect(me.count).toBe(1)
+
+  await reconnect()
+  expect(me.count).toBe(2)
+  await me.answer(1, { status: 200, body: MEMBER })
+  await layOutChat()
+  expect(screen.queryByText(NOT_LOADED)).toBeNull()
+  expect(screen.getByText('Who is bringing the coffee?')).toBeOnTheScreen()
+})
+
 // phon#121: iOS does not speak an alert by itself. React Native's Jest preset mocks
 // `AccessibilityInfo`, so these see what the app hands the screen reader, in order; the spoken words
 // are for a phone.
