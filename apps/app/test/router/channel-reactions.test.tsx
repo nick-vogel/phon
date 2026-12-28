@@ -263,6 +263,11 @@ test('a long press on a reaction pill, or its screen-reader action, opens a shee
   })
   expect(screen.getByRole('button', { name: '❤️, 1 person' })).toBeTruthy()
   expect(screen.queryByLabelText('Who reacted')).toBeNull()
+
+  await fireEvent(screen.getByRole('button', { name: '❤️, 1 person' }), 'longPress')
+  expect(sheet()).toBeTruthy()
+  await socket.deliver({ type: 'removed', messageId: 'message-1' })
+  expect(screen.queryByLabelText('Who reacted')).toBeNull()
 })
 
 // phon#25: an admin's screen keeps a deleted message, marked, where a member's takes it out.

@@ -1,5 +1,6 @@
 import type { ClientFrame, ServerFrame } from '@phon/api-types'
 import { act } from 'expo-router/testing-library'
+import { NO_LONGER_A_MEMBER } from '../../src/channel-close'
 
 /**
  * The channel's WebSocket for a router test: `fakes.ts` leaves it to the test that reaches it, and
@@ -21,6 +22,8 @@ export interface ChannelSocketRecorder {
    * after it closes without connecting.
    */
   drop(): Promise<void>
+  /** The server closes the newest socket, since the person was taken out of the channel. */
+  evict(): Promise<void>
   /** The phone has its connection back: every socket the screen opens from now on opens. */
   restore(): void
   /** Every socket the screen opens from now on stays connecting until `accept`. */
@@ -143,6 +146,13 @@ export function installChannelSocket(): ChannelSocketRecorder {
       behaviour = 'opens'
       await act(async () => {
         socket.accepted()
+      })
+    },
+    async evict() {
+      const socket = open()
+      await act(async () => {
+        socket.readyState = FakeChannelSocket.CLOSED
+        socket.onclose?.({ code: NO_LONGER_A_MEMBER })
       })
     },
     restore() {
