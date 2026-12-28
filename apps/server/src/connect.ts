@@ -95,7 +95,7 @@ async function connect(request: Request, url: URL, env: Env): Promise<Response> 
  */
 async function organizationName(churchId: string, accessToken: string): Promise<string | null> {
   try {
-    return await readOrganizationName(accessToken, { retries: 0, pace: false })
+    return await readOrganizationName(accessToken, { waits: false })
   } catch (error) {
     console.error(`Reading ${churchId}'s name failed; the next roster sync tick reads it`, error)
     return null

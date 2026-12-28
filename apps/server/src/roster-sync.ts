@@ -7,6 +7,7 @@ import {
   isOrganizationAdministrator,
   PlanningCenterStatusError,
   personBirthdate,
+  personName,
   planningCenterGet,
   type Resource,
   readOrganizationName,
@@ -96,55 +97,22 @@ export async function syncChurch(
     await readAndApplyRoster(env, directory, churchId, options.named)
   } finally {
     // Before the closes, which take the sockets of the sessions it ends.
-    await pruneSessions(directory, churchId)
+    await sweep(churchId, 'expired sessions', () => directory.pruneSessions(churchId))
     await closeLostSockets(env, directory, churchId)
-    await pruneEmailSignIn(directory, churchId)
-    await pruneUnder13Birthdates(directory, churchId)
+    await sweep(churchId, 'email sign-in rows', () => directory.pruneEmailSignIn(churchId))
+    await sweep(churchId, 'birthdates under 13', () => directory.pruneUnder13Birthdates(churchId))
   }
 }
 
 /**
- * Deletes the church's sessions past their lifetime. A failed sweep is logged and never fails the
- * church's sync; the next tick tries again. Never throws.
+ * Runs one sweep of a church's directory. A failed one is logged and never fails the church's sync
+ * or the sweep after it; the next tick tries again. Never throws.
  */
-async function pruneSessions(directory: Directory, churchId: string): Promise<void> {
+async function sweep(churchId: string, rows: string, run: () => Promise<void>): Promise<void> {
   try {
-    await directory.pruneSessions(churchId)
+    await run()
   } catch (error) {
-    console.error(
-      `Sweeping ${churchId}'s expired sessions failed; the next tick tries again`,
-      error,
-    )
-  }
-}
-
-/**
- * Deletes the birthdates under 13 still on file for people who left the church. A failed sweep is
- * logged and never fails the church's sync; the next tick tries again. Never throws.
- */
-async function pruneUnder13Birthdates(directory: Directory, churchId: string): Promise<void> {
-  try {
-    await directory.pruneUnder13Birthdates(churchId)
-  } catch (error) {
-    console.error(
-      `Sweeping ${churchId}'s birthdates under 13 failed; the next tick tries again`,
-      error,
-    )
-  }
-}
-
-/**
- * Deletes the church's email sign-in codes, sends and name choices no one can use again. A failed
- * sweep is logged and never fails the church's sync; the next tick tries again. Never throws.
- */
-async function pruneEmailSignIn(directory: Directory, churchId: string): Promise<void> {
-  try {
-    await directory.pruneEmailSignIn(churchId)
-  } catch (error) {
-    console.error(
-      `Sweeping ${churchId}'s email sign-in rows failed; the next tick tries again`,
-      error,
-    )
+    console.error(`Sweeping ${churchId}'s ${rows} failed; the next tick tries again`, error)
   }
 }
 
@@ -592,13 +560,6 @@ function profileOf(person: Resource): PeopleProfile {
     avatar: photoOf(person, 'avatar'),
     child: person.attributes?.child === true,
   }
-}
-
-function personName(person: Resource): string {
-  const { full_name, first_name, last_name } = person.attributes ?? {}
-  if (typeof full_name === 'string' && full_name.trim() !== '') return full_name.trim()
-  const parts = [first_name, last_name].filter((part) => typeof part === 'string' && part !== '')
-  return parts.length > 0 ? parts.join(' ') : person.id
 }
 
 /**
