@@ -68,6 +68,15 @@ export function pushWaits(): boolean {
   return mockTappedPush.get() !== null
 }
 
+const mockPushListeners = new Set<() => void>()
+
+/** Has a push arrive while the app is open. */
+export async function receivePush(): Promise<void> {
+  await act(async () => {
+    for (const listener of mockPushListeners) listener()
+  })
+}
+
 jest.mock('../../src/push', () => ({
   keepRegisteredForPush: () => () => {},
   registeredPushToken: async () => null,
@@ -76,7 +85,10 @@ jest.mock('../../src/push', () => ({
     return useSyncExternalStore(mockTappedPush.subscribe, mockTappedPush.get)
   },
   forgetTappedPush: () => mockTappedPush.set(null),
-  subscribePushReceived: () => () => {},
+  subscribePushReceived: (listener: () => void) => {
+    mockPushListeners.add(listener)
+    return () => mockPushListeners.delete(listener)
+  },
   setAppBadgeCount: async () => false,
 }))
 
