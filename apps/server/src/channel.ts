@@ -501,17 +501,24 @@ export class Channel extends DurableObject<Env> {
 
   /**
    * Sends a live message, as it now stands, to every socket the church directory lets it reach as
-   * an update, its author's with its client ID. When the directory cannot answer it is logged and
-   * sent to no one: the change is stored, and the next history read shows it.
+   * an update, its author's with its client ID. One deleted while the directory answers is not sent:
+   * the delete tells every socket itself. When the directory cannot answer it is logged and sent to
+   * no one: the change is stored, and the next history read shows it.
    */
-  private async broadcastUpdate(row: MessageRow): Promise<void> {
+  private async broadcastUpdate({
+    church_id: churchId,
+    channel_id: channelId,
+    id,
+  }: MessageRow): Promise<void> {
     let reachable: () => Reader[]
     try {
-      reachable = await this.audience(row.church_id, row.channel_id)
+      reachable = await this.audience(churchId, channelId)
     } catch (error) {
-      console.error(`Sending an update in ${row.channel_id} of ${row.church_id} failed`, error)
+      console.error(`Sending an update in ${channelId} of ${churchId} failed`, error)
       return
     }
+    const row = this.liveRow(churchId, channelId, id)
+    if (row === null) return
     const message = this.asItStands(row)
     const authorsCopy = withClientId(message, row.client_id)
     for (const { socket, holder } of reachable()) {
@@ -749,7 +756,8 @@ export class Channel extends DurableObject<Env> {
    * who may open the channel as a member reacts, in announcements too, where only some may post. An
    * admin who reads it only by oversight may not: oversight is read only. The directory is asked on
    * every reaction, so a role change takes effect on the next one, and before the message is looked
-   * for, so a holder who lost the channel is not told whether it is there.
+   * for, so a holder who lost the channel is not told whether it is there. A message deleted while
+   * its set is about to go out has none sent: the delete sent it to the admins who still see it.
    */
   private async handleReaction(ws: WebSocket, frame: ReactionFrame): Promise<void> {
     const holder = ws.deserializeAttachment() as SocketHolder
@@ -824,6 +832,7 @@ export class Channel extends DurableObject<Env> {
       console.error(`Sending a reaction in ${holder.channelId} of ${holder.churchId} failed`, error)
       return
     }
+    if (this.liveRow(holder.churchId, holder.channelId, frame.messageId) === null) return
     const reactions = this.reactionsByMessage(
       holder.churchId,
       holder.channelId,
@@ -890,8 +899,7 @@ export class Channel extends DurableObject<Env> {
           : { type: 'error', reason, clientId: frame.clientId },
       )
     if (frame.clientId !== null) {
-      const sent = this.sentBefore(holder, frame.clientId)
-      if (sent !== null) {
+      if (this.sentBefore(holder, frame.clientId) !== null) {
         // The stored copy carries its pins and reactions since, so it goes only to a socket that
         // may still read the channel, as every other frame does.
         let reachable: () => Reader[]
@@ -903,6 +911,9 @@ export class Channel extends DurableObject<Env> {
           return
         }
         if (!reachable().some((reader) => reader.socket === ws)) return
+        // Read after the wait, since it may have been deleted during it. The row itself is kept.
+        const sent = this.sentBefore(holder, frame.clientId)
+        if (sent === null) return
         send(
           ws,
           sent.deleted_at === null
@@ -1102,11 +1113,12 @@ export class Channel extends DurableObject<Env> {
   /**
    * Sends the pushes the church directory's alert decision answers for one stored message. A
    * message deleted or removed before its pushes leave, while it waits in the queue or while the
-   * directory answers, is not pushed. One deleted while it waits is not handed to the directory
-   * either.
+   * directory or the registry answers, is not pushed. One deleted while it waits is not handed to
+   * the directory either.
    */
   private async alert(message: Message): Promise<void> {
-    if (this.liveRow(message.churchId, message.channelId, message.id) === null) return
+    const live = () => this.liveRow(message.churchId, message.channelId, message.id) !== null
+    if (!live()) return
     const targets = await this.env.CHURCH_DIRECTORY.getByName(message.churchId).alertTargets(
       message.churchId,
       message.channelId,
@@ -1117,9 +1129,12 @@ export class Channel extends DurableObject<Env> {
         urgent: message.urgent === true,
       },
     )
-    if (targets.pushes.length === 0) return
-    if (this.liveRow(message.churchId, message.channelId, message.id) === null) return
-    await sendPushes(this.env, message.churchId, pushMessages(message, targets, targets.pushes))
+    await sendPushes(
+      this.env,
+      message.churchId,
+      pushMessages(message, targets, targets.pushes),
+      live,
+    )
   }
 }
 

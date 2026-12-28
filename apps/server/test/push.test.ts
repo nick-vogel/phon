@@ -8,6 +8,7 @@ import {
   envWithFailingClaim,
   envWithHeldClaim,
   envWithRegistry,
+  holdOwnedBy,
   passThrough,
   registerDeviceWith,
 } from './support/bindings.ts'
@@ -804,6 +805,24 @@ describe('a message deleted before its push leaves', () => {
 
     expect(await expo.pushesFor(mistake.id, { after: marker.id })).toEqual([])
     expect(await expo.pushesFor(first.id, { after: marker.id })).toHaveLength(2)
+  })
+
+  // phon#156
+  it('is not pushed when its author deletes it while the registry says whose devices to push to', async () => {
+    const expo = fakeExpoPush()
+    const { churchId } = await seedChurch({ people: [ana, ben, cy], channels: [staff] })
+    await registerAll(churchId, ['ben', 'cy'])
+    const held = await holdOwnedBy(churchId, 'staff')
+
+    const mistake = await postMessage(churchId, 'ana', 'staff', 'Sent by mistake')
+    await held.reached()
+    expect((await deleteMessage(churchId, 'ana', 'staff', mistake.id)).status).toBe(204)
+    held.open()
+    await alertsSent(churchId, 'staff')
+    await held.restore()
+    const marker = await postMessage(churchId, 'ana', 'staff', 'Marker')
+
+    expect(await expo.pushesFor(mistake.id, { after: marker.id })).toEqual([])
   })
 
   it('is not pushed when a moderator removes it while it waits in the queue', async () => {

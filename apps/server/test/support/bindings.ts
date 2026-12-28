@@ -96,43 +96,60 @@ export async function swapChannelEnv(
 }
 
 /**
- * Holds the first of a kind of call a channel object makes to its church directory until the test
- * opens it, and lets every later one through. `reached` resolves once that call is waiting. Both
- * sides poll: the call runs in the channel's context, and a test resumed from there could not touch
- * its own sockets.
+ * Holds the first call of one method of the stub given to `on` until the test opens it, and lets
+ * every later one through. `reached` resolves once that call is waiting. Both sides poll: the call
+ * runs in the calling object's context, and a test resumed from there could not touch its own
+ * sockets.
  */
-export async function holdDirectoryCall(
-  churchId: string,
-  channelId: string,
-  call: 'openersOf' | 'postAccess',
-) {
+function holdFirst(method: string) {
   let waiting = false
   let opened = false
   const until = async (done: () => boolean) => {
     const deadline = Date.now() + 4000
     while (!done()) {
-      if (Date.now() >= deadline) throw new Error(`The held ${call} call waited too long`)
+      if (Date.now() >= deadline) throw new Error(`The held ${method} call waited too long`)
       await new Promise((resolve) => setTimeout(resolve, 5))
     }
   }
-  const restore = await swapChannelEnv(churchId, channelId, (real) => {
-    const directory = real.CHURCH_DIRECTORY.getByName(churchId)
-    const held = async (...args: never[]) => {
-      if (!waiting) {
-        waiting = true
-        await until(() => opened)
-      }
-      return Reflect.apply(Reflect.get(directory, call), directory, args) as Promise<unknown>
-    }
-    return envWithDirectory(churchId, passThrough(directory, { [call]: held }), real)
-  })
   return {
+    /** The stub with that call held. A stub works only in the object that made it. */
+    on: (real: object) =>
+      passThrough(real, {
+        [method]: async (...args: never[]) => {
+          if (!waiting) {
+            waiting = true
+            await until(() => opened)
+          }
+          return Reflect.apply(Reflect.get(real, method), real, args) as Promise<unknown>
+        },
+      }),
     reached: () => until(() => waiting),
     open: () => {
       opened = true
     },
-    restore,
   }
+}
+
+/** Holds the first of a kind of call a channel object makes to its church directory. */
+export async function holdDirectoryCall(
+  churchId: string,
+  channelId: string,
+  method: 'openersOf' | 'postAccess',
+) {
+  const held = holdFirst(method)
+  const restore = await swapChannelEnv(churchId, channelId, (real) =>
+    envWithDirectory(churchId, held.on(real.CHURCH_DIRECTORY.getByName(churchId)), real),
+  )
+  return { ...held, restore }
+}
+
+/** Holds the first `ownedBy` a channel object asks the registry, before it sends pushes. */
+export async function holdOwnedBy(churchId: string, channelId: string) {
+  const held = holdFirst('ownedBy')
+  const restore = await swapChannelEnv(churchId, channelId, (real) =>
+    envWithRegistry(held.on(real.CHURCH_REGISTRY.getByName(REGISTRY_NAME)), real),
+  )
+  return { ...held, restore }
 }
 
 /** The Worker's bindings, or the given ones, with the registry answered by the given stub. */

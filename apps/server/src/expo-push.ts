@@ -196,12 +196,15 @@ export function newAdminPushes(
 /**
  * Sends a church's pushes to Expo, only to the devices the registry lists for that church: a row a
  * church still holds for a device that moved on reaches no one. When the registry cannot answer,
- * nothing is sent and the failure is logged, which keeps message text in its church.
+ * nothing is sent and the failure is logged, which keeps message text in its church. `stillDue` is
+ * asked once the registry has answered, and nothing is sent when it says no, as for a message
+ * deleted by then.
  */
 export async function sendPushes(
   env: Env,
   churchId: string,
   messages: ExpoPushMessage<object>[],
+  stillDue: () => boolean = () => true,
 ): Promise<void> {
   if (messages.length === 0) return
   let owned: Set<string>
@@ -212,6 +215,7 @@ export async function sendPushes(
     console.error(`Reading ${churchId}'s devices from the registry failed; no push sent`, error)
     return
   }
+  if (!stillDue()) return
   await sendToExpo(
     churchId,
     messages.filter((message) => owned.has(message.to)),
