@@ -223,3 +223,16 @@ export function SectionFooter({ text, tone = 'note', live = false }: SectionFoot
 
 - **Merge blocker (1 MEDIUM):** Finding 1 (`apps/app/app/index.tsx` — obscured `ChannelList` announcing a failed pull over an active channel or Settings screen).
 - **Follow-ups (3 LOW):** Findings 2, 3, and 4 (`apps/app/src/use-announced.ts` — single-slot `leaving` overwrite, synchronous follow-up commit suppression, and empty-string announcement), which share a single small fix in `use-announced.ts`.
+
+## Remediation — 2026-12-27
+
+| Finding       | Commit                                                  | Proof                                                                                                                                                | Comments added | Verify verdict                         |
+| ------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- | -------------------------------------- |
+| 1 (MEDIUM)    | `43ec499` a failed pull was spoken over the next screen | red→green: `pnpm --filter @phon/app exec jest test/router/slow-network.test.tsx`, and both tests of `repro/channel-list-obscured-pull.test.tsx` pass | 1              | proved by execution                    |
+| 2, 3, 4 (LOW) | not fixed                                               |                                                                                                                                                      |                | deferred: no screen reaches them today |
+
+One behaviour changes with finding 1, as its brief intends: when a member pulls, opens a channel and comes back, a failure of the load that starts on the way back shows no line. The list they had stays.
+
+## Approach decisions
+
+- A pull on the channel list stops waiting when the list loses focus, in the cleanup of the `useFocusEffect` that also ends its push subscription. The announcement itself is not tied to focus, since a line already on the screen would then be spoken again on return.
