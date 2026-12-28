@@ -331,3 +331,19 @@ New test: 1, `inQuietHours` in `pure.test.ts`, which can fail on every edge but 
 ## Verdict
 
 **Ready once findings 1, 2 and 3 are fixed.** They are test edits in three files, and all three fixes were run. Findings 4 to 7 are LOW and can follow, but 4 is one line and 5 is an acceptance criterion of #163, so both fit the same pass. There are no CRITICAL or HIGH findings, and the server's source is untouched.
+
+## Remediation
+
+| Finding | State | Commit    | Proof                                                                         |
+| ------- | ----- | --------- | ----------------------------------------------------------------------------- |
+| 1       | Fixed | `8917f95` | With the patch the nonce row fails: expected 'admin' to be 403                |
+| 2       | Fixed | `ac2dc4f` | With the patch the "removes" row fails: 'Staff only' where it expects nothing |
+| 3       | Fixed | `e45b402` | With the patch all six rows fail: `/auth/connect/start` answers 302           |
+| 4       | Fixed | `14d24a6` | With the patch the table fails at 07:15                                       |
+| 5       | Fixed |           | The body of pull request #178 has the table                                   |
+| 6       | Fixed | `cebb660` | Two names only                                                                |
+| 7       | Fixed | `225cf65` | Two comments only                                                             |
+
+The patch was run at `225cf65`: 9 of 110 Vitest tests and 1 of 10 Node tests failed, as the review said. It is deleted with this table, since its checks are in the suite now. `git show 225cf65:docs/reviews/phon-163/repro/server-test-gaps.patch` still has it.
+
+On `b2e551d`, with `main` merged in (pull request #177), on Node 24: lint and type check pass, and 971 Vitest and 29 Node server tests pass.
