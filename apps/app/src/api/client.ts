@@ -32,10 +32,17 @@ import type {
 import { fetch as expoFetch } from 'expo/fetch'
 import { File } from 'expo-file-system'
 import { noteUpdateRequired, serverFetch, serverHeaders } from './app-version'
+import { jsonInParts } from './body-parts'
 import { apiOrigin } from './config'
 import { imagePart } from './image-part'
 import { authorizationHeader, bearerToken, clearSession, subscribeSession } from './session'
-import { NOTICE_LIMIT_MS, withinLimit } from './time-limit'
+import {
+  MEMBER_LIMIT_MS,
+  NOTICE_LIMIT_MS,
+  PUSH_TOKEN_LIMIT_MS,
+  SIGN_OUT_LIMIT_MS,
+  withinLimit,
+} from './time-limit'
 
 /**
  * What went wrong with a server call, as the server said it. The app shows it and decides nothing
@@ -146,10 +153,16 @@ export function forgetMe(): void {
   me = null
 }
 
-/** The signed-in member, loaded once and kept for the session. A failed load is not kept. */
+/**
+ * The signed-in member, loaded once and kept for the session. Everyone who asks while it loads
+ * waits for the same request, so it fails once nothing has arrived for `MEMBER_LIMIT_MS`: an answer
+ * that is still coming in is not cut off. A failed load is not kept: the next call asks again.
+ */
 export function getMe(): Promise<Member> {
   if (me === null) {
-    const loading = get<Member>('/me')
+    const loading = withinLimit(MEMBER_LIMIT_MS, async (signal, restart) =>
+      jsonInParts<Member>(await call('/me', { method: 'GET', signal }), signal, restart),
+    )
     me = loading
     loading.catch(() => {
       if (me === loading) me = null
@@ -462,23 +475,33 @@ export function getPeopleWithoutBirthdate(): Promise<PeopleWithoutBirthdate> {
  * was reached at all, so a phone offline still signs out here. A session the server never heard
  * from ends at its lifetime, or when an admin ends it, and its phone's alerts end with it once the
  * person holds no other session.
+ *
+ * `readDeviceToken` reads the push token. A read that fails, or takes longer than
+ * `PUSH_TOKEN_LIMIT_MS`, counts as no token. The read and the request together end within
+ * `SIGN_OUT_LIMIT_MS`. Both are for the session held when this was called, so one that starts
+ * meanwhile stays.
  */
-export async function signOut(deviceToken: string | null): Promise<void> {
+export async function signOut(readDeviceToken: () => Promise<string | null>): Promise<void> {
   const token = bearerToken()
   if (token === null) return
+  const authorization = authorizationHeader()
   try {
-    await serverFetch(`${apiOrigin()}/me/sign-out`, {
-      method: 'POST',
-      headers:
-        deviceToken === null
-          ? authorizationHeader()
-          : { ...authorizationHeader(), 'Content-Type': 'application/json' },
-      ...(deviceToken === null
-        ? {}
-        : { body: JSON.stringify({ deviceToken } satisfies SignOutRequest) }),
+    await withinLimit(SIGN_OUT_LIMIT_MS, async (signal) => {
+      const deviceToken = await withinLimit(PUSH_TOKEN_LIMIT_MS, readDeviceToken).catch(() => null)
+      await serverFetch(`${apiOrigin()}/me/sign-out`, {
+        method: 'POST',
+        headers:
+          deviceToken === null
+            ? authorization
+            : { ...authorization, 'Content-Type': 'application/json' },
+        ...(deviceToken === null
+          ? {}
+          : { body: JSON.stringify({ deviceToken } satisfies SignOutRequest) }),
+        signal,
+      })
     })
   } catch {
-    // The server could not be reached; this phone signs out all the same.
+    // The server could not be reached in time; this phone signs out all the same.
   }
   await clearSession(token)
 }

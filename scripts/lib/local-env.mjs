@@ -7,12 +7,8 @@
 // `.env` in a clone with no secrets repo. `scripts/with-env.mjs` delivers them to each
 // `pnpm` script. The standard is `~/.claude/docs/secrets.md`.
 //
-// PER-LANE NAMES. In Riverbed these are the names that differ per worktree (the
-// database, the mail port, the app origins), which the file must never hold.
-// This repo has none: `wrangler dev` keeps each worktree's Durable Object state
-// in that worktree's own `apps/server/.wrangler/`, so no value differs per lane.
-// So the list is empty. The mechanism stays, so a later per-lane name is added
-// here and nowhere else.
+// NO PER-LANE NAMES, unlike in the twins. `wrangler dev` keeps each worktree's Durable Object
+// state in that worktree's own `apps/server/.wrangler/`, so no value differs per worktree.
 //
 // `sops exec-env` puts the decrypted values AFTER the inherited environment, so a
 // name in the file wins over the same name in `.env` or the shell.
@@ -21,36 +17,28 @@
 // and of the wrapper's name check. It decides and formats; it never decrypts and
 // never prints a value.
 
-/** The names that differ per worktree, and so never go in the local env file. None in this repo. */
-export const PER_LANE_NAMES = Object.freeze([])
-
 const NAME_LINE = /^([A-Za-z_][A-Za-z0-9_]*)=/
 
-/** Every name `.env.example` sets on a line of its own. A commented name is skipped. */
-export function exampleNames(text) {
+/** The names the local env must deliver: each one `.env.example` sets on a line of its own. */
+export function expectedNames(exampleText) {
   const names = []
-  for (const line of text.split(/\r?\n/)) {
+  for (const line of exampleText.split(/\r?\n/)) {
     const match = NAME_LINE.exec(line)
     if (match && !names.includes(match[1])) names.push(match[1])
   }
   return names
 }
 
-/** The names the local env must deliver: `.env.example`'s, less the per-lane ones. */
-export function expectedNames(exampleText) {
-  return exampleNames(exampleText).filter((name) => !PER_LANE_NAMES.includes(name))
-}
-
 /**
  * The environment the decrypting child starts from: the caller's, with every
- * expected and per-lane name removed.
+ * expected name removed.
  *
  * Any of those names the child then sees can only have come from the file. That
  * is what makes the audit a statement about the FILE and not about the shell it
  * was run from.
  */
 export function scrubbedEnv({ env = process.env, expected }) {
-  const drop = new Set([...expected, ...PER_LANE_NAMES])
+  const drop = new Set(expected)
   return Object.fromEntries(Object.entries(env).filter(([name]) => !drop.has(name)))
 }
 
@@ -65,46 +53,30 @@ function isQuoted(value) {
  *
  * `missing`: expected names that did not arrive. An empty value counts as
  * present: a clone that has no KLIPY key can still run everything but GIF search.
- * `laneNames`: per-lane names that did arrive, which the file must never hold.
  * `quoted`: expected names whose whole value is wrapped in matching quotes. SOPS
  * gives quotes no special handling and dotenv stripped them, so a file made from
  * an old `.env` can change a value with nobody seeing it.
  */
 export function auditLocalEnv({ expected, env }) {
   const missing = expected.filter((name) => env[name] === undefined)
-  const laneNames = PER_LANE_NAMES.filter((name) => env[name] !== undefined)
   const quoted = expected.filter((name) => typeof env[name] === 'string' && isQuoted(env[name]))
   return {
-    ok: missing.length === 0 && laneNames.length === 0 && quoted.length === 0,
+    ok: missing.length === 0 && quoted.length === 0,
     expectedCount: expected.length,
     missing,
-    laneNames,
     quoted,
   }
 }
 
 /** The report, as text. Names only: no value ever reaches this function's output. */
 export function formatAudit(audit, source = 'the local env') {
-  const lines = []
   if (audit.ok) {
-    if (PER_LANE_NAMES.length === 0) {
-      lines.push(`PASS: ${source} delivers all ${audit.expectedCount} names from .env.example.`)
-    } else {
-      lines.push(`PASS: ${source} delivers all ${audit.expectedCount} names from .env.example`)
-      lines.push('      except the per-lane ones, and holds no per-lane name.')
-    }
-    return lines.join('\n')
+    return `PASS: ${source} delivers all ${audit.expectedCount} names from .env.example.`
   }
-  lines.push(`FAIL: ${source} is not the local environment this repo expects.`)
+  const lines = [`FAIL: ${source} is not the local environment this repo expects.`]
   if (audit.missing.length) {
     lines.push('  Missing, named in .env.example (an empty value is fine):')
     for (const name of audit.missing) lines.push(`    ${name}`)
-  }
-  if (audit.laneNames.length) {
-    lines.push(
-      '  Per-lane, and must not be in the file (each one beats the derived value in every lane):',
-    )
-    for (const name of audit.laneNames) lines.push(`    ${name}`)
   }
   if (audit.quoted.length) {
     lines.push('  Wrapped in quotes, which SOPS keeps as part of the value:')

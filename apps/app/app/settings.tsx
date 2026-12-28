@@ -3,15 +3,16 @@ import type { Member } from '@phon/api-types'
 import { useFocusEffect, useRouter } from 'expo-router'
 import { useCallback, useMemo, useState } from 'react'
 import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native'
-import { getMe, signOut } from '../src/api/client'
-import { registeredPushToken } from '../src/push'
+import { getMe } from '../src/api/client'
 import { settingsSections } from '../src/settings-sections'
+import { signOutOnThisPhone, useSigningOut } from '../src/sign-out'
 import { setAppearance, useAppearance } from '../src/theme/appearance'
 import { APPEARANCE_CHOICES, appearanceAt, appearanceIndex } from '../src/theme/appearance-choices'
 import { useTheme } from '../src/theme/use-theme'
 import { Avatar } from '../src/ui/avatar'
 import { ListRow } from '../src/ui/list-row'
 import { SectionHeader } from '../src/ui/section-header'
+import { useAnnounced } from '../src/use-announced'
 
 /**
  * Settings, pushed from the channel list's header: everything the drawer held but the channels.
@@ -20,7 +21,8 @@ import { SectionHeader } from '../src/ui/section-header'
  * no Admin row shows while it loads or when it fails. The Appearance group's control picks System,
  * Light or Dark; the device keeps the choice, and every open screen follows it at once. Once the
  * member loads, a header above the groups shows their avatar, their photo or their initials, and
- * their name; nothing shows there while it loads or when it fails.
+ * their name; nothing shows there while it loads or when it fails. Sign out shows a spinner and
+ * takes no tap while it runs.
  */
 /** The Settings header's avatar diameter, in points. */
 const HEADER_AVATAR_SIZE = 64
@@ -30,6 +32,8 @@ export default function Settings() {
   const { tokens, mode } = useTheme()
   const { choice } = useAppearance()
   const [me, setMe] = useState<Member | null>(null)
+  const signingOut = useSigningOut()
+  useAnnounced(signingOut ? 'Signing out' : null)
 
   useFocusEffect(
     useCallback(() => {
@@ -135,6 +139,7 @@ export default function Settings() {
                 key={row.label}
                 title={row.label}
                 destructive
+                busy={signingOut}
                 onPress={confirmSignOut}
                 {...edges}
               />
@@ -153,7 +158,7 @@ function confirmSignOut(): void {
     {
       text: 'Sign out',
       style: 'destructive',
-      onPress: () => void registeredPushToken().then(signOut),
+      onPress: () => void signOutOnThisPhone(),
     },
   ])
 }

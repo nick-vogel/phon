@@ -73,7 +73,8 @@ describe('the smoke check', () => {
   it('passes when /health names the commit and /churches answers a list', async () => {
     const origin = await worker([{ health: healthy, churches: listed }])
 
-    const result = await smokeCheck(origin)
+    // The release workflow's own arguments, so the defaults of the others are read too.
+    const result = await run(['--origin', origin, '--commit', SHA])
 
     expect(result.stderr).toBe('')
     expect(result.status).toBe(0)
