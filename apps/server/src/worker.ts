@@ -127,6 +127,11 @@ export function createWorker(deps: WorkerDeps): ExportedHandler<Env> {
       if (signIn !== null) return signIn
 
       const url = new URL(request.url)
+      // The one place a broken percent escape is answered, so no route below decodes one: it names
+      // nothing the church has.
+      if (!decodes(url.pathname)) {
+        return (await deps.authenticate(request, env)) === null ? signInFirst() : notFound()
+      }
       if (url.pathname === '/me') {
         const identity = await deps.authenticate(request, env)
         if (identity === null) return signInFirst()
@@ -465,6 +470,16 @@ export function createWorker(deps: WorkerDeps): ExportedHandler<Env> {
         },
       })
     },
+  }
+}
+
+/** Whether every percent escape in a path decodes, and so in each part of it a route decodes. */
+function decodes(path: string): boolean {
+  try {
+    decodeURIComponent(path)
+    return true
+  } catch {
+    return false
   }
 }
 
