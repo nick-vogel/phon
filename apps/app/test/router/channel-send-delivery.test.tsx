@@ -1,4 +1,4 @@
-import type { ChannelHistory, ChannelList, ChannelPeople, Member, Message } from '@phon/api-types'
+import type { ChannelHistory, ChannelPeople, Message } from '@phon/api-types'
 import { act, fireEvent, screen, waitFor } from 'expo-router/testing-library'
 import { saveSession } from '../../src/api/session'
 import { markUrgentSetupSeen } from '../../src/urgent-setup'
@@ -6,6 +6,7 @@ import { longPressTheBubble } from './bubble-gestures'
 import { installChannelSocket } from './channel-socket'
 import { layOutChat } from './chat-layout'
 import { answerServer } from './fakes'
+import { MEMBER, signIn } from './signed-in'
 import { startApp } from './start-app'
 
 // A message the member sends shows until the server's answer for it arrives: the stored message,
@@ -15,20 +16,6 @@ import { startApp } from './start-app'
 // Simulator walk that covers them: see `startApp` and `chat-layout.ts`. Nor can they change a
 // phone's network, so a socket that stays open after the phone moves networks is for a phone.
 
-const MEMBER: Member = {
-  personId: 'person-1',
-  name: 'Ada Example',
-  role: 'member',
-  canCreate: [],
-  canAssignRoles: false,
-  canReadOversight: false,
-  canMarkUrgent: false,
-  canManageBirthdates: false,
-  canModerate: false,
-}
-const CHANNELS: ChannelList = {
-  channels: [{ id: 'channel-1', name: 'Welcome', kind: 'open', canPost: true }],
-}
 const EMPTY: ChannelHistory = { messages: [], authors: [] }
 const PEOPLE: ChannelPeople = { people: [] }
 const BODY = 'Doors open at 8:30'
@@ -51,13 +38,7 @@ function storedCopy(fields: Partial<Message>): Message {
 
 async function openChannel() {
   const socket = installChannelSocket()
-  await saveSession('test-session')
-  await markUrgentSetupSeen()
-  answerServer('GET', '/me/oversight-notice', { status: 200, body: { seen: true } })
-  answerServer('GET', '/me', { status: 200, body: MEMBER })
-  answerServer('GET', '/channels', { status: 200, body: CHANNELS })
-  answerServer('GET', '/channels/channel-1/messages', { status: 200, body: EMPTY })
-  answerServer('GET', '/channels/channel-1/people', { status: 200, body: PEOPLE })
+  await signIn()
   await startApp({ initialUrl: '/' })
   await fireEvent.press(await screen.findByText('Welcome'))
   await screen.findByRole('button', { name: 'Send' })

@@ -25,10 +25,9 @@ export interface SettingsSection {
 }
 
 /**
- * Settings' rows: everything the drawer's channel bar held but the channels, and the Appearance
- * control. The member rows, Appearance and Sign out show for everyone; each Admin row shows when
- * the server says this member may use its screen, by the same flags the channel bar read, and the
- * Admin section goes when it has no row.
+ * Settings' rows. The member rows, Appearance and Sign out show for everyone; each Admin row shows
+ * when the server says this member may use its screen, and the Admin section goes when it has no
+ * row.
  * New channel is not here: the channel list's compose button opens it.
  */
 export function settingsSections(me: Member | null): SettingsSection[] {

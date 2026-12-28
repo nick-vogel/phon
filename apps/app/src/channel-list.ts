@@ -65,11 +65,11 @@ const EMPTY_BODY =
 const EMPTY_COMPOSE = 'You can also start a channel with the New channel button.'
 
 /**
- * The channel list's decisions, the home screen's, moved here from the drawer's channel bar so they
- * run in Node: exactly the channels the server returned for the signed-in member, in the server's
- * order. The server decides every flag, and the list hides and reorders nothing: the channels it
- * marks as oversight, which an admin reads without being in them, go under their own heading after
- * the member's own. A list with no channels says why, and offers New channel only to a member the
+ * The channel list's decisions, the home screen's, kept apart from the screen so they run in Node:
+ * exactly the channels the server returned for the signed-in member, in the server's order. The
+ * server decides every flag, and the list hides and reorders nothing: the channels it marks as
+ * oversight, which an admin reads without being in them, go under their own heading after the
+ * member's own. A list with no channels says why, and offers New channel only to a member the
  * server lets create one. A row of the member's own shows its unread state, its mention badge, its
  * alerts off style and a preview of its newest message; an oversight row shows only its name.
  */

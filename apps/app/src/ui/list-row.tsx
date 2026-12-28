@@ -286,7 +286,7 @@ export function ListRow({
       ]}
     >
       {({ pressed }) => {
-        // A muted title is muted text, which falls under AA on the pressed surface.
+        // A muted title is muted text, which falls under AA on the pressed surface in mist light.
         const titleStyle = [styles.title, pressed && muted && styles.pressedText]
         return (
           <>

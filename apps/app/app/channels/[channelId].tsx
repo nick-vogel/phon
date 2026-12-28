@@ -140,11 +140,11 @@ export default function ChannelScreen() {
     oversight?: string
     leads?: string
   }>()
-  // The server's answer, passed on by the channel bar. Only an explicit "false" makes it read-only:
-  // the server refuses a send it does not take anyway.
+  // The server's answer, passed on by the channel list. Only an explicit "false" makes it
+  // read-only: the server refuses a send it does not take anyway.
   const readOnly = canPost === 'false'
   const overseeing = oversight === 'true'
-  // The channel bar passes the server's word that this person leads the channel's team.
+  // The channel list passes the server's word that this person leads the channel's team.
   const leadsTeam = leads === 'true'
   const navigation = useNavigation()
   const router = useRouter()
@@ -787,7 +787,7 @@ export default function ChannelScreen() {
       void (async () => {
         try {
           const uri = await localGif(gif)
-          await postImage(channelId, { uri, mimeType: 'image/gif' }, '', asked)
+          await postImage(channelId, { uri }, '', asked)
         } catch (error) {
           setNotice({ text: uploadRefusal(error) })
         }

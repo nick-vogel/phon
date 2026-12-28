@@ -3891,7 +3891,7 @@ function toRole(stored: string): Role {
 }
 
 /**
- * One channel as a person with a role sees it in the channel bar. A channel they read only by
+ * One channel as a person with a role sees it in the channel list. A channel they read only by
  * oversight is marked so, and takes no posts from them. A team channel they lead is marked so,
  * since they may post team announcements there.
  */

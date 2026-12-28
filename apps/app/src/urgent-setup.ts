@@ -5,7 +5,7 @@ import { useSyncExternalStore } from 'react'
  * Whether this device has shown the urgent setup screen. The phone settings it explains (Time
  * Sensitive on iPhone, Override Do Not Disturb on Android) belong to the device, so the seen state
  * lives on the device too, and a new phone shows the screen again. The layout shows it once, after
- * the oversight notice, and the channel bar keeps it reachable.
+ * the oversight notice, and Settings keeps it reachable.
  */
 
 export interface UrgentSetupState {

@@ -86,20 +86,6 @@ test('the setup note and buttons scroll with the sign-in screen and grow with th
   expect(note.props.allowFontScaling).not.toBe(false)
 })
 
-test('a connect for a church that already has an admin says to ask one of its admins', async () => {
-  answerServer('POST', '/auth/connect', { status: 409, body: { problem: 'already-connected' } })
-  planningCenterAnswers('approve')
-  await startApp({ initialUrl: '/sign-in' })
-
-  await fireEvent.press(await screen.findByRole('button', { name: 'Connect your church' }))
-
-  expect(
-    await screen.findByText(
-      'Your church is already connected to Phon. Ask one of its admins to add you.',
-    ),
-  ).toBeOnTheScreen()
-})
-
 test('a connect the age rule refuses says Phon cannot add the person, not to try again', async () => {
   answerServer('POST', '/auth/connect', { status: 403, body: { problem: 'not-eligible' } })
   planningCenterAnswers('approve')

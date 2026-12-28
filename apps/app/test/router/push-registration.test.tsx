@@ -348,7 +348,11 @@ test('a session that ends while the permission prompt is open asks the phone for
   })
   await saveSession('session-a')
   const stop = startSession(realPush())
-  await waitFor(() => expect(mockPermission.asked?.ios?.allowBadge).toBe(true))
+  await waitFor(() =>
+    expect(mockPermission.asked).toEqual({
+      ios: { allowAlert: true, allowBadge: true, allowSound: true },
+    }),
+  )
   stop()
   await clearSession()
   answerPrompt({ granted: true, canAskAgain: true })

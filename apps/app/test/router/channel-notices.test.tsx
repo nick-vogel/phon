@@ -1,12 +1,11 @@
-import type { ChannelHistory, ChannelList, ChannelPeople, Member, Message } from '@phon/api-types'
+import type { ChannelHistory, ChannelPeople, Message } from '@phon/api-types'
 import { act, fireEvent, screen, waitFor } from 'expo-router/testing-library'
 import { AccessibilityInfo } from 'react-native'
-import { saveSession } from '../../src/api/session'
-import { markUrgentSetupSeen } from '../../src/urgent-setup'
 import { longPressTheBubble } from './bubble-gestures'
 import { installChannelSocket } from './channel-socket'
 import { layOutChat } from './chat-layout'
 import { answerServer, holdServer } from './fakes'
+import { MEMBER, signIn } from './signed-in'
 import { startApp } from './start-app'
 
 // Which notice the channel screen shows is true now: a drop's while the connection is down, a
@@ -15,20 +14,6 @@ import { startApp } from './start-app'
 // phon#97). What these tests cannot observe, and the Simulator walk that covers them: see
 // `startApp` and `chat-layout.ts`.
 
-const MEMBER: Member = {
-  personId: 'person-1',
-  name: 'Ada Example',
-  role: 'member',
-  canCreate: [],
-  canAssignRoles: false,
-  canReadOversight: false,
-  canMarkUrgent: false,
-  canManageBirthdates: false,
-  canModerate: false,
-}
-const CHANNELS: ChannelList = {
-  channels: [{ id: 'channel-1', name: 'Welcome', kind: 'open', canPost: true }],
-}
 const QUESTION: Message = {
   id: 'message-1',
   churchId: 'church-1',
@@ -56,16 +41,7 @@ const REACTION_REFUSED = 'Not connected. The reaction was not sent.'
 const failure = { status: 500, body: { error: 'transient' } }
 const loaded = { status: 200, body: HISTORY }
 
-/** Signs the member in with a server that answers everything the channel screen reads. */
-async function signIn() {
-  await saveSession('test-session')
-  await markUrgentSetupSeen()
-  answerServer('GET', '/me/oversight-notice', { status: 200, body: { seen: true } })
-  answerServer('GET', '/me', { status: 200, body: MEMBER })
-  answerServer('GET', '/channels', { status: 200, body: CHANNELS })
-  answerServer('GET', MESSAGES_PATH, loaded)
-  answerServer('GET', '/channels/channel-1/people', { status: 200, body: PEOPLE })
-}
+const signInToChannel = () => signIn({ history: HISTORY, people: PEOPLE })
 
 async function openChannel() {
   await startApp({ initialUrl: '/channels/channel-1' })
@@ -105,7 +81,7 @@ async function reconnect() {
 test('phon#94: the notice of a send tapped before the channel connects goes once it connects, and the text stays', async () => {
   const socket = installChannelSocket()
   socket.hold()
-  await signIn()
+  await signInToChannel()
   await openChannel()
 
   await send('Doors open at 8:30')
@@ -120,7 +96,7 @@ test('phon#94: the notice of a send tapped before the channel connects goes once
 
 test("phon#94: a server error's notice goes once the member's next message goes out, and the refused reaction still shows as not sent", async () => {
   const socket = installChannelSocket()
-  await signIn()
+  await signInToChannel()
   await openChannel()
 
   await fireEvent.press(screen.getByRole('button', { name: '👍, 1 person' }))
@@ -136,7 +112,7 @@ test("phon#94: a server error's notice goes once the member's next message goes 
 
 test('phon#97: the notice of a message sent again during a drop goes with the connection back, and the message stays not sent', async () => {
   const socket = installChannelSocket()
-  await signIn()
+  await signInToChannel()
   // Gesture test IDs find the last bubble that registered them, so the send is the only one.
   answerServer('GET', MESSAGES_PATH, { status: 200, body: { messages: [], authors: [] } })
   await openChannel()
@@ -158,7 +134,7 @@ test('phon#97: the notice of a message sent again during a drop goes with the co
 
 test('phon#97: the notice of a reaction during a drop goes with the connection back, and the reaction stays not sent until it is sent', async () => {
   const socket = installChannelSocket()
-  await signIn()
+  await signInToChannel()
   await openChannel()
   await socket.drop()
 
@@ -183,7 +159,7 @@ test('phon#97: the notice of a reaction during a drop goes with the connection b
 
 test("phon#96: through an outage a channel that is showing keeps the drop's notice while every retry fails", async () => {
   const socket = installChannelSocket()
-  await signIn()
+  await signInToChannel()
   await openChannel()
   answerServer('GET', MESSAGES_PATH, failure)
 
@@ -199,7 +175,7 @@ test("phon#96: through an outage a channel that is showing keeps the drop's noti
 
 test('phon#96: another notice leaves "could not be loaded" and Reconnect while the read is still failing', async () => {
   const socket = installChannelSocket()
-  await signIn()
+  await signInToChannel()
   answerServer('GET', MESSAGES_PATH, failure)
   await openChannel()
   expect(screen.getByText(NOT_LOADED)).toBeOnTheScreen()
@@ -218,7 +194,7 @@ test('phon#96: another notice leaves "could not be loaded" and Reconnect while t
 
 test('phon#96: "could not be loaded" stays while the retried read is in flight, and goes when it lands', async () => {
   installChannelSocket()
-  await signIn()
+  await signInToChannel()
   answerServer('GET', MESSAGES_PATH, failure)
   const me = holdServer('GET', '/me')
   await openChannel()
@@ -239,7 +215,7 @@ test('phon#96: "could not be loaded" stays while the retried read is in flight, 
 test("phon#96: an older read's failure shows nothing while the newer read is in flight", async () => {
   const socket = installChannelSocket()
   socket.hold()
-  await signIn()
+  await signInToChannel()
   const history = holdServer('GET', MESSAGES_PATH)
   await openChannel()
   await elapse(5000)
@@ -258,7 +234,7 @@ test("phon#96: an older read's failure shows nothing while the newer read is in 
 
 test('phon#96: after a reconnect, a late member read leaves "could not be loaded" on a channel whose history never loaded', async () => {
   const socket = installChannelSocket()
-  await signIn()
+  await signInToChannel()
   answerServer('GET', MESSAGES_PATH, failure)
   const me = holdServer('GET', '/me')
   await openChannel()
@@ -279,7 +255,7 @@ test('phon#96: after a reconnect, a late member read leaves "could not be loaded
 
 test('phon#160: a member read that never answers says the channel could not be loaded, and is asked again only on Reconnect', async () => {
   installChannelSocket()
-  await signIn()
+  await signInToChannel()
   const me = holdServer('GET', '/me')
   await openChannel()
   expect(me.count).toBe(1)
@@ -311,7 +287,7 @@ describe('the notices handed to the screen reader', () => {
 
   test("a drop's notice is handed over once, through retries and typing, and again on the next drop", async () => {
     const socket = installChannelSocket()
-    await signIn()
+    await signInToChannel()
     await openChannel()
     expect(spoken()).toEqual([])
 
@@ -333,7 +309,7 @@ describe('the notices handed to the screen reader', () => {
 
   test('a notice that comes under one already showing is handed over alone', async () => {
     const socket = installChannelSocket()
-    await signIn()
+    await signInToChannel()
     answerServer('GET', MESSAGES_PATH, failure)
     await openChannel()
     expect(spoken()).toEqual([NOT_LOADED])
@@ -347,7 +323,7 @@ describe('the notices handed to the screen reader', () => {
 
   test('the reason a message was not sent is handed over when it takes the place of the drop', async () => {
     const socket = installChannelSocket()
-    await signIn()
+    await signInToChannel()
     await openChannel()
     await socket.drop()
 

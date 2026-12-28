@@ -1251,7 +1251,7 @@ function withClientId(message: Message, clientId: string | null): Message {
   return clientId === null ? message : { ...message, clientId }
 }
 
-/** How the channel bar previews a stored image: `gif` for `image/gif`, `photo` for any other. */
+/** How the channel list previews a stored image: `gif` for `image/gif`, `photo` for any other. */
 function imageKind(id: string | null, type: string | null): LastMessage['image'] {
   if (id === null || type === null) return null
   return type === 'image/gif' ? 'gif' : 'photo'

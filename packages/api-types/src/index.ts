@@ -224,7 +224,7 @@ export type CreatableChannelKind = 'open' | 'private'
 export type Role = 'member' | 'chat-admin' | 'admin'
 
 /**
- * One channel as the channel bar shows it. A channel the signed-in person reads through oversight
+ * One channel as the channel list shows it. A channel the signed-in person reads through oversight
  * (`oversight: true`) carries only `id`, `name`, `kind`, `canPost` and `oversight`. One of their own
  * whose messages the server could not read carries no `unread`, `mentions` or `lastMessage`.
  */
@@ -267,7 +267,7 @@ export interface ChannelSummary {
   alertLevel?: AlertLevel
 }
 
-/** A channel's newest message, as its row in the channel bar previews it. */
+/** A channel's newest message, as its row in the channel list previews it. */
 export interface LastMessage {
   /**
    * The author's first name, or null when the author is no longer a current person of the church.
@@ -663,11 +663,10 @@ export interface EmailSignInRefusal {
  * Why connecting a church (`POST /auth/connect`, which adds the person as an admin) was refused:
  * the person is not a Planning Center organization administrator (`not-administrator`), the age
  * rule keeps them out of Phon (`not-eligible`), or the sign-in itself failed and can be tried
- * again. `already-connected` is what a server from before admin recovery answered once the church
- * had an admin; the app still reads it, and no server sends it now.
+ * again.
  */
 export interface ChurchConnectRefusal {
-  problem: 'not-administrator' | 'not-eligible' | 'already-connected' | 'sign-in-failed'
+  problem: 'not-administrator' | 'not-eligible' | 'sign-in-failed'
 }
 
 /**
