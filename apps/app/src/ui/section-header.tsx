@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { StyleSheet, Text } from 'react-native'
 import { useTheme } from '../theme/use-theme'
+import { useAnnounced } from '../use-announced'
 import { SECTION_COLOURS } from './list-row-colours'
 
 export interface SectionHeaderProps {
@@ -39,7 +40,10 @@ export interface SectionFooterProps {
   text: string
   /** A note in muted text, or a failure line in the destructive colour. A note by default. */
   tone?: 'note' | 'error'
-  /** Whether VoiceOver announces the line when it appears, for a line that follows an action. */
+  /**
+   * Whether the line is handed to the screen reader, VoiceOver or TalkBack, when it appears and
+   * when it changes, for a line that follows an action.
+   */
   live?: boolean
 }
 
@@ -48,6 +52,7 @@ export interface SectionFooterProps {
  * lined up with the header and the rows' titles. It wraps.
  */
 export function SectionFooter({ text, tone = 'note', live = false }: SectionFooterProps) {
+  useAnnounced(live ? text : null)
   const { tokens } = useTheme()
   const styles = useMemo(
     () =>
@@ -61,9 +66,5 @@ export function SectionFooter({ text, tone = 'note', live = false }: SectionFoot
       }),
     [tokens, tone],
   )
-  return (
-    <Text accessibilityLiveRegion={live ? 'polite' : undefined} style={styles.footer}>
-      {text}
-    </Text>
-  )
+  return <Text style={styles.footer}>{text}</Text>
 }

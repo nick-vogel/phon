@@ -1,7 +1,7 @@
 import type { ChannelList, Member, Report } from '@phon/api-types'
 import { fireEvent, screen, testRouter } from 'expo-router/testing-library'
 import { act } from 'react'
-import { AppState, type AppStateStatus } from 'react-native'
+import { AccessibilityInfo, AppState, type AppStateStatus } from 'react-native'
 import { saveSession } from '../../src/api/session'
 import { markUrgentSetupSeen } from '../../src/urgent-setup'
 import { installChannelSocket } from './channel-socket'
@@ -9,9 +9,11 @@ import { answerServer, holdServer, planningCenterAnswers } from './fakes'
 import { startApp } from './start-app'
 import { findSignInButton } from './steps'
 
-// The launch, the channel list and the Reports screen on a network that never answers, or that fails
-// for a while (phon#98, phon#100, phon#118). What these tests cannot observe, and the Simulator walk that covers them:
-// see `startApp`. Jest draws no native launch screen, so a frame with nothing in it stands for it.
+// The launch, the channel list, the Reports screen and a birthdate conflict on a network that never
+// answers, or that fails for a while (phon#98, phon#100, phon#118), and what the screen reader is
+// handed there (phon#159). What these tests cannot observe, and the Simulator walk that covers them:
+// see `startApp`. Jest draws no native launch screen, so a frame with nothing in it stands for it,
+// and its preset mocks `AccessibilityInfo`, so VoiceOver and TalkBack are for that walk too.
 
 const MEMBER: Member = {
   personId: 'person-1',
@@ -30,6 +32,12 @@ const CHANNELS: ChannelList = {
 const NOTICE_PATH = '/me/oversight-notice'
 const LIST_FAILED = 'Channels could not be loaded. Pull down to try again.'
 const failure = { status: 500, body: { error: 'transient' } }
+
+const announce = AccessibilityInfo.announceForAccessibility as jest.Mock
+
+beforeEach(() => {
+  announce.mockClear()
+})
 
 /** Passes the time limit of a request the launch waits for. */
 async function waitOutTheLimit() {
@@ -56,6 +64,30 @@ test('phon#98: a launch whose notice request never answers gives way to a screen
   answerServer('PUT', NOTICE_PATH, { status: 204 })
   await fireEvent.press(screen.getByRole('button', { name: 'I understand' }))
   expect(await screen.findByRole('button', { name: /^Welcome/ })).toBeOnTheScreen()
+})
+
+// phon#159
+test('the screen reader is handed the oversight notice failure each time it appears', async () => {
+  await saveSession('test-session')
+  await markUrgentSetupSeen()
+  answerServer('GET', NOTICE_PATH, { status: 200, body: { seen: false } })
+  answerServer('PUT', NOTICE_PATH, failure)
+  await startApp({ initialUrl: '/' })
+  const understand = await screen.findByRole('button', { name: 'I understand' })
+  expect(announce).not.toHaveBeenCalled()
+
+  await fireEvent.press(understand)
+  const failed = (await screen.findByText(/did not go through/)).props.children
+  expect(announce.mock.calls).toEqual([[failed]])
+
+  // The line goes while the answer is on its way, so the same words again are a new answer.
+  const retry = holdServer('PUT', NOTICE_PATH)
+  await fireEvent.press(screen.getByRole('button', { name: 'I understand' }))
+  expect(screen.queryByText(failed)).toBeNull()
+  expect(announce.mock.calls).toEqual([[failed]])
+  await retry.answer(0, failure)
+  expect(screen.getByText(failed)).toBeOnTheScreen()
+  expect(announce.mock.calls).toEqual([[failed], [failed]])
 })
 
 test('phon#98: a sign-in after launch shows that the channels are loading while the notice request waits', async () => {
@@ -123,6 +155,72 @@ test('phon#100: a pull that fails says so above the list, until a load lands', a
   expect(screen.getByRole('button', { name: /^Welcome/ })).toBeOnTheScreen()
 })
 
+// phon#159
+test('the screen reader is handed the failed pull when its line appears, and nothing while it stays or goes', async () => {
+  await saveSession('test-session')
+  await markUrgentSetupSeen()
+  answerServer('GET', NOTICE_PATH, { status: 200, body: { seen: true } })
+  answerServer('GET', '/me', { status: 200, body: MEMBER })
+  answerServer('GET', '/channels', { status: 200, body: CHANNELS })
+  await startApp({ initialUrl: '/' })
+  await screen.findByRole('button', { name: /^Welcome/ })
+  const pull = () => {
+    const [list] = screen.container.queryAll((element) => element.type === 'RCTScrollView')
+    return act(async () => list?.props.refreshControl.props.onRefresh())
+  }
+  expect(announce).not.toHaveBeenCalled()
+
+  answerServer('GET', '/channels', failure)
+  await pull()
+  const failed = screen.getByText(LIST_FAILED).props.children
+  expect(announce.mock.calls).toEqual([[failed]])
+  await pull()
+  expect(announce.mock.calls).toEqual([[failed]])
+
+  answerServer('GET', '/channels', { status: 200, body: CHANNELS })
+  await pull()
+  expect(screen.queryByText(failed)).toBeNull()
+  expect(announce.mock.calls).toEqual([[failed]])
+
+  answerServer('GET', '/channels', failure)
+  await pull()
+  expect(screen.getByText(failed)).toBeOnTheScreen()
+  expect(announce.mock.calls).toEqual([[failed], [failed]])
+})
+
+// phon#159. The list stays mounted under the channel.
+test('a pull that fails once the member has opened a channel is not spoken over it, and the next pull is', async () => {
+  installChannelSocket()
+  await saveSession('test-session')
+  await markUrgentSetupSeen()
+  answerServer('GET', NOTICE_PATH, { status: 200, body: { seen: true } })
+  answerServer('GET', '/me', { status: 200, body: MEMBER })
+  answerServer('GET', '/channels', { status: 200, body: CHANNELS })
+  await startApp({ initialUrl: '/' })
+  await screen.findByRole('button', { name: /^Welcome/ })
+  const pull = () => {
+    const [list] = screen.container.queryAll((element) => element.type === 'RCTScrollView')
+    return act(async () => {
+      list?.props.refreshControl.props.onRefresh()
+    })
+  }
+
+  const lists = holdServer('GET', '/channels')
+  await pull()
+  await fireEvent.press(screen.getByRole('button', { name: /^Welcome/ }))
+  await screen.findByRole('button', { name: 'Send' })
+  expect(lists.count).toBe(1)
+  await lists.answer(0, failure)
+  expect(announce).not.toHaveBeenCalled()
+
+  answerServer('GET', '/channels', { status: 200, body: CHANNELS })
+  await testRouter.back('/')
+  await screen.findByRole('button', { name: /^Welcome/ })
+  answerServer('GET', '/channels', failure)
+  await pull()
+  expect(announce.mock.calls).toEqual([[LIST_FAILED]])
+})
+
 test('phon#100: a pull that another load overtook still says that the list could not be loaded', async () => {
   // React Native's Jest preset mocks `AppState`, so the listeners the app gave it are here.
   const listening = AppState.addEventListener as jest.Mock
@@ -160,6 +258,35 @@ test('phon#100: a list that never loaded still shows its error', async () => {
   await startApp({ initialUrl: '/' })
 
   expect(await screen.findByText(LIST_FAILED)).toBeOnTheScreen()
+})
+
+// phon#159. The line is under the form while the reload waits, and under the date on file after it.
+test('the screen reader is handed a birthdate conflict once, though its line moves when a slow reload lands', async () => {
+  await saveSession('test-session')
+  await markUrgentSetupSeen()
+  answerServer('GET', NOTICE_PATH, { status: 200, body: { seen: true } })
+  answerServer('GET', '/me/birthdate', {
+    status: 200,
+    body: { birthdate: null, pendingBirthdate: null, ageGroup: 'minor' },
+  })
+  answerServer('PUT', '/me/birthdate', { status: 409 })
+  await startApp({ initialUrl: '/birthdate' })
+  await fireEvent.changeText(await screen.findByLabelText('Month'), '06')
+  await fireEvent.changeText(screen.getByLabelText('Day'), '15')
+  await fireEvent.changeText(screen.getByLabelText('Year'), '2010')
+  const reload = holdServer('GET', '/me/birthdate')
+
+  await fireEvent.press(screen.getByRole('button', { name: 'Save' }))
+  const conflict = (await screen.findByText(/already has a birthdate/)).props.children
+  expect(announce.mock.calls).toEqual([[conflict]])
+  await reload.answer(0, {
+    status: 200,
+    body: { birthdate: '1980-05-02', pendingBirthdate: null, ageGroup: 'adult' },
+  })
+
+  expect(await screen.findByText('May 2, 1980')).toBeOnTheScreen()
+  expect(screen.getByText(conflict)).toBeOnTheScreen()
+  expect(announce.mock.calls).toEqual([[conflict]])
 })
 
 describe('phon#118: the Reports screen', () => {
@@ -276,6 +403,30 @@ describe('phon#118: the Reports screen', () => {
     await leaveTheApp()
     await comeBack()
     expect(await screen.findByText('# Kitchen')).toBeOnTheScreen()
+  })
+
+  // phon#159
+  test('hands the screen reader a close that failed each time, and none of its other footers', async () => {
+    answerReports()
+    await openReports()
+    expect(await screen.findByText('No open reports.')).toBeOnTheScreen()
+    answerReports(welcome)
+    await pull()
+    answerServer('POST', '/reports/1/close', failure)
+
+    await fireEvent.press(screen.getByRole('button', { name: /^Close/ }))
+    const failed = (await screen.findByText(/could not be closed/)).props.children
+    expect(announce.mock.calls).toEqual([[failed]])
+
+    await fireEvent.press(screen.getByRole('button', { name: /^Close/ }))
+    expect(await screen.findByText(failed)).toBeOnTheScreen()
+    expect(announce.mock.calls).toEqual([[failed], [failed]])
+
+    answerServer('GET', '/reports', failure)
+    await pull()
+    expect(screen.getByText(REPORTS_FAILED)).toBeOnTheScreen()
+    expect(screen.queryByText(failed)).toBeNull()
+    expect(announce.mock.calls).toEqual([[failed], [failed]])
   })
 
   test('takes the reports off the screen of a person who may no longer read them', async () => {
