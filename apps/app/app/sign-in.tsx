@@ -19,8 +19,6 @@ const OUTCOME_TEXT: Record<Exclude<Outcome, 'signed-in'>, string> = {
   'not-administrator':
     'Only a Planning Center administrator of your church can connect it to Phon.',
   'not-eligible': 'Phon cannot add you as an admin of this church.',
-  'already-connected':
-    'Your church is already connected to Phon. Ask one of its admins to add you.',
   cancelled: 'Sign-in was cancelled.',
   failed: 'Could not sign in. Please try again.',
 }
