@@ -1,6 +1,7 @@
 import type { ClosedReport, ClosedReportList, Report, ReportList } from '@phon/api-types'
 import { channelObjectName } from './channel.ts'
 import { reportPushMessages, sendPushes } from './expo-push.ts'
+import { forbidden, noContent, notFound } from './http.ts'
 import type { Identity } from './identity.ts'
 
 /**
@@ -29,7 +30,7 @@ export async function removeMessage(
   const removed = await env.CHANNEL.getByName(
     channelObjectName(identity.churchId, channelId),
   ).removeMessage(identity.churchId, channelId, messageId, identity.personId)
-  return removed === 'removed' ? status(204) : status(404)
+  return removed === 'removed' ? noContent() : notFound()
 }
 
 /**
@@ -52,7 +53,7 @@ export async function setPin(
   const set = pinned
     ? await channel.pin(identity.churchId, channelId, messageId, identity.personId)
     : await channel.unpin(identity.churchId, channelId, messageId)
-  return set === 'done' ? status(204) : status(404)
+  return set === 'done' ? noContent() : notFound()
 }
 
 /**
@@ -67,16 +68,16 @@ export async function reportMessage(
   messageId: string,
 ): Promise<Response> {
   const directory = env.CHURCH_DIRECTORY.getByName(identity.churchId)
-  if ((await directory.channelAccess(identity, channelId)) !== 'granted') return status(404)
+  if ((await directory.channelAccess(identity, channelId)) !== 'granted') return notFound()
   const message = await env.CHANNEL.getByName(
     channelObjectName(identity.churchId, channelId),
   ).message(identity.churchId, channelId, messageId)
-  if (message === null) return status(404)
+  if (message === null) return notFound()
   const filed = await directory.fileReport(identity, channelId, {
     messageId,
     authorId: message.authorId,
   })
-  if (typeof filed === 'string') return status(404)
+  if (typeof filed === 'string') return notFound()
   try {
     await sendPushes(
       env,
@@ -90,7 +91,7 @@ export async function reportMessage(
   } catch (error) {
     console.error(`Alerting about report ${filed.reportId} failed`, error)
   }
-  return status(204)
+  return noContent()
 }
 
 /**
@@ -102,8 +103,8 @@ export async function reportMessage(
 export async function listReports(env: Env, identity: Identity): Promise<Response> {
   const directory = env.CHURCH_DIRECTORY.getByName(identity.churchId)
   const open = await directory.openReports(identity)
-  if (open === 'forbidden') return status(403)
-  if (typeof open === 'string') return status(404)
+  if (open === 'forbidden') return forbidden()
+  if (typeof open === 'string') return notFound()
 
   const messages = await reportedMessages(env, identity, open)
   const reports: Report[] = open.reports.map(({ messageId, ...report }) => ({
@@ -121,8 +122,8 @@ export async function listReports(env: Env, identity: Identity): Promise<Respons
 export async function listClosedReports(env: Env, identity: Identity): Promise<Response> {
   const directory = env.CHURCH_DIRECTORY.getByName(identity.churchId)
   const closed = await directory.closedReports(identity)
-  if (closed === 'forbidden') return status(403)
-  if (typeof closed === 'string') return status(404)
+  if (closed === 'forbidden') return forbidden()
+  if (typeof closed === 'string') return notFound()
   const messages = await reportedMessages(env, identity, closed)
   const reports: ClosedReport[] = closed.reports.map(({ messageId, ...report }) => ({
     ...report,
@@ -177,21 +178,11 @@ export async function closeReport(
     identity,
     reportId,
   )
-  if (closed === 'closed') return status(204)
-  return closed === 'forbidden' ? status(403) : status(404)
+  if (closed === 'closed') return noContent()
+  return closed === 'forbidden' ? forbidden() : notFound()
 }
 
 /** The status for a moderation gate that refused: 404 when denied, 403 when forbidden. */
 function refusedModeration(access: 'forbidden' | 'denied'): Response {
-  return access === 'denied' ? status(404) : status(403)
-}
-
-const STATUS_TEXT: Record<number, string | null> = {
-  204: null,
-  403: 'Forbidden',
-  404: 'Not found',
-}
-
-function status(code: 204 | 403 | 404): Response {
-  return new Response(STATUS_TEXT[code] ?? null, { status: code })
+  return access === 'denied' ? notFound() : forbidden()
 }

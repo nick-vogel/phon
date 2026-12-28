@@ -26,8 +26,17 @@ import { REGISTRY_NAME } from './church-registry.ts'
 import { connectRoute } from './connect.ts'
 import { emailSignInRoute } from './email-sign-in.ts'
 import { readFlags, readMinimumAppVersion } from './flags.ts'
-import { searchGifs, trendingGifs } from './gifs.ts'
+import { answerGifs } from './gifs.ts'
 import { healthRoute } from './health.ts'
+import {
+  badRequest,
+  forbidden,
+  methodNotAllowed,
+  noContent,
+  notFound,
+  readJsonObject,
+  signInFirst,
+} from './http.ts'
 import type { Authenticate, Identity } from './identity.ts'
 import {
   acceptImage,
@@ -245,16 +254,11 @@ export function createWorker(deps: WorkerDeps): ExportedHandler<Env> {
         return registerDevice(env, identity, token)
       }
 
-      if (url.pathname === '/gifs') {
+      if (url.pathname === '/gifs' || url.pathname === '/gifs/trending') {
         const identity = await deps.authenticate(request, env)
         if (identity === null) return signInFirst()
-        return searchGifs(request, env, identity)
-      }
-
-      if (url.pathname === '/gifs/trending') {
-        const identity = await deps.authenticate(request, env)
-        if (identity === null) return signInFirst()
-        return trendingGifs(request, env, identity)
+        const from = url.pathname === '/gifs' ? 'search' : 'trending'
+        return answerGifs(from, request, env, identity)
       }
 
       if (url.pathname === '/people') {
@@ -340,8 +344,6 @@ export function createWorker(deps: WorkerDeps): ExportedHandler<Env> {
           case 'reports':
             if (request.method !== 'POST') return methodNotAllowed()
             return reportMessage(env, identity, channelId, messageId)
-          default:
-            return notFound()
         }
       }
 
@@ -437,24 +439,22 @@ export function createWorker(deps: WorkerDeps): ExportedHandler<Env> {
         )
         return Response.json({ messages, authors } satisfies ChannelHistory)
       }
-      if (action === 'socket') {
-        if (request.headers.get('upgrade') !== 'websocket') {
-          return new Response('Expected a WebSocket upgrade', { status: 426 })
-        }
-        return channel.fetch('https://channel.internal/socket', {
-          headers: {
-            upgrade: 'websocket',
-            [HOLDER_HEADERS.churchId]: identity.churchId,
-            [HOLDER_HEADERS.channelId]: channelId,
-            [HOLDER_HEADERS.personId]: identity.personId,
-            [HOLDER_HEADERS.overseeing]: opened.overseeing ? '1' : '0',
-            ...(identity.sessionHash === undefined
-              ? {}
-              : { [HOLDER_HEADERS.sessionHash]: identity.sessionHash }),
-          },
-        })
+      // The socket, the one action left.
+      if (request.headers.get('upgrade') !== 'websocket') {
+        return new Response('Expected a WebSocket upgrade', { status: 426 })
       }
-      return methodNotAllowed()
+      return channel.fetch('https://channel.internal/socket', {
+        headers: {
+          upgrade: 'websocket',
+          [HOLDER_HEADERS.churchId]: identity.churchId,
+          [HOLDER_HEADERS.channelId]: channelId,
+          [HOLDER_HEADERS.personId]: identity.personId,
+          [HOLDER_HEADERS.overseeing]: opened.overseeing ? '1' : '0',
+          ...(identity.sessionHash === undefined
+            ? {}
+            : { [HOLDER_HEADERS.sessionHash]: identity.sessionHash }),
+        },
+      })
     },
   }
 }
@@ -741,18 +741,6 @@ async function channelAlerts(
   return set === 'set' ? noContent() : refused(set)
 }
 
-/** A request's JSON body when it is an object, or null. */
-async function readJsonObject(request: Request): Promise<Record<string, unknown> | null> {
-  try {
-    const body: unknown = await request.json()
-    return typeof body === 'object' && body !== null && !Array.isArray(body)
-      ? (body as Record<string, unknown>)
-      : null
-  } catch {
-    return null
-  }
-}
-
 /** The status for each refusal the church directory answers. */
 function refused(refusal: Refusal): Response {
   switch (refusal) {
@@ -780,28 +768,4 @@ function refusedOrUnwritten(refusal: Refusal | WriteRefusal): Response {
     return new Response('Planning Center did not take the birthdate', { status: 502 })
   }
   return refused(refusal)
-}
-
-function noContent(): Response {
-  return new Response(null, { status: 204 })
-}
-
-function forbidden(): Response {
-  return new Response('Forbidden', { status: 403 })
-}
-
-function badRequest(): Response {
-  return new Response('Bad request', { status: 400 })
-}
-
-function signInFirst(): Response {
-  return new Response('Sign in first', { status: 401 })
-}
-
-function methodNotAllowed(): Response {
-  return new Response('Method not allowed', { status: 405 })
-}
-
-function notFound(): Response {
-  return new Response('Not found', { status: 404 })
 }

@@ -1,5 +1,6 @@
 import type { ChannelList, LastMessage } from '@phon/api-types'
 import { channelObjectName, type LastPost } from './channel.ts'
+import { noContent, notFound } from './http.ts'
 import type { Identity } from './identity.ts'
 
 /**
@@ -121,14 +122,10 @@ export async function markRead(
     identity,
     channelId,
   )
-  if (read === 'denied') return status(404)
-  if (read.overseeing) return status(204)
+  if (read === 'denied') return notFound()
+  if (read.overseeing) return noContent()
   const marked = await env.CHANNEL.getByName(
     channelObjectName(identity.churchId, channelId),
   ).markRead(identity.churchId, channelId, identity.personId, messageId)
-  return marked === 'marked' ? status(204) : status(404)
-}
-
-function status(code: 204 | 404): Response {
-  return new Response(code === 404 ? 'Not found' : null, { status: code })
+  return marked === 'marked' ? noContent() : notFound()
 }

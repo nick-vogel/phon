@@ -6,6 +6,7 @@ import type {
 } from '@phon/api-types'
 import { ageGroup } from './age.ts'
 import { newAdminPushes, sendPushes } from './expo-push.ts'
+import { methodNotAllowed, NO_STORE, readJsonObject } from './http.ts'
 import {
   authorizeUrl,
   exchangeCode,
@@ -239,22 +240,15 @@ function refuseConnect(problem: ChurchConnectRefusal['problem'], status: 400 | 4
 
 /** The code, verifier and nonce the app posts once Planning Center sent it back, or null. */
 export async function readCodeRequest(request: Request): Promise<SignInRequest | null> {
-  let body: unknown
-  try {
-    body = await request.json()
-  } catch {
-    return null
-  }
-  if (typeof body !== 'object' || body === null) return null
-  const { code, codeVerifier, nonce } = body as Record<string, unknown>
+  const body = await readJsonObject(request)
+  if (body === null) return null
+  const { code, codeVerifier, nonce } = body
   if (typeof code !== 'string' || typeof codeVerifier !== 'string' || typeof nonce !== 'string') {
     return null
   }
   if (code === '' || codeVerifier === '' || nonce === '') return null
   return { code, codeVerifier, nonce }
 }
-
-export const NO_STORE = { 'cache-control': 'no-store' }
 
 function refuse(problem: SignInRefusal['problem'], status: 400 | 403): Response {
   return Response.json({ problem } satisfies SignInRefusal, { status, headers: NO_STORE })
@@ -267,8 +261,4 @@ function callbackUrl(url: URL): string {
 
 export function redirect(location: string): Response {
   return new Response(null, { status: 302, headers: { location, ...NO_STORE } })
-}
-
-export function methodNotAllowed(): Response {
-  return new Response('Method not allowed', { status: 405 })
 }

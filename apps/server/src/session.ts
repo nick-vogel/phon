@@ -1,3 +1,4 @@
+import { badRequest, methodNotAllowed, noContent, parseJsonObject, signInFirst } from './http.ts'
 import type { Authenticate } from './identity.ts'
 
 /**
@@ -72,26 +73,17 @@ export const sessions: Authenticate = async (request, env) => {
  */
 export async function signOutRoute(request: Request, env: Env): Promise<Response | null> {
   if (new URL(request.url).pathname !== '/me/sign-out') return null
-  if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 })
+  if (request.method !== 'POST') return methodNotAllowed()
   const session = await sessionToken(request)
-  if (session === null) return new Response('Sign in first', { status: 401 })
+  if (session === null) return signInFirst()
 
   const body = await request.text()
   let deviceToken: string | undefined
   if (body !== '') {
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(body)
-    } catch {
-      return new Response('Bad request', { status: 400 })
-    }
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-      return new Response('Bad request', { status: 400 })
-    }
-    const named = (parsed as Record<string, unknown>).deviceToken
-    if (named !== undefined && typeof named !== 'string') {
-      return new Response('Bad request', { status: 400 })
-    }
+    const parsed = parseJsonObject(body)
+    if (parsed === null) return badRequest()
+    const named = parsed.deviceToken
+    if (named !== undefined && typeof named !== 'string') return badRequest()
     deviceToken = named
   }
 
@@ -100,9 +92,7 @@ export async function signOutRoute(request: Request, env: Env): Promise<Response
     session.tokenHash,
     deviceToken,
   )
-  return ended === 'ended'
-    ? new Response(null, { status: 204 })
-    : new Response('Sign in first', { status: 401 })
+  return ended === 'ended' ? noContent() : signInFirst()
 }
 
 function base64url(bytes: Uint8Array): string {

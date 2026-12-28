@@ -1,7 +1,7 @@
 import type { ChurchList, ConnectedChurch } from '@phon/api-types'
 import { REGISTRY_NAME } from './church-registry.ts'
+import { methodNotAllowed, NO_STORE } from './http.ts'
 import { byName } from './name-order.ts'
-import { methodNotAllowed, NO_STORE } from './sign-in.ts'
 
 /** A church as the registry lists it, with its name `null` until one is read. */
 type RegisteredChurch = { churchId: string; name: string | null }

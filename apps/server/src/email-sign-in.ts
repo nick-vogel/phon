@@ -6,10 +6,10 @@ import type {
   EmailSignInRefusal,
   SignInSession,
 } from '@phon/api-types'
+import { methodNotAllowed, NO_STORE, readJsonObject } from './http.ts'
 import { type Mailer, signInCodeEmail } from './mailer.ts'
 import { findEmailOwners } from './planning-center.ts'
 import { CHOICE_TOKEN, CHURCH_ID, hashToken, newChoiceToken, newSession } from './session.ts'
-import { methodNotAllowed, NO_STORE } from './sign-in.ts'
 
 /**
  * Email code sign-in, for a person whose only Planning Center login is Church Center, which
@@ -49,7 +49,7 @@ const CODE = /^\d{6}$/
 /** The longest person ID a name choice takes. */
 const MAX_PERSON_ID = 64
 
-/** Answers an email sign-in route, or null when the request is for neither. */
+/** Answers an email sign-in route, or null when the request is for none of them. */
 export async function emailSignInRoute(
   request: Request,
   env: Env,
@@ -224,17 +224,6 @@ function churchAndAddress(body: Record<string, unknown>): EmailCodeRequest | nul
   const trimmed = address.trim()
   if (trimmed.length > MAX_ADDRESS || !ADDRESS.test(trimmed)) return null
   return { churchId, address: trimmed }
-}
-
-async function readJsonObject(request: Request): Promise<Record<string, unknown> | null> {
-  try {
-    const body: unknown = await request.json()
-    return typeof body === 'object' && body !== null && !Array.isArray(body)
-      ? (body as Record<string, unknown>)
-      : null
-  } catch {
-    return null
-  }
 }
 
 /** The hash an address is stored by: one church's, ignoring case. */
