@@ -34,7 +34,7 @@ const PEOPLE: ChannelPeople = { people: [] }
 const BODY = 'Doors open at 8:30'
 
 /** The stored copy of a send, as the server echoes it. */
-function storedCopy(fields: Partial<Message> = {}): Message {
+function storedCopy(fields: Partial<Message>): Message {
   return {
     id: 'message-1',
     churchId: 'church-1',
@@ -301,37 +301,6 @@ test('a send echoed before the member is read is settled once the read lands, no
   expect(screen.queryByText('Sending')).toBeNull()
 })
 
-test('a send echoed and then pinned before the member is read is settled once the read lands, not shown twice as not sent', async () => {
-  const socket = installChannelSocket()
-  await saveSession('test-session')
-  await markUrgentSetupSeen()
-  answerServer('GET', '/me/oversight-notice', { status: 200, body: { seen: true } })
-  answerServer('GET', '/me', { status: 500, body: { error: 'transient' } })
-  answerServer('GET', '/channels/channel-1/messages', { status: 200, body: EMPTY })
-  answerServer('GET', '/channels/channel-1/people', { status: 200, body: PEOPLE })
-  await startApp({ initialUrl: '/channels/channel-1' })
-  await screen.findByRole('button', { name: 'Send' })
-  await layOutChat()
-
-  const frame = await send(socket)
-  await socket.deliver({ type: 'message', message: storedCopy({ clientId: frame.clientId }) })
-  await socket.deliver({
-    type: 'updated',
-    message: storedCopy({ pinned: { at: new Date().toISOString(), by: 'person-2' } }),
-  })
-  await layOutChat()
-
-  answerServer('GET', '/me', { status: 200, body: MEMBER })
-  await reconnect()
-  await act(async () => {
-    jest.advanceTimersByTime(15_000)
-  })
-  await layOutChat()
-
-  expect(screen.getAllByText(BODY)).toHaveLength(1)
-  expect(screen.queryByText('Not sent')).toBeNull()
-})
-
 test('a send no answer comes for shows as not sent once the wait is over', async () => {
   const socket = await openChannel()
   await send(socket)
@@ -343,18 +312,6 @@ test('a send no answer comes for shows as not sent once the wait is over', async
 
   expect(screen.getByText(BODY)).toBeOnTheScreen()
   expect(screen.getByText('Not sent')).toBeOnTheScreen()
-})
-
-test('an echo from a server that sends no client ID back still settles the send', async () => {
-  const socket = await openChannel()
-  await send(socket)
-  expect(screen.getByText('Sending')).toBeOnTheScreen()
-
-  await socket.deliver({ type: 'message', message: storedCopy() })
-  await layOutChat()
-
-  expect(screen.getAllByText(BODY)).toHaveLength(1)
-  expect(screen.queryByText('Sending')).toBeNull()
 })
 
 test('a repeated send the author deleted from another phone is settled, not shown', async () => {

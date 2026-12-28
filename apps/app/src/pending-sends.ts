@@ -28,11 +28,9 @@ export interface PendingSend {
 /**
  * Settles the sends a frame answers. The member's own stored message, new or updated, settles the
  * send with its client ID, and a `removed` frame with a client ID settles a send repeated after its
- * message was deleted. A server from before client IDs echoes none, so the member's own new message
- * with no client ID settles their oldest send with the same text: the server stores sends in the
- * order they arrive. An update with no client ID settles nothing, since it can be of an older
- * message with the same text. An `error` frame with a client ID marks that send not sent. Every
- * other frame, and any other person's message, changes nothing.
+ * message was deleted. A message with no client ID, such as a posted image, settles nothing, even
+ * with the same text. An `error` frame with a client ID marks that send not sent. Every other
+ * frame, and any other person's message, changes nothing.
  */
 export function settleByFrame(
   pending: readonly PendingSend[],
@@ -40,11 +38,9 @@ export function settleByFrame(
   meId: string | null,
 ): readonly PendingSend[] {
   if ((frame.type === 'message' || frame.type === 'updated') && frame.message.authorId === meId) {
-    const { clientId, body } = frame.message
-    if (clientId !== undefined) return pending.filter((send) => send.clientId !== clientId)
-    if (frame.type !== 'message') return pending
-    const oldest = pending.find((send) => send.body === body)
-    return oldest === undefined ? pending : pending.filter((send) => send !== oldest)
+    const { clientId } = frame.message
+    if (clientId === undefined) return pending
+    return pending.filter((send) => send.clientId !== clientId)
   }
   if (frame.type === 'removed' && frame.clientId !== undefined) {
     return pending.filter((send) => send.clientId !== frame.clientId)
