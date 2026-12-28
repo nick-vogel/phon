@@ -117,6 +117,8 @@ After sign-in the app registers the phone's Expo push token with `POST /devices`
 
 Pushes go to Expo at most 100 to a request. Expo refuses a whole request whose tokens belong to more than one Expo project, so when it does, the server sends each project's pushes again as a request of their own. A push to a token from another app is then sent in that app's request, and no longer stops the church's other pushes. A request that fails on the network is logged and not sent again, and the requests after it still go out. The log names how many pushes, or Expo's error code for one it could not deliver, never a token.
 
+Each push's `data` says what it is about: a message's channel and ID, a report, the person of a birthdate request, or a new admin. Behind the `release_push_taps` flag, off, a tap opens it: the message's channel at that message, or the Reports, Birthdate requests or Roles screen. The app first asks the server who the person is and, for a message, for their channels, so a channel or a screen they may not open leads to the channel list. A tap waits behind the update screen and the oversight notice, and is dropped while signed out, when the server does not answer within 5 seconds, and when the app does not understand its data.
+
 ### Connecting a church
 
 Connecting a church makes a Planning Center organization administrator an admin of their church. It is the sign-in flow with the People scope added: `GET /auth/connect/start` (scopes `openid people`, the same `<worker origin>/auth/callback` and `phon://sign-in`), then `POST /auth/connect` with the code, the verifier and the nonce. Before anything changes, the Worker reads the person's own `GET /people/v2/me` with their access token (`readOrganizationAdministrator`), and then drops the tokens. A person who is not an organization administrator gets 403 `{ "problem": "not-administrator" }`. A person the age rule keeps out of Phon gets 403 `{ "problem": "not-eligible" }`: People marks them a child, the birthdate People or Phon holds for them makes them under 18 (one of 13 to 17 that Phon holds from before they left does not count once People holds an adult one), or Phon keeps that they left under 13 ("Age rules and birthdates" below). So does a person with a birthdate in neither (one Phon holds from before they left the church does not count), unless the church has no admin yet or they are an admin already. A failed exchange gets 400 `{ "problem": "sign-in-failed" }`. None of those changes anything. Anyone else becomes an admin and gets a Phon session: the church's first admin, or one more beside the admins it has. No one loses their role. Every admin from before gets a push, "New admin", that names the new admin. A failed push keeps the new admin, and is logged without names. A current admin who connects again is only signed in, and no one is alerted. A person the roster sync already knows as a member becomes an admin the same way.
@@ -153,9 +155,12 @@ GIF search sits behind the `ops_gif_search` flag, a kill switch for the KLIPY qu
 
 `apps/server/src/flags.ts` holds the one registry of flags: each flag's name, kind and default, and the wrangler var that holds its value. `apps/server/wrangler.jsonc` sets each var in `vars`, and a missing var, or one that is not a JSON boolean, reads as the flag's default, so a flip is a commit and a deploy. The Worker sends every flag's value to the app as `flags` on `GET /me`, and the app holds no value of its own, so a flag missing there is off. The Vitest suite runs every flag's var at its registry default, and a test that needs another value calls `turnFlag` or `setFlagVar` from `apps/server/test/support/flags.ts`.
 
-| Flag             | Kind  | Default | Var                       | Guards                                   |
-| ---------------- | ----- | ------- | ------------------------- | ---------------------------------------- |
-| `ops_gif_search` | `ops` | off     | `FLAG_OPS_GIF_SEARCH`, on | GIF search, which spends the KLIPY quota |
+An `ops` flag is a kill switch and stays. A `release` flag holds back a feature that is on `main` and not released, and goes once the feature is on for everyone.
+
+| Flag                | Kind      | Default | Var                           | Guards                                           |
+| ------------------- | --------- | ------- | ----------------------------- | ------------------------------------------------ |
+| `ops_gif_search`    | `ops`     | off     | `FLAG_OPS_GIF_SEARCH`, on     | GIF search, which spends the KLIPY quota         |
+| `release_push_taps` | `release` | off     | `FLAG_RELEASE_PUSH_TAPS`, off | A tap on a notification opening what it is about |
 
 ### Minimum app version
 

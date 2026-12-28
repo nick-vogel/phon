@@ -4,6 +4,7 @@ import type * as WebBrowser from 'expo-web-browser'
 import { act } from 'react'
 import { Alert, type AlertButton } from 'react-native'
 import { SESSION_STORAGE_KEY } from '../../src/api/session'
+import { store } from '../../src/store'
 
 /**
  * The fakes every router test runs on, registered once for every test file by Jest's
@@ -55,9 +56,26 @@ export function storeSession(token: string): void {
   mockSecureStore.set(SESSION_STORAGE_KEY, token)
 }
 
+const mockTappedPush = store<{ data: unknown } | null>(null)
+
+/** Taps a notification that carries `data`, before the app starts or while it runs. */
+export async function tapPush(data: unknown): Promise<void> {
+  await act(async () => mockTappedPush.set({ data }))
+}
+
+/** Whether a tapped notification is still waiting to be opened. */
+export function pushWaits(): boolean {
+  return mockTappedPush.get() !== null
+}
+
 jest.mock('../../src/push', () => ({
   keepRegisteredForPush: () => () => {},
   registeredPushToken: async () => null,
+  useTappedPush: () => {
+    const { useSyncExternalStore } = require('react')
+    return useSyncExternalStore(mockTappedPush.subscribe, mockTappedPush.get)
+  },
+  forgetTappedPush: () => mockTappedPush.set(null),
   subscribePushReceived: () => () => {},
   setAppBadgeCount: async () => false,
 }))
@@ -245,5 +263,6 @@ export function resetFakes(): void {
   urlListeners.clear()
   mockPlanningCenterAnswer = 'cancel'
   mockAlertAnswer = null
+  mockTappedPush.set(null)
   ;(globalThis.fetch as jest.Mock).mockClear()
 }

@@ -1,5 +1,6 @@
 import {
   Chat,
+  type ChatHandle,
   type IMessage,
   type MessageMenuItem,
   type PickedAttachment,
@@ -133,12 +134,13 @@ type Access = 'open' | 'unavailable' | 'not-signed-in'
  * A reaction that was not sent shows as not sent on its pill, and a tap on it sends it again.
  */
 export default function ChannelScreen() {
-  const { channelId, name, canPost, oversight, leads } = useLocalSearchParams<{
+  const { channelId, name, canPost, oversight, leads, messageId } = useLocalSearchParams<{
     channelId: string
     name?: string
     canPost?: string
     oversight?: string
     leads?: string
+    messageId?: string
   }>()
   // The server's answer, passed on by the channel list. Only an explicit "false" makes it
   // read-only: the server refuses a send it does not take anyway.
@@ -476,6 +478,28 @@ export default function ChannelScreen() {
     }, [channelId, overseeing]),
   )
 
+  // A tap on a notification opens the channel at its message, once, when the message has loaded. The
+  // library's list takes no scroll until it has drawn its rows, which it reports below. A message
+  // that is gone never loads, and the channel stays at its newest.
+  const chat = useRef<ChatHandle>(null)
+  const listDrawn = useRef(false)
+  const openAt = useRef<string | null>(null)
+  const loadedIds = useRef<ReadonlySet<string>>(new Set())
+  const openAtMessage = useCallback(() => {
+    const target = openAt.current
+    if (target === null || !listDrawn.current || !loadedIds.current.has(target)) return
+    openAt.current = null
+    chat.current?.scrollToMessage(target, { animated: false, isHighlighted: true })
+  }, [])
+  useEffect(() => {
+    openAt.current = messageId ?? null
+    openAtMessage()
+  }, [messageId, openAtMessage])
+  useEffect(() => {
+    loadedIds.current = new Set(messages.map(({ id }) => id))
+    openAtMessage()
+  }, [messages, openAtMessage])
+
   // The rows on screen, as the list reports them after each change: the read marker sends the
   // newest message among them. The list reports a new message in the commit that adds it, before
   // this screen's effects run, so each row's own ID and send time go, not a lookup in `messages`.
@@ -488,8 +512,10 @@ export default function ChannelScreen() {
         if (item !== undefined && item.delivery === undefined) rows.push(item)
       }
       readMarker.current?.seen(rows)
+      listDrawn.current = true
+      openAtMessage()
     },
-    [],
+    [openAtMessage],
   )
   // The config's own `id` keeps these rows apart from the chat library's pair (READ_MARKER_VIEWABILITY).
   const listProps = useMemo(
@@ -956,6 +982,7 @@ export default function ChannelScreen() {
           panel is off; the system keyboard has its own emoji key. `listProps` passes the rows
           on screen to the read marker. */}
       <Chat
+        chatRef={chat}
         messages={chatMessages}
         text={draft}
         onDraftChange={setDraft}

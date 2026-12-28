@@ -137,6 +137,20 @@ export function subscribePushReceived(listener: () => void): () => void {
 }
 
 /**
+ * What the notification the person last tapped carries, or null with none left to open. A tap that
+ * started the app is here too, on the first render or soon after it. It stays until
+ * `forgetTappedPush`, so the same tap is not opened twice.
+ */
+export function useTappedPush(): { data?: unknown } | null {
+  return Notifications.useLastNotificationResponse()?.notification.request.content ?? null
+}
+
+/** Drops the tap, once it was opened or there is nothing to open. */
+export function forgetTappedPush(): void {
+  Notifications.clearLastNotificationResponse()
+}
+
+/**
  * Sets the app icon's badge to the count, 0 clearing it. Answers false when the phone has no
  * badge to set: iOS without the badge permission, or an Android launcher with no badges. On
  * Android a count of 0 also dismisses every notification in the shade, so `showMentionBadge`

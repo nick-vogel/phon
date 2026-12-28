@@ -7,6 +7,8 @@ export type ChannelRouteParams = {
   canPost: string
   oversight: string
   leads: string
+  /** The message to open the channel at, from a tap on its notification. */
+  messageId?: string
 }
 
 /**

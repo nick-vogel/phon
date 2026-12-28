@@ -5,6 +5,7 @@ import { REGISTRY_NAME } from '../src/registry-name.ts'
 import { enterBirthdate, json, readBirthdate, seedChurch } from './support/church.ts'
 import { fetchDeployed, runScheduled } from './support/deployed.ts'
 import { EXPO_PUSH_ENDPOINT, fakeExpoPush, registerAll, tokenOf } from './support/expo-push.ts'
+import { DEFAULT_FLAGS } from './support/flags.ts'
 import {
   asSession,
   connectChurch,
@@ -384,7 +385,7 @@ describe('connecting a church, which names its first admin', () => {
       canManageBirthdates: true,
       canModerate: true,
       avatar: null,
-      flags: { ops_gif_search: false },
+      flags: DEFAULT_FLAGS,
     })
   })
 
