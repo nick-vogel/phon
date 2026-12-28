@@ -1,6 +1,5 @@
-// Imported first, so its Reanimated mock is registered before this file patches it.
 import { act, fireEvent, screen } from 'expo-router/testing-library'
-import type * as Reanimated from 'react-native-reanimated'
+import './shared-value-modify'
 
 /**
  * What a router test needs before the chat library draws a channel's messages and takes a tap on
@@ -10,25 +9,11 @@ import type * as Reanimated from 'react-native-reanimated'
  * phone-sized layout to each view that asks, and every view's `measureInWindow` answers with the
  * same size, so the rows draw and take taps. Once they do, the floating day header writes to a
  * Reanimated shared value with `modify`, which the Reanimated mock `expo-router/testing-library`
- * registers does not have, so this file adds it.
+ * registers does not have, so `shared-value-modify.ts` adds it.
  *
  * What this cannot observe: the sizes are made up, so where a row or a pill sits on the screen,
  * and how the rows wrap, are for the Simulator walk.
  */
-
-const reanimated = jest.requireMock<typeof Reanimated>('react-native-reanimated')
-const useSharedValue = reanimated.useSharedValue
-
-// `modify` as the real shared value runs it: the modifier gets the value and returns the new one.
-;(reanimated as { useSharedValue: unknown }).useSharedValue = <Value>(init: Value) =>
-  new Proxy(useSharedValue(init), {
-    get(target, property, receiver) {
-      if (property === 'modify') {
-        return (modifier: (value: Value) => Value) => target.set(modifier(target.get()))
-      }
-      return Reflect.get(target, property, receiver)
-    },
-  })
 
 /** A phone's chat area, in points. */
 const PHONE = { x: 0, y: 0, width: 390, height: 800 }

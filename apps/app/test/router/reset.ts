@@ -12,7 +12,7 @@ import { resetFakes } from './fakes'
  * keep their own files or use `jest.isolateModules`.
  */
 afterEach(async () => {
-  cleanup()
+  await cleanup()
   resetFakes()
   await clearSession()
   clearSyncAccountConnected()

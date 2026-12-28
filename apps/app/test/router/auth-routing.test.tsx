@@ -45,17 +45,6 @@ test('a signed-out launch on the email code sign-in link opens the sign-in scree
   expect(await findSignInButton()).toBeOnTheScreen()
 })
 
-test('the auth session return links leave the sign-in screen in place', async () => {
-  await startApp({ initialUrl: '/sign-in' })
-  await findSignInButton()
-
-  for (const link of AUTH_RETURNS) {
-    await openLink(link)
-    expect(await findSignInButton()).toBeOnTheScreen()
-    expect(screen.queryByRole('button', { name: 'Connect the sync account' })).toBeNull()
-  }
-})
-
 test('the auth session return links leave the email code sign-in screen in place', async () => {
   answerServer('GET', '/churches', { status: 200, body: { churches: [] } })
   await startApp({ initialUrl: '/sign-in' })

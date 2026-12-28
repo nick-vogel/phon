@@ -1,4 +1,3 @@
-import type { ChannelHistory, ChannelList, ChannelPeople, Member } from '@phon/api-types'
 import { router } from 'expo-router'
 import { fireEvent, screen } from 'expo-router/testing-library'
 import { act } from 'react'
@@ -10,6 +9,7 @@ import {
   planningCenterAnswers,
   serverRequests,
 } from './fakes'
+import { answerSignedIn } from './signed-in'
 import { startApp } from './start-app'
 import { findSignInButton } from './steps'
 import { connectSyncAccountFromSignIn, SYNC_CONNECTED_LINE } from './sync-connect'
@@ -18,26 +18,6 @@ import { connectSyncAccountFromSignIn, SYNC_CONNECTED_LINE } from './sync-connec
 // Photo upload and image download bypass global `fetch` and are covered in
 // `native-image-clients.test.tsx`; 426 update screens are in `update-required-call.test.tsx`
 // and `update-required-socket.test.tsx`.
-
-const MEMBER: Member = {
-  personId: 'person-1',
-  name: 'Ada Example',
-  role: 'member',
-  canCreate: [],
-  canAssignRoles: false,
-  canReadOversight: false,
-  canMarkUrgent: false,
-  canManageBirthdates: false,
-  canModerate: false,
-}
-
-const CHANNELS: ChannelList = {
-  channels: [{ id: 'channel-1', name: 'Welcome', kind: 'open', canPost: true }],
-}
-
-const HISTORY: ChannelHistory = { messages: [], authors: [] }
-
-const PEOPLE: ChannelPeople = { people: [] }
 
 test('every request to the server and every socket upgrade carries the app version', async () => {
   const socket = installChannelSocket()
@@ -60,11 +40,7 @@ test('every request to the server and every socket upgrade carries the app versi
   answerServer('POST', '/auth/session', { status: 200, body: { token: 'test-session' } })
   answerServer('POST', '/auth/connect', { status: 403, body: { problem: 'not-administrator' } })
   answerServer('POST', '/connect', { status: 204 })
-  answerServer('GET', '/me/oversight-notice', { status: 200, body: { seen: true } })
-  answerServer('GET', '/me', { status: 200, body: MEMBER })
-  answerServer('GET', '/channels', { status: 200, body: CHANNELS })
-  answerServer('GET', '/channels/channel-1/messages', { status: 200, body: HISTORY })
-  answerServer('GET', '/channels/channel-1/people', { status: 200, body: PEOPLE })
+  answerSignedIn()
   answerServer('POST', '/me/sign-out', { status: 204 })
 
   // Before sign-in: connecting the sync account and the church, then an email code sign-in.
