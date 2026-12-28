@@ -3,8 +3,6 @@ import { describe, it } from 'node:test'
 import { checkCode, choosePerson, listChurches, requestCode } from '../src/api/email-sign-in.ts'
 import { stubFetch } from './stub-fetch.ts'
 
-const ORIGIN = 'https://phon.example'
-
 function failing(): never {
   throw new TypeError('Network request failed')
 }
@@ -15,8 +13,8 @@ describe('listing the churches to sign in to', () => {
   it('reads GET /churches and answers its list', async () => {
     const { fetch, sent } = stubFetch(() => Response.json({ churches }))
 
-    assert.deepEqual(await listChurches(fetch, ORIGIN), { outcome: 'listed', churches })
-    assert.equal(sent[0]?.url, `${ORIGIN}/churches`)
+    assert.deepEqual(await listChurches(fetch), { outcome: 'listed', churches })
+    assert.equal(sent[0]?.url, '/churches')
     assert.equal(sent[0]?.method, 'GET')
   })
 
@@ -25,7 +23,7 @@ describe('listing the churches to sign in to', () => {
       Response.json({ problem: 'try-again' }, { status: 429, headers: { 'retry-after': '60' } }),
     )
 
-    assert.deepEqual(await listChurches(fetch, ORIGIN), { outcome: 'wait' })
+    assert.deepEqual(await listChurches(fetch), { outcome: 'wait' })
   })
 
   it('answers try-again for a server error, a body that is not a list, or no network', async () => {
@@ -35,7 +33,7 @@ describe('listing the churches to sign in to', () => {
       failing,
     ]) {
       const { fetch } = stubFetch(answer)
-      assert.deepEqual(await listChurches(fetch, ORIGIN), { outcome: 'try-again' })
+      assert.deepEqual(await listChurches(fetch), { outcome: 'try-again' })
     }
   })
 })
@@ -46,9 +44,9 @@ describe('asking for an email code', () => {
   it('posts the church and the address as JSON, and a 204 is sent', async () => {
     const { fetch, sent } = stubFetch(() => new Response(null, { status: 204 }))
 
-    assert.deepEqual(await requestCode(fetch, ORIGIN, request), { outcome: 'sent' })
+    assert.deepEqual(await requestCode(fetch, request), { outcome: 'sent' })
     assert.equal(sent.length, 1)
-    assert.equal(sent[0]?.url, `${ORIGIN}/auth/email/code`)
+    assert.equal(sent[0]?.url, '/auth/email/code')
     assert.equal(sent[0]?.method, 'POST')
     assert.equal(sent[0]?.headers['content-type'], 'application/json')
     assert.deepEqual(sent[0]?.body, request)
@@ -59,7 +57,7 @@ describe('asking for an email code', () => {
       Response.json({ problem: 'try-again' }, { status: 429, headers: { 'retry-after': '60' } }),
     )
 
-    assert.deepEqual(await requestCode(fetch, ORIGIN, request), { outcome: 'wait' })
+    assert.deepEqual(await requestCode(fetch, request), { outcome: 'wait' })
   })
 
   it('answers try-again for a 503, any other status, or no network', async () => {
@@ -70,7 +68,7 @@ describe('asking for an email code', () => {
       failing,
     ]) {
       const { fetch } = stubFetch(answer)
-      assert.deepEqual(await requestCode(fetch, ORIGIN, request), { outcome: 'try-again' })
+      assert.deepEqual(await requestCode(fetch, request), { outcome: 'try-again' })
     }
   })
 })
@@ -81,11 +79,11 @@ describe('checking an email code', () => {
   it('posts the church, the address and the code as JSON, and a 200 with a token signs in', async () => {
     const { fetch, sent } = stubFetch(() => Response.json({ token: 'pco-1.secret' }))
 
-    assert.deepEqual(await checkCode(fetch, ORIGIN, check), {
+    assert.deepEqual(await checkCode(fetch, check), {
       outcome: 'signed-in',
       token: 'pco-1.secret',
     })
-    assert.equal(sent[0]?.url, `${ORIGIN}/auth/email/session`)
+    assert.equal(sent[0]?.url, '/auth/email/session')
     assert.equal(sent[0]?.method, 'POST')
     assert.equal(sent[0]?.headers['content-type'], 'application/json')
     assert.deepEqual(sent[0]?.body, check)
@@ -94,7 +92,7 @@ describe('checking an email code', () => {
   it('answers wrong-code for a 400', async () => {
     const { fetch } = stubFetch(() => Response.json({ problem: 'wrong-code' }, { status: 400 }))
 
-    assert.deepEqual(await checkCode(fetch, ORIGIN, check), { outcome: 'wrong-code' })
+    assert.deepEqual(await checkCode(fetch, check), { outcome: 'wrong-code' })
   })
 
   it('answers wait for the 429 a caller past its limit gets', async () => {
@@ -102,7 +100,7 @@ describe('checking an email code', () => {
       Response.json({ problem: 'try-again' }, { status: 429, headers: { 'retry-after': '60' } }),
     )
 
-    assert.deepEqual(await checkCode(fetch, ORIGIN, check), { outcome: 'wait' })
+    assert.deepEqual(await checkCode(fetch, check), { outcome: 'wait' })
   })
 
   it('answers try-again for a 200 with no token, any other status, or no network', async () => {
@@ -114,7 +112,7 @@ describe('checking an email code', () => {
       failing,
     ]) {
       const { fetch } = stubFetch(answer)
-      assert.deepEqual(await checkCode(fetch, ORIGIN, check), { outcome: 'try-again' })
+      assert.deepEqual(await checkCode(fetch, check), { outcome: 'try-again' })
     }
   })
 })
@@ -129,7 +127,7 @@ describe('a code for an address several people share', () => {
   it('answers choose with the choice token and the names, in the order the server sent', async () => {
     const { fetch } = stubFetch(() => Response.json({ choiceToken: 'choice-secret', people }))
 
-    assert.deepEqual(await checkCode(fetch, ORIGIN, check), {
+    assert.deepEqual(await checkCode(fetch, check), {
       outcome: 'choose',
       choiceToken: 'choice-secret',
       people,
@@ -144,7 +142,7 @@ describe('a code for an address several people share', () => {
       { choiceToken: '', people },
     ]) {
       const { fetch } = stubFetch(() => Response.json(body))
-      assert.deepEqual(await checkCode(fetch, ORIGIN, check), { outcome: 'try-again' })
+      assert.deepEqual(await checkCode(fetch, check), { outcome: 'try-again' })
     }
   })
 })
@@ -155,11 +153,11 @@ describe('picking a name', () => {
   it('posts the church, the choice token and the person as JSON, and a 200 with a token signs in', async () => {
     const { fetch, sent } = stubFetch(() => Response.json({ token: 'pco-1.secret' }))
 
-    assert.deepEqual(await choosePerson(fetch, ORIGIN, choice), {
+    assert.deepEqual(await choosePerson(fetch, choice), {
       outcome: 'signed-in',
       token: 'pco-1.secret',
     })
-    assert.equal(sent[0]?.url, `${ORIGIN}/auth/email/choice`)
+    assert.equal(sent[0]?.url, '/auth/email/choice')
     assert.equal(sent[0]?.method, 'POST')
     assert.equal(sent[0]?.headers['content-type'], 'application/json')
     assert.deepEqual(sent[0]?.body, choice)
@@ -170,13 +168,13 @@ describe('picking a name', () => {
       Response.json({ problem: 'try-again' }, { status: 429, headers: { 'retry-after': '60' } }),
     )
 
-    assert.deepEqual(await choosePerson(fetch, ORIGIN, choice), { outcome: 'wait' })
+    assert.deepEqual(await choosePerson(fetch, choice), { outcome: 'wait' })
   })
 
   it('answers start-over for a 400', async () => {
     const { fetch } = stubFetch(() => Response.json({ problem: 'start-over' }, { status: 400 }))
 
-    assert.deepEqual(await choosePerson(fetch, ORIGIN, choice), { outcome: 'start-over' })
+    assert.deepEqual(await choosePerson(fetch, choice), { outcome: 'start-over' })
   })
 
   it('answers try-again for a 200 with no token, any other status, or no network', async () => {
@@ -186,7 +184,7 @@ describe('picking a name', () => {
       failing,
     ]) {
       const { fetch } = stubFetch(answer)
-      assert.deepEqual(await choosePerson(fetch, ORIGIN, choice), { outcome: 'try-again' })
+      assert.deepEqual(await choosePerson(fetch, choice), { outcome: 'try-again' })
     }
   })
 })

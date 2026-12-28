@@ -18,6 +18,7 @@ import {
   type CodeRequestOutcome,
   checkCode,
   choosePerson,
+  type Fetch,
   listChurches,
   type NameChoicePerson,
   requestCode,
@@ -30,6 +31,9 @@ const SIGN_IN_RETURN_URL = 'phon://sign-in'
 
 /** Where the server's sync account connect callback sends the browser back to the app. */
 const CONNECT_RETURN_URL = 'phon://connect'
+
+/** `serverFetch` by path. In a build with no API URL it rejects, as a failed request does. */
+const api: Fetch = async (path, init) => serverFetch(`${apiOrigin()}${path}`, init)
 
 /**
  * How a sign-in ended, as the browser and the server said: signed in, a person the church does
@@ -95,24 +99,17 @@ export async function connectChurch(): Promise<ConnectOutcome> {
 export async function connectSyncAccount(): Promise<SyncConnectOutcome | 'cancelled'> {
   const authorized = await authorize('/connect/start', CONNECT_RETURN_URL)
   if (typeof authorized === 'string') return authorized
-  const origin = originOrNull()
-  return origin === null ? 'failed' : connectSync(serverFetch, origin, authorized)
+  return connectSync(api, authorized)
 }
 
 /** The connected churches an email code sign-in picks from. */
 export function churchesForEmailSignIn(): Promise<ChurchListOutcome> {
-  const origin = originOrNull()
-  return origin === null
-    ? Promise.resolve({ outcome: 'try-again' })
-    : listChurches(serverFetch, origin)
+  return listChurches(api)
 }
 
 /** Asks the server to email a sign-in code to an address at a church. */
 export function sendEmailCode(request: EmailCodeRequest): Promise<CodeRequestOutcome> {
-  const origin = originOrNull()
-  return origin === null
-    ? Promise.resolve({ outcome: 'try-again' })
-    : requestCode(serverFetch, origin, request)
+  return requestCode(api, request)
 }
 
 /**
@@ -131,9 +128,7 @@ export type EmailSignInOutcome =
  * does, so the layout's guards then show the channels.
  */
 export async function signInWithEmailCode(check: EmailCodeCheck): Promise<EmailSignInOutcome> {
-  const origin = originOrNull()
-  if (origin === null) return 'try-again'
-  const checked = await checkCode(serverFetch, origin, check)
+  const checked = await checkCode(api, check)
   if (checked.outcome === 'choose') return checked
   if (checked.outcome !== 'signed-in') return checked.outcome
   await saveSession(checked.token)
@@ -147,20 +142,10 @@ export async function signInWithEmailCode(check: EmailCodeCheck): Promise<EmailS
 export async function signInAsChosenPerson(
   choice: EmailPersonChoice,
 ): Promise<'signed-in' | 'start-over' | 'wait' | 'try-again'> {
-  const origin = originOrNull()
-  if (origin === null) return 'try-again'
-  const chosen = await choosePerson(serverFetch, origin, choice)
+  const chosen = await choosePerson(api, choice)
   if (chosen.outcome !== 'signed-in') return chosen.outcome
   await saveSession(chosen.token)
   return 'signed-in'
-}
-
-function originOrNull(): string | null {
-  try {
-    return apiOrigin()
-  } catch {
-    return null
-  }
 }
 
 /**
@@ -180,7 +165,7 @@ async function authorize(
 
   let startUrl: string
   try {
-    startUrl = `${apiOrigin()}${startPath}?${query({ code_challenge: codeChallenge, state, nonce })}`
+    startUrl = `${apiOrigin()}${startPath}?${new URLSearchParams({ code_challenge: codeChallenge, state, nonce })}`
   } catch {
     return 'failed'
   }
@@ -210,10 +195,4 @@ async function s256(verifier: string): Promise<string> {
     encoding: Crypto.CryptoEncoding.BASE64,
   })
   return digest.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-}
-
-function query(params: Record<string, string>): string {
-  return Object.entries(params)
-    .map(([name, value]) => `${encodeURIComponent(name)}=${encodeURIComponent(value)}`)
-    .join('&')
 }

@@ -3,8 +3,7 @@ import type { Fetch } from './email-sign-in'
 
 /**
  * The server call that connects a church's sync account: the dedicated Planning Center account
- * the roster sync reads with. It takes the fetch to call with and the API origin, so a test runs
- * it with a stub.
+ * the roster sync reads with. It takes the fetch to call with, so a test runs it with a stub.
  */
 
 /**
@@ -19,11 +18,10 @@ export type SyncConnectOutcome = 'connected' | 'not-administrator' | 'failed'
  */
 export async function connectSync(
   fetch: Fetch,
-  origin: string,
   request: ConnectRequest,
 ): Promise<SyncConnectOutcome> {
   try {
-    const response = await fetch(`${origin}/connect`, {
+    const response = await fetch('/connect', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(request),

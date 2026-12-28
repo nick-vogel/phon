@@ -10,12 +10,12 @@ import type {
 
 /**
  * The email code sign-in's server calls, for a person whose only Planning Center login is Church
- * Center. Each takes the fetch to call with and the API origin, so a test runs it with a stub.
- * Each maps every server answer, and a call that never reached the server, to an outcome.
+ * Center. Each takes the fetch to call with, so a test runs it with a stub. Each maps every
+ * server answer, and a call that never reached the server, to an outcome.
  */
 
-/** The fetch these calls use: `serverFetch` in the app, a stub in a test. */
-export type Fetch = (url: string, init?: RequestInit) => Promise<Response>
+/** The fetch these calls use, by path: `serverFetch` on the API origin, or a stub in a test. */
+export type Fetch = (path: string, init?: RequestInit) => Promise<Response>
 
 export type ChurchListOutcome =
   | { outcome: 'listed'; churches: ConnectedChurch[] }
@@ -23,9 +23,9 @@ export type ChurchListOutcome =
   | { outcome: 'try-again' }
 
 /** The connected churches to pick from (`GET /churches`). */
-export async function listChurches(fetch: Fetch, origin: string): Promise<ChurchListOutcome> {
+export async function listChurches(fetch: Fetch): Promise<ChurchListOutcome> {
   try {
-    const response = await fetch(`${origin}/churches`, { method: 'GET' })
+    const response = await fetch('/churches', { method: 'GET' })
     if (response.status === 429) return { outcome: 'wait' }
     if (response.status !== 200) return { outcome: 'try-again' }
     const body = (await response.json()) as Partial<ChurchList> | null
@@ -49,11 +49,10 @@ export type CodeRequestOutcome =
 /** Asks for a sign-in code by email (`POST /auth/email/code`). */
 export async function requestCode(
   fetch: Fetch,
-  origin: string,
   request: EmailCodeRequest,
 ): Promise<CodeRequestOutcome> {
   try {
-    const response = await postJson(fetch, `${origin}/auth/email/code`, request)
+    const response = await postJson(fetch, '/auth/email/code', request)
     if (response.status === 429) return { outcome: 'wait' }
     return response.status === 204 ? { outcome: 'sent' } : { outcome: 'try-again' }
   } catch {
@@ -76,13 +75,9 @@ export type CodeCheckOutcome =
   | { outcome: 'try-again' }
 
 /** Signs in with the code from the email (`POST /auth/email/session`). */
-export async function checkCode(
-  fetch: Fetch,
-  origin: string,
-  check: EmailCodeCheck,
-): Promise<CodeCheckOutcome> {
+export async function checkCode(fetch: Fetch, check: EmailCodeCheck): Promise<CodeCheckOutcome> {
   try {
-    const response = await postJson(fetch, `${origin}/auth/email/session`, check)
+    const response = await postJson(fetch, '/auth/email/session', check)
     if (response.status === 400) return { outcome: 'wrong-code' }
     if (response.status === 429) return { outcome: 'wait' }
     if (response.status !== 200) return { outcome: 'try-again' }
@@ -125,11 +120,10 @@ export type PersonChoiceOutcome =
 /** Signs in as the person picked after a code check answered `choose` (`POST /auth/email/choice`). */
 export async function choosePerson(
   fetch: Fetch,
-  origin: string,
   choice: EmailPersonChoice,
 ): Promise<PersonChoiceOutcome> {
   try {
-    const response = await postJson(fetch, `${origin}/auth/email/choice`, choice)
+    const response = await postJson(fetch, '/auth/email/choice', choice)
     if (response.status === 400) return { outcome: 'start-over' }
     if (response.status === 429) return { outcome: 'wait' }
     if (response.status !== 200) return { outcome: 'try-again' }
@@ -142,8 +136,8 @@ export async function choosePerson(
   }
 }
 
-function postJson(fetch: Fetch, url: string, body: unknown): Promise<Response> {
-  return fetch(url, {
+function postJson(fetch: Fetch, path: string, body: unknown): Promise<Response> {
+  return fetch(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
