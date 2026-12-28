@@ -1,4 +1,5 @@
 import type { ChannelList, Member } from '@phon/api-types'
+import { userEvent } from '@testing-library/react-native'
 import { fireEvent, screen, testRouter, waitFor } from 'expo-router/testing-library'
 import { AccessibilityInfo, StyleSheet } from 'react-native'
 import { alertAnswers, answerServer, holdServer, planningCenterAnswers } from './fakes'
@@ -316,6 +317,65 @@ test('a sync account connect that finishes takes an earlier sign-in outcome off 
 
   expect(await screen.findByText(SYNC_CONNECTED_LINE)).toBeOnTheScreen()
   expect(screen.queryByText(/Phon does not know you for this church yet/)).toBeNull()
+})
+
+// phon#161
+test('an outcome a finished sync account connect replaced does not come back when the person leaves the success line and returns', async () => {
+  planningCenterAnswers('cancel')
+  answerServer('POST', '/connect', { status: 204 })
+  await startApp({ initialUrl: '/sign-in' })
+  await fireEvent.press(await findSignInButton())
+  const cancelled = (await screen.findByText('Sign-in was cancelled.')).props.children
+  planningCenterAnswers('approve')
+
+  await connectSyncAccountFromSignIn()
+
+  const connected = (await screen.findByText(SYNC_CONNECTED_LINE)).props.children
+  expect(screen.queryByText(cancelled)).toBeNull()
+
+  await openSyncAccountScreen()
+  await testRouter.back('/sign-in')
+
+  expect(await findSignInButton()).toBeOnTheScreen()
+  expect(screen.queryByText(connected)).toBeNull()
+  expect(screen.queryByText(cancelled)).toBeNull()
+  expect(announce.mock.calls).toEqual([[cancelled], [connected]])
+})
+
+test('an outcome with no success line stays when the person leaves the sign-in screen and returns', async () => {
+  planningCenterAnswers('cancel')
+  await startApp({ initialUrl: '/sign-in' })
+  await fireEvent.press(await findSignInButton())
+  const cancelled = (await screen.findByText('Sign-in was cancelled.')).props.children
+
+  await openSyncAccountScreen()
+  await testRouter.back('/sign-in')
+
+  expect(await screen.findByText(cancelled)).toBeOnTheScreen()
+  expect(announce.mock.calls).toEqual([[cancelled]])
+})
+
+// The person goes back while the server still answers the connect, and starts a sign-in.
+test('a sign-in that ends after a slow sync account connect landed shows its outcome', async () => {
+  planningCenterAnswers('approve')
+  const connect = holdServer('POST', '/connect')
+  const session = holdServer('POST', '/auth/session')
+  await startApp({ initialUrl: '/sign-in' })
+  await openSyncAccountScreen()
+  // Not `fireEvent.press`, which settles only when the action does, after its held answer.
+  await userEvent.press(screen.getByRole('button', { name: 'Connect the sync account' }))
+  await waitFor(() => expect(connect.count).toBe(1))
+  await testRouter.back('/sign-in')
+  await userEvent.press(await findSignInButton())
+  await waitFor(() => expect(session.count).toBe(1))
+
+  await connect.answer(0, { status: 204 })
+  const connected = (await screen.findByText(SYNC_CONNECTED_LINE)).props.children
+  await session.answer(0, { status: 403, body: { problem: 'not-known' } })
+
+  const line = await screen.findByText(/Phon does not know you for this church yet/)
+  expect(announce.mock.calls).toEqual([[connected], [line.props.children]])
+  expect(screen.queryByText(connected)).toBeNull()
 })
 
 test('a member the roster sync knows signs out, connects the church, and gets the admin rows in Settings', async () => {
