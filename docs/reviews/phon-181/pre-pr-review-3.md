@@ -121,3 +121,11 @@ Tests added by the fixes: 6 cases (3 for birthdates and 1 for the badge on the s
 ## Verdict
 
 **Not ready to open the PR yet.** The one gate is finding 1 above, a single statement in the directory with its test and comments. Everything else review 1 asked for is closed.
+
+## Remediation
+
+| Finding | State | Commit    | Proof                                                                                                                                                                        |
+| ------- | ----- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1       | Fixed | `32dbe81` | The test of `repro/`, now in `birthdate-entry.test.ts`, failed first and passes. A second one holds that an under-18 entry Planning Center refuses leaves no request waiting |
+
+At `32dbe81`, on Node 24: lint and type check pass, 982 and 30 server tests pass, and 333 and 183 app tests pass. `repro/` is not committed, since its test is in the suite. After a failed under-18 entry the app still names the earlier date as waiting until the screen opens again. That stays open.
