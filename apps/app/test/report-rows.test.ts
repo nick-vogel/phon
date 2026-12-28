@@ -12,7 +12,6 @@ function report(overrides: Partial<Report> = {}): Report {
     reportId: 'r1',
     channelId: 'c1',
     channelName: 'worship-team',
-    reporterId: 'reporter',
     reporterName: 'Sam Rivera',
     reportedAt: '2026-11-02T10:30:00.000Z',
     authorId: 'author',

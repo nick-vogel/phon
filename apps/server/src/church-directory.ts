@@ -375,8 +375,8 @@ export class ChurchDirectory extends DurableObject<Env> {
     if (caller === null) return 'not-known'
     if (!mayManageBirthdates(caller.role)) return 'forbidden'
     const rows = this.ctx.storage.sql
-      .exec<{ person_id: string; name: string; birthdate: string; requested_at: string }>(
-        `SELECT r.person_id, p.name, r.birthdate, r.requested_at FROM birthdate_requests r
+      .exec<{ person_id: string; name: string; birthdate: string }>(
+        `SELECT r.person_id, p.name, r.birthdate FROM birthdate_requests r
          JOIN people p ON p.church_id = r.church_id AND p.person_id = r.person_id
          WHERE r.church_id = ? AND p.left_at IS NULL
          ORDER BY r.requested_at, r.rowid`,
@@ -388,7 +388,6 @@ export class ChurchDirectory extends DurableObject<Env> {
         personId: row.person_id,
         name: row.name,
         birthdate: row.birthdate,
-        requestedAt: row.requested_at,
       })),
     }
   }
@@ -1320,12 +1319,10 @@ export class ChurchDirectory extends DurableObject<Env> {
         channelId: row.channel_id,
         channelName: row.channel_name,
         messageId: row.message_id,
-        ...(row.author_id === identity.personId
-          ? HIDDEN_REPORTER
-          : {
-              reporterId: row.reporter_id,
-              reporterName: row.reporter_name ?? row.reporter_id,
-            }),
+        reporterName:
+          row.author_id === identity.personId
+            ? HIDDEN_REPORTER
+            : (row.reporter_name ?? row.reporter_id),
         reportedAt: row.reported_at,
         authorId: row.author_id,
         authorName: row.author_name ?? row.author_id,
@@ -1428,13 +1425,12 @@ export class ChurchDirectory extends DurableObject<Env> {
     const rows = this.ctx.storage.sql
       .exec<{
         view_id: string
-        admin_id: string
         admin_name: string
         channel_id: string
         channel_name: string
         opened_at: string
       }>(
-        `SELECT v.view_id, v.admin_id, p.name AS admin_name, v.channel_id, c.name AS channel_name, v.opened_at
+        `SELECT v.view_id, p.name AS admin_name, v.channel_id, c.name AS channel_name, v.opened_at
          FROM oversight_views v
          JOIN people p ON p.church_id = v.church_id AND p.person_id = v.admin_id
          JOIN channels c ON c.church_id = v.church_id AND c.channel_id = v.channel_id
@@ -1445,7 +1441,6 @@ export class ChurchDirectory extends DurableObject<Env> {
     return {
       views: rows.map((row) => ({
         viewId: row.view_id,
-        adminId: row.admin_id,
         adminName: row.admin_name,
         channelId: row.channel_id,
         channelName: row.channel_name,
@@ -3880,7 +3875,7 @@ export interface FiledReport {
  * Who a report says filed it, to the moderator whose own message it is about. The app shows the
  * name after "Reported by".
  */
-const HIDDEN_REPORTER = { reporterId: '', reporterName: 'a member' }
+const HIDDEN_REPORTER = 'a member'
 
 /**
  * The open reports a moderator may see, as `openReports` answers them, without the reported
