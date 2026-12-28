@@ -1,3 +1,5 @@
+import { ReadableStream, type ReadableStreamDefaultController } from 'node:stream/web'
+import { TextEncoder } from 'node:util'
 import type { ChannelList, Member, Report } from '@phon/api-types'
 import { fireEvent, screen, testRouter } from 'expo-router/testing-library'
 import { act } from 'react'
@@ -8,7 +10,7 @@ import {
   AppState,
   type AppStateStatus,
 } from 'react-native'
-import { channelsChanged, getMe } from '../../src/api/client'
+import { channelsChanged, forgetMe, getMe } from '../../src/api/client'
 import { bearerToken, saveSession } from '../../src/api/session'
 import type * as Push from '../../src/push'
 import { markUrgentSetupSeen } from '../../src/urgent-setup'
@@ -671,5 +673,94 @@ describe('phon#160: a read of the member that never answers', () => {
 
     expect(await getMe()).toEqual(ADMIN)
     expect(fetched).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('phon#160: a read of the member whose answer comes in pieces', () => {
+  const NAMED: Member = { ...MEMBER, name: 'Zoë Example' }
+  const bytes = new TextEncoder().encode(JSON.stringify(NAMED))
+  // Inside the two bytes of the "ë", so neither piece is text on its own.
+  const split = bytes.indexOf(0xc3) + 1
+
+  /** Has the next request answered at once, with a body that the test sends piece by piece. */
+  function answerInPieces() {
+    let body: ReadableStreamDefaultController<Uint8Array> | undefined
+    const dropped = jest.fn()
+    const stream = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        body = controller
+      },
+      cancel: dropped,
+    })
+    const fetched = globalThis.fetch as jest.Mock
+    // React Native's types know no stream as a body.
+    fetched.mockResolvedValueOnce(new Response(stream as unknown as string))
+    return {
+      dropped,
+      send: (piece: Uint8Array) => act(async () => body?.enqueue(piece)),
+      end: () => act(async () => body?.close()),
+    }
+  }
+
+  const wait = (ms: number) => act(async () => jest.advanceTimersByTime(ms))
+
+  beforeEach(async () => {
+    jest.useFakeTimers()
+    await saveSession('test-session')
+  })
+
+  test('is not cut off while pieces still arrive, however long the whole answer takes', async () => {
+    const answer = answerInPieces()
+    const waiting = [getMe(), getMe()]
+    const settled = jest.fn()
+    Promise.all(waiting).then(settled, settled)
+
+    await wait(9_000)
+    await answer.send(bytes.slice(0, split))
+    await wait(9_000)
+    await answer.send(bytes.slice(split))
+    await wait(9_000)
+    expect(settled).not.toHaveBeenCalled()
+    await answer.end()
+
+    expect(await Promise.all(waiting)).toEqual([NAMED, NAMED])
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1)
+    expect(jest.getTimerCount()).toBe(0)
+  })
+
+  test('fails ten seconds after its last piece, lets the answer go, and the next read asks again', async () => {
+    const answer = answerInPieces()
+    const failed = jest.fn()
+    getMe().catch(failed)
+    await wait(9_000)
+    await answer.send(bytes.slice(0, split))
+    await wait(5_000)
+    // An empty piece is no progress.
+    await answer.send(new Uint8Array())
+    await wait(4_999)
+    expect(failed).not.toHaveBeenCalled()
+    await wait(1)
+
+    expect(failed).toHaveBeenCalledTimes(1)
+    expect(answer.dropped).toHaveBeenCalledTimes(1)
+    expect(jest.getTimerCount()).toBe(0)
+    answerServer('GET', '/me', { status: 200, body: MEMBER })
+    expect(await getMe()).toEqual(MEMBER)
+  })
+
+  test('does not replace a newer read when it ends after the member was forgotten', async () => {
+    const answer = answerInPieces()
+    const older = getMe()
+    await answer.send(bytes.slice(0, split))
+    forgetMe()
+    answerServer('GET', '/me', { status: 200, body: MEMBER })
+    expect(await getMe()).toEqual(MEMBER)
+
+    await answer.send(bytes.slice(split))
+    await answer.end()
+
+    expect(await older).toEqual(NAMED)
+    expect(await getMe()).toEqual(MEMBER)
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2)
   })
 })

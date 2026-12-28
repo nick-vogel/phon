@@ -32,6 +32,7 @@ import type {
 import { fetch as expoFetch } from 'expo/fetch'
 import { File } from 'expo-file-system'
 import { noteUpdateRequired, serverFetch, serverHeaders } from './app-version'
+import { jsonInParts } from './body-parts'
 import { apiOrigin } from './config'
 import { imagePart } from './image-part'
 import { authorizationHeader, bearerToken, clearSession, subscribeSession } from './session'
@@ -154,12 +155,14 @@ export function forgetMe(): void {
 
 /**
  * The signed-in member, loaded once and kept for the session. Everyone who asks while it loads
- * waits for the same request, so it fails when no answer comes within `MEMBER_LIMIT_MS`. A failed
- * load is not kept: the next call asks again.
+ * waits for the same request, so it fails once nothing has arrived for `MEMBER_LIMIT_MS`: an answer
+ * that is still coming in is not cut off. A failed load is not kept: the next call asks again.
  */
 export function getMe(): Promise<Member> {
   if (me === null) {
-    const loading = withinLimit(MEMBER_LIMIT_MS, (signal) => get<Member>('/me', signal))
+    const loading = withinLimit(MEMBER_LIMIT_MS, async (signal, restart) =>
+      jsonInParts<Member>(await call('/me', { method: 'GET', signal }), signal, restart),
+    )
     me = loading
     loading.catch(() => {
       if (me === loading) me = null
