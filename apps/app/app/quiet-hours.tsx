@@ -36,8 +36,9 @@ type Load =
 
 /**
  * The signed-in person's quiet hours: off, or one daily window in this phone's time zone, during
- * which nothing pushes to them but an urgent message. The phone's zone goes with every save, and
- * after a save the screen shows what the server answers, not what was sent.
+ * which no message pushes to them but an urgent one, and a new report still pushes to a moderator.
+ * The phone's zone goes with every save, and after a save the screen shows what the server answers,
+ * not what was sent.
  */
 export default function QuietHoursScreen() {
   const calendar = getCalendars()[0]
@@ -151,7 +152,7 @@ export default function QuietHoursScreen() {
         />
         <SectionFooter
           text={
-            'During quiet hours Phon sends you no alerts, announcements included. Only an urgent message from an admin or chat admin comes through. Everything else waits in its channel.'
+            'During quiet hours Phon sends you no alerts, announcements included. Only an urgent message from an admin or chat admin comes through, or a new report if you are an admin or chat admin. Everything else waits in the app.'
           }
         />
       </View>
