@@ -1,6 +1,6 @@
 import { ReadableStream, type ReadableStreamDefaultController } from 'node:stream/web'
 import { TextEncoder } from 'node:util'
-import type { Report } from '@phon/api-types'
+import type { Member, Report } from '@phon/api-types'
 import { fireEvent, screen, testRouter } from 'expo-router/testing-library'
 import { act } from 'react'
 import {
