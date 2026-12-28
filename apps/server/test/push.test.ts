@@ -825,6 +825,48 @@ describe('a message deleted before its push leaves', () => {
     expect(await expo.pushesFor(mistake.id, { after: marker.id })).toEqual([])
   })
 
+  /**
+   * Ana posts to this many people, one device each, and deletes the message while Expo is answering
+   * the first request of its pushes. Answers the pushes Expo took.
+   */
+  async function deletedWhileExpoAnswers(
+    people: number,
+    experienceOf: (token: string) => string = () => PHON_EXPERIENCE,
+  ) {
+    const expo = fakeExpoPush({ experienceOf })
+    const crowd = Array.from({ length: people }, (_, i) => ({
+      personId: `p${String(i).padStart(3, '0')}`,
+      name: `Person ${i}`,
+    }))
+    const ids = crowd.map(({ personId }) => personId)
+    const { churchId } = await seedChurch({
+      people: [ana, ...crowd],
+      channels: [
+        { channelId: 'everyone', name: 'everyone', kind: 'private', members: ['ana', ...ids] },
+      ],
+    })
+    await registerAll(churchId, ids)
+    expo.hold()
+    const mistake = await postMessage(churchId, 'ana', 'everyone', 'Sent by mistake')
+    await expo.waitUntilHeld()
+    expect((await deleteMessage(churchId, 'ana', 'everyone', mistake.id)).status).toBe(204)
+    expo.release()
+    await alertsSent(churchId, 'everyone')
+    return expo.pushes()
+  }
+
+  it('is in no request to Expo after the one its author deletes it during', async () => {
+    expect(await deletedWhileExpoAnswers(101)).toHaveLength(100)
+  })
+
+  it('is not sent again by project when its author deletes it while Expo refuses the first request', async () => {
+    const pushes = await deletedWhileExpoAnswers(2, (token) =>
+      token.includes('p000') ? '@example/other' : PHON_EXPERIENCE,
+    )
+
+    expect(pushes).toEqual([])
+  })
+
   it('is not pushed when a moderator removes it while it waits in the queue', async () => {
     const expo = fakeExpoPush()
     expo.hold()

@@ -1114,7 +1114,8 @@ export class Channel extends DurableObject<Env> {
    * Sends the pushes the church directory's alert decision answers for one stored message. A
    * message deleted or removed before its pushes leave, while it waits in the queue or while the
    * directory or the registry answers, is not pushed. One deleted while it waits is not handed to
-   * the directory either.
+   * the directory either. One deleted while Expo answers is in no later request, and a request
+   * already sent is not taken back.
    */
   private async alert(message: Message): Promise<void> {
     const live = () => this.liveRow(message.churchId, message.channelId, message.id) !== null
