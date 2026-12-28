@@ -1,9 +1,8 @@
-import { spawnSync } from 'node:child_process'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { gitIn, initScratchRepo, runIn } from './lib/scratch-repo.mjs'
 
 // check-release-tag.mjs against a scratch git repository, whose `main` stands in for origin/main.
 const SCRIPT = fileURLToPath(new URL('./check-release-tag.mjs', import.meta.url))
@@ -15,12 +14,6 @@ afterEach(async () => {
     dir = undefined
   }
 })
-
-function gitIn(cwd, ...args) {
-  const result = spawnSync('git', args, { cwd, encoding: 'utf8' })
-  if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`)
-  return result.stdout.trim()
-}
 
 function git(...args) {
   return gitIn(dir, ...args)
@@ -38,10 +31,7 @@ function commit(file, message) {
 }
 
 async function initRepo() {
-  const repo = await mkdtemp(join(tmpdir(), 'release-tag-'))
-  gitIn(repo, 'init', '-q', '-b', 'main')
-  gitIn(repo, 'config', 'user.name', 'Maintainer')
-  gitIn(repo, 'config', 'user.email', 'maintainer@users.noreply.github.com')
+  const repo = await initScratchRepo('release-tag-')
   const sha = await commitIn(repo, 'README.md', 'First commit')
   return { repo, sha }
 }
@@ -54,7 +44,7 @@ async function scratch() {
 }
 
 function check(args, cwd = dir) {
-  return spawnSync('node', [SCRIPT, ...args], { cwd, encoding: 'utf8' })
+  return runIn(cwd, SCRIPT, args)
 }
 
 describe('the release tag check', () => {
@@ -193,5 +183,14 @@ describe('the release tag check', () => {
 
     expect(result.status).toBe(2)
     expect(result.stderr).toContain('--main')
+  })
+
+  // Without this, a mistyped --newest would let a rollback run on an older tag.
+  it('refuses an option it does not know, naming it', () => {
+    const args = ['--tag', 'server-2026-12-06.1', '--commit', sharedSha, '--main', 'main']
+    const result = check([...args, '--newst'], sharedDir)
+
+    expect(result.status).toBe(2)
+    expect(result.stderr).toContain("check-release-tag: Unknown option '--newst'")
   })
 })

@@ -38,6 +38,7 @@ import { HeaderIconButton } from '../src/ui/header-icon-button'
 import { ListRow } from '../src/ui/list-row'
 import { CHANNEL_BADGE_COLOURS } from '../src/ui/list-row-colours'
 import { SectionHeader } from '../src/ui/section-header'
+import { useAnnounced } from '../src/use-announced'
 
 /** Each kind's glyph before the channel's name. A new kind fails the type check until it has one. */
 const KIND_ICONS: Record<ChannelKind, LucideIcon> = {
@@ -184,7 +185,12 @@ export default function ChannelList() {
       void refresh()
       // Only while the list is in view: a hidden one reloads when it comes back, and the push
       // itself sets the icon's badge.
-      return subscribePushReceived(() => void refresh())
+      const unsubscribe = subscribePushReceived(() => void refresh())
+      return () => {
+        // The list stays mounted under the next screen, where a pull that failed would be spoken.
+        pullWaits.current = false
+        unsubscribe()
+      }
     }, [refresh]),
   )
 
@@ -223,6 +229,8 @@ export default function ChannelList() {
     now: new Date(),
     uses24hourClock: getCalendars()[0]?.uses24hourClock ?? null,
   })
+  const pullLine = view.kind === 'failed' ? null : pullFailure
+  useAnnounced(pullLine)
 
   return (
     <ScrollView
@@ -237,11 +245,7 @@ export default function ChannelList() {
         />
       }
     >
-      {pullFailure !== null && view.kind !== 'failed' && (
-        <Text style={[styles.note, styles.pullFailure]} accessibilityLiveRegion="polite">
-          {pullFailure}
-        </Text>
-      )}
+      {pullLine !== null && <Text style={[styles.note, styles.pullFailure]}>{pullLine}</Text>}
       {view.kind === 'loading' && (
         <View style={styles.centred}>
           <Text style={styles.note}>Loading channels</Text>

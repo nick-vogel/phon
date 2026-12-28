@@ -48,7 +48,7 @@ const run = (childCommand, childArgs, env) => {
 
 let command
 try {
-  command = profileArgv({ root, execPath: process.execPath, profile, args })
+  command = profileArgv({ profile, args })
 } catch (error) {
   console.error(`with-env: ${error.message}`)
   process.exit(2)
@@ -93,12 +93,6 @@ if (inner) {
       `with-env: no ${source.file}, so the values come from ${dotenv ? '.env' : 'the shell alone'}.`,
     )
   }
-  const layered = childEnv({ env: process.env, dotenv, sopsFile: envFile !== null })
-  if (layered.dropped.length > 0) {
-    console.error(
-      `with-env: left out of .env, because they are per-lane: ${layered.dropped.join(', ')}`,
-    )
-  }
   const plan = outerSpawn({ envFile, execPath: process.execPath, self: SELF, profile, args })
-  run(plan.command, plan.args, layered.env)
+  run(plan.command, plan.args, childEnv({ env: process.env, dotenv }))
 }

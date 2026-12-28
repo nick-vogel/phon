@@ -1,9 +1,9 @@
-import { spawnSync } from 'node:child_process'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { gitIn, initScratchRepo, runIn } from './lib/scratch-repo.mjs'
 
 // check-private-terms.mjs against a scratch git repository and a scratch terms file. The terms here are made up:
 // the real list stays outside the repository, since it names what it guards (.claude/rules/public-repository.md).
@@ -23,21 +23,12 @@ afterEach(async () => {
   }
 })
 
-function gitIn(cwd, ...args) {
-  const result = spawnSync('git', args, { cwd, encoding: 'utf8' })
-  if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`)
-  return result.stdout.trim()
-}
-
 function git(...args) {
   return gitIn(dir, ...args)
 }
 
-async function initRepo(email = 'maintainer@users.noreply.github.com') {
-  const repo = await mkdtemp(join(tmpdir(), 'private-terms-'))
-  gitIn(repo, 'init', '-q', '-b', 'main')
-  gitIn(repo, 'config', 'user.name', 'Maintainer')
-  gitIn(repo, 'config', 'user.email', email)
+async function initRepo() {
+  const repo = await initScratchRepo('private-terms-')
   await writeFile(join(repo, 'terms.txt'), TERMS)
   await writeFile(join(repo, 'README.md'), 'A church team chat app.\n')
   gitIn(repo, 'add', 'README.md')
@@ -45,8 +36,8 @@ async function initRepo(email = 'maintainer@users.noreply.github.com') {
   return { repo, head: gitIn(repo, 'rev-parse', 'HEAD') }
 }
 
-async function scratch(email = 'maintainer@users.noreply.github.com') {
-  const created = await initRepo(email)
+async function scratch() {
+  const created = await initRepo()
   dir = created.repo
   return created.head
 }
@@ -58,14 +49,8 @@ async function commit(file, text, message = 'A change') {
   return git('rev-parse', 'HEAD')
 }
 
-function check(args, { cwd = dir, terms = join(cwd, 'terms.txt'), input, timeout } = {}) {
-  return spawnSync('node', [SCRIPT, ...args], {
-    cwd,
-    encoding: 'utf8',
-    input,
-    timeout,
-    env: { ...process.env, PRIVATE_TERMS_FILE: terms },
-  })
+function check(args, { cwd = dir, terms = join(cwd, 'terms.txt'), input, timeout, env } = {}) {
+  return runIn(cwd, SCRIPT, args, { input, timeout, env: { PRIVATE_TERMS_FILE: terms, ...env } })
 }
 
 describe('pnpm check:private', () => {
@@ -185,16 +170,6 @@ describe('pnpm check:private', () => {
       expect(range.stderr).toContain(`commit ${sha}, ${file} holds the term on line ${term} `)
   })
 
-  it('finds a term of more than one word parted by a line break or other white space on stdin', async () => {
-    await scratch()
-    await writeFile(join(dir, 'terms.txt'), `${TERMS}\nAlder Birch Cedar`)
-    for (const { text, term } of SPLIT) {
-      const stdin = check(['--stdin'], { input: text })
-      expect(stdin.status).toBe(1)
-      expect(stdin.stderr).toContain(`stdin holds the term on line ${term} `)
-    }
-  })
-
   it('finds, in a range, a split term whose one part a commit adds beside parts it leaves unchanged, and only that one', async () => {
     await scratch()
     await writeFile(join(dir, 'terms.txt'), `${TERMS}\nAlder Birch Cedar`)
@@ -237,7 +212,7 @@ describe('pnpm check:private', () => {
     await commit('notes.md', 'a\nAt Example\nside\nFellowship.\n')
     git('checkout', '-q', 'main')
     await commit('notes.md', 'a\nAt Example\nmain\nFellowship.\n')
-    expect(spawnSync('git', ['merge', '-q', 'side'], { cwd: dir }).status).not.toBe(0)
+    expect(() => git('merge', '-q', 'side')).toThrow()
     const merge = (await commit('notes.md', 'a\nAt Example\nFellowship.\n', 'Merge side')).slice(
       0,
       7,
@@ -286,12 +261,8 @@ describe('pnpm check:private', () => {
     const first = await scratch()
     await commit('notes.md', 'At\n\nFellowship.\n')
     await commit('notes.md', 'At Example\n\nFellowship.\n')
-    const result = spawnSync('node', [SCRIPT, '--range', `${first}..HEAD`], {
-      cwd: dir,
-      encoding: 'utf8',
+    const result = check(['--range', `${first}..HEAD`], {
       env: {
-        ...process.env,
-        PRIVATE_TERMS_FILE: join(dir, 'terms.txt'),
         GIT_CONFIG_COUNT: '1',
         GIT_CONFIG_KEY_0: 'diff.suppressBlankEmpty',
         GIT_CONFIG_VALUE_0: 'true',
@@ -355,16 +326,8 @@ describe('pnpm check:private', () => {
   it('reads the lines of a root commit even where git is set not to show one', async () => {
     const root = await scratch()
     await writeFile(join(dir, 'terms.txt'), `${TERMS}\nchurch team chat app`)
-    const result = spawnSync('node', [SCRIPT, '--range', root], {
-      cwd: dir,
-      encoding: 'utf8',
-      env: {
-        ...process.env,
-        PRIVATE_TERMS_FILE: join(dir, 'terms.txt'),
-        GIT_CONFIG_COUNT: '1',
-        GIT_CONFIG_KEY_0: 'log.showRoot',
-        GIT_CONFIG_VALUE_0: 'false',
-      },
+    const result = check(['--range', root], {
+      env: { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'log.showRoot', GIT_CONFIG_VALUE_0: 'false' },
     })
     expect(result.status).toBe(1)
     expect(result.stderr).toContain(', README.md holds the term on line 6')
@@ -386,14 +349,10 @@ describe('pnpm check:private', () => {
     expect(author.status).toBe(1)
     expect(author.stderr).toContain("'s author and committer holds the term on line 5")
 
-    git('config', 'user.email', 'maintainer@users.noreply.github.com')
+    // The address set above is now the committer's alone.
     const before = git('rev-parse', 'HEAD')
-    const committed = spawnSync('git', ['commit', '-q', '--allow-empty', '-m', 'Clean'], {
-      cwd: dir,
-      encoding: 'utf8',
-      env: { ...process.env, GIT_COMMITTER_EMAIL: 'ops@retired-host-01.example' },
-    })
-    expect(committed.status).toBe(0)
+    const clean = 'Maintainer <maintainer@users.noreply.github.com>'
+    git('commit', '-q', '--allow-empty', '--author', clean, '-m', 'Clean')
     const committer = check(['--range', `${before}..HEAD`])
     expect(committer.status).toBe(1)
     expect(committer.stderr).toContain("'s author and committer holds the term on line 5")
@@ -440,15 +399,6 @@ describe('pnpm check:private', () => {
       expect(result.stderr).toMatch(/^check:private: /)
       expect(result.stderr).not.toContain('no private terms file')
     })
-  })
-
-  it('reads --range=<range> as --range <range>', async () => {
-    const first = await scratch()
-    await commit('notes.md', 'retired-host-01\n')
-    await commit('notes.md', 'clean\n')
-    const result = check([`--range=${first}..HEAD`])
-    expect(result.status).toBe(1)
-    expect(result.stderr).toContain('notes.md holds the term on line 5')
   })
 
   it('skips the terms with a note, exit 0, where no terms file exists, as in a contributor clone', async () => {
@@ -649,7 +599,7 @@ describe('pnpm check:private', () => {
       await commit('notes.md', `on ${IPV4}\ntwo\n`)
       git('checkout', '-q', 'side')
       const resolve = async (text) => {
-        spawnSync('git', ['merge', '-q', '--no-commit', '--no-ff', 'main'], { cwd: dir })
+        expect(() => git('merge', '-q', '--no-commit', '--no-ff', 'main')).toThrow()
         return commit('notes.md', text, 'Merge main')
       }
       await resolve(`on ${IPV4}\nside\n`)

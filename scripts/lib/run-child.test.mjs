@@ -1,25 +1,16 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
+
+import { useTempDirs } from './temp-dirs.mjs'
 
 // eng-pipeline#53. Every launcher that runs one child (here, the env wrapper) hands its exit status back to pnpm, and passes Ctrl-C on. A launcher
 // that reports 0 when its dev server was interrupted tells pnpm, and any
 // script chained after it, that the run passed.
 
 const RUN_CHILD = join(import.meta.dirname, 'run-child.mjs')
-const dirs = []
-
-afterEach(() => {
-  while (dirs.length > 0) rmSync(dirs.pop(), { recursive: true, force: true })
-})
-
-function tempDir(prefix) {
-  const dir = mkdtempSync(join(tmpdir(), prefix))
-  dirs.push(dir)
-  return dir
-}
+const tempDir = useTempDirs()
 
 /** A launcher script that runs `command args` through runChild. */
 function launcher(command, args) {
