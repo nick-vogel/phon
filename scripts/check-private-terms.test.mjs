@@ -296,7 +296,19 @@ describe('pnpm check:private', () => {
     await commit('retired-host-01.png', Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2]))
     const result = check([])
     expect(result.status).toBe(1)
-    expect(result.stderr).toContain('path retired-host-01.png holds the term on line 5')
+    expect(result.stderr).toContain('path (a name that holds a term) holds the term on line 5')
+    expect(result.stderr).not.toContain('retired-host-01')
+  })
+
+  it('names no path that holds a term beside a term in the file, in the tree or in a range', async () => {
+    const first = await scratch()
+    await writeFile(join(dir, 'terms.txt'), `${TERMS}\nÉxodo Chapel`)
+    await commit('Éxodo Chapel.md', 'the EXF channel\n')
+    const tree = check([])
+    const range = check(['--range', `${first}..HEAD`])
+    expect(tree.stderr).toContain('(a name that holds a term):1 holds the term on line 4')
+    expect(range.stderr).toContain(', (a name that holds a term) holds the term on line 4')
+    for (const { stderr } of [tree, range]) expect(stderr).not.toMatch(/xodo/)
   })
 
   it('fails a range that adds a file, or renames one, to a name that holds a term', async () => {
@@ -304,14 +316,16 @@ describe('pnpm check:private', () => {
     await commit('Example Fellowship.md', 'clean body\n')
     const added = check(['--range', `${first}..HEAD`])
     expect(added.status).toBe(1)
-    expect(added.stderr).toContain(', path Example Fellowship.md holds the term on line 3')
+    expect(added.stderr).toContain(', path (a name that holds a term) holds the term on line 3')
+    expect(added.stderr).not.toContain('Example Fellowship')
 
     const before = git('rev-parse', 'HEAD')
     git('mv', 'README.md', 'retired-host-01.md')
     git('commit', '-q', '-m', 'Rename')
     const renamed = check(['--range', `${before}..HEAD`])
     expect(renamed.status).toBe(1)
-    expect(renamed.stderr).toContain(', path retired-host-01.md holds the term on line 5')
+    expect(renamed.stderr).toContain(', path (a name that holds a term) holds the term on line 5')
+    expect(renamed.stderr).not.toContain('retired-host-01')
   })
 
   it('passes a range that deletes a file whose name holds a term', async () => {
