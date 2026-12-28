@@ -3,8 +3,6 @@ import { Image, StyleSheet, Text, View } from 'react-native'
 import { useTheme } from '../theme/use-theme'
 import { AVATAR_SIZE, avatarFace, initialsFontSize } from './avatar-face'
 
-export { AVATAR_SIZE }
-
 export interface AvatarProps {
   /** Whose avatar it is. Its initials show when there is no photo, or it fails to load. */
   name: string

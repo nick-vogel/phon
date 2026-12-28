@@ -9,8 +9,7 @@ export interface ListRowProps {
   title: string
   /**
    * A second line under the title, in muted text, such as when a log entry happened. It wraps,
-   * unless `subtitleLines` cuts it. In a pressable row it takes the accent's text while pressed,
-   * since muted text on the pressed surface falls under AA.
+   * unless `subtitleLines` cuts it. In a pressable row it takes the accent's text while pressed.
    */
   subtitle?: string
   /** The most lines the subtitle takes, its end cut with an ellipsis. By default it wraps. */
@@ -38,8 +37,6 @@ export interface ListRowProps {
    * and the title and second line give way instead.
    */
   valueOneLine?: boolean
-  /** Whether a chevron says the row opens a screen. By default, a pressable row that opens one. */
-  chevron?: boolean
   /** Draws the title in the destructive colour, for an action such as Sign out. */
   destructive?: boolean
   /** Draws the title bold, for a channel with a message the member has not read. */
@@ -95,7 +92,6 @@ export function ListRow({
   icon: Icon,
   trailing,
   value,
-  chevron,
   destructive = false,
   bold = false,
   muted = false,
@@ -187,8 +183,7 @@ export function ListRow({
     [tokens, destructive, action, muted, bold],
   )
   const pressable = onPress !== undefined || checked !== undefined
-  const showChevron =
-    chevron ?? (onPress !== undefined && !destructive && !action && checked === undefined)
+  const showChevron = onPress !== undefined && !destructive && !action && checked === undefined
   const label =
     accessibilityLabel ?? [title, subtitle, value].filter((part) => part !== undefined).join(', ')
 

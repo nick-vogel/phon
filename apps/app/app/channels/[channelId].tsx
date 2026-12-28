@@ -57,9 +57,9 @@ import {
   renderMessageMarks,
 } from '../../src/chat-bubbles'
 import {
+  ComposerNotice,
   chatIcons,
   chatLabels,
-  renderComposerNotice,
   SendOptions,
   sendButtonProps,
 } from '../../src/chat-composer'
@@ -423,8 +423,6 @@ export default function ChannelScreen() {
       }
       retryRef.current = retry
 
-      // A phone that slept with the channel open tries again at once when it wakes, rather than
-      // waiting out the rest of the wait.
       // The read marker of this opening. An admin reading by oversight sends none: the server
       // keeps no marker for them. Each marker the server took reloads the channel list, which
       // stays mounted under this screen, so the icon's badge follows the read.
@@ -434,6 +432,8 @@ export default function ChannelScreen() {
       marks?.active(AppState.currentState === 'active')
       readMarker.current = marks
 
+      // A phone that slept with the channel open tries again at once when it wakes, rather than
+      // waiting out the rest of the wait.
       const foreground = AppState.addEventListener('change', (state) => {
         // A message that comes on screen while the phone is locked waits until it is unlocked.
         marks?.active(state === 'active')
@@ -837,8 +837,13 @@ export default function ChannelScreen() {
     [overseeing, onReactionPress, renderReactions],
   )
 
-  // In place of the composer when this person reads by oversight or may not post here.
-  const renderInputToolbar = area.kind === 'compose' ? undefined : renderComposerNotice(area)
+  // In place of the composer when this person reads by oversight or may not post here. The library
+  // calls it as a plain function, so it returns an element of `ComposerNotice`, whose hooks run in
+  // a component of their own.
+  const renderInputToolbar = useMemo(
+    () => (area.kind === 'compose' ? undefined : () => <ComposerNotice area={area} />),
+    [area],
+  )
 
   // The long-press menu: Delete on the person's own messages, Report on anyone else's, and Remove
   // and Pin or Unpin when the server says this person moderates. Nothing changes here: the

@@ -12,10 +12,6 @@ export interface ButtonProps {
   disabled?: boolean
   /** Shows a spinner in place of the label, and takes no press, while the action runs. */
   busy?: boolean
-  /** Where the label sits: centred, or at the leading edge for a choice in a list. */
-  align?: 'center' | 'start'
-  /** Read in place of the label, when the label alone does not say enough. */
-  accessibilityLabel?: string
 }
 
 /**
@@ -30,8 +26,6 @@ export function Button({
   variant = 'primary',
   disabled = false,
   busy = false,
-  align = 'center',
-  accessibilityLabel,
 }: ButtonProps) {
   const { tokens } = useTheme()
   const styles = useMemo(() => {
@@ -43,7 +37,7 @@ export function Button({
         minHeight: tokens.minTapTarget,
         paddingHorizontal: tokens.spacing.lg,
         paddingVertical: tokens.spacing.sm,
-        alignItems: align === 'start' ? 'flex-start' : 'center',
+        alignItems: 'center',
         justifyContent: 'center',
       },
       pressed: { opacity: 0.7 },
@@ -52,15 +46,15 @@ export function Button({
         color: tokens[colours.label],
         fontSize: tokens.type.body,
         fontWeight: '600',
-        textAlign: align === 'start' ? 'left' : 'center',
+        textAlign: 'center',
       },
     })
-  }, [tokens, variant, align])
+  }, [tokens, variant])
 
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityLabel={label}
       accessibilityState={{ disabled: disabled || busy, busy }}
       disabled={disabled || busy}
       onPress={onPress}

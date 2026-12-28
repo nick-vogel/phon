@@ -176,6 +176,5 @@ function stylesFor(tokens: ThemeTokens) {
     page: { flex: 1, backgroundColor: tokens[SECTION_COLOURS.surface] },
     content: { flexGrow: 1, paddingBottom: tokens.spacing.xl },
     top: { marginTop: tokens.spacing.sm },
-    group: { marginTop: tokens.spacing.xl },
   })
 }
