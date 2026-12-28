@@ -214,3 +214,12 @@ tests added: 10 · green against `$BASE` (assert nothing new): 0 · removal test
 ## Verdict
 
 **Not ready to open a PR yet.** Fix Confirmed Issue 1 (MEDIUM — add the missing server-side request assertions in `apps/app/test/router/slow-network.test.tsx`) before opening the PR. Confirmed Issue 2 (LOW — subscribe `apps/app/src/sign-out.ts` to `subscribeSession`) is a small, clean companion fix or can ship as a follow-up ticket.
+
+## Remediation — 2026-12-27
+
+| Finding    | Commit                                                   | Proof                                                                                                                         | Comments added | Verify verdict                       |
+| ---------- | -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | -------------- | ------------------------------------ |
+| 1 (MEDIUM) | `899a7f6` two sign out tests did not look at the request | red under each of the two mutations, green on the code: `pnpm --filter @phon/app exec jest test/router/slow-network.test.tsx` | 0              | proved by execution                  |
+| 2 (LOW)    | not fixed                                                |                                                                                                                               |                | deferred: no screen reaches it today |
+
+The recommended check for finding 1 used `toEqual([undefined])`, which also accepts an empty list, so it stayed green with no request sent. The commit uses `toStrictEqual`.
