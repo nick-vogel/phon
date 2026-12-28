@@ -1,7 +1,7 @@
 import type { ChannelHistory } from '@phon/api-types'
 import { router } from 'expo-router'
 import { act, fireEvent, screen, waitFor } from 'expo-router/testing-library'
-import { clearSession } from '../../src/api/session'
+import { clearSession, saveSession } from '../../src/api/session'
 import { member, message } from '../fixtures'
 import { installChannelSocket } from './channel-socket'
 import { answerServer, holdServer, pushWaits, tapPush } from './fakes'
@@ -51,13 +51,40 @@ test('a tap while the app runs opens what it is about from any screen', async ()
   await shows(app, '/channels/channel-1')
 })
 
-test('a channel the person no longer has leads to the channel list', async () => {
-  const app = await startApp({ initialUrl: '/settings' })
+test('a tap for the channel already on screen opens no second one', async () => {
+  const app = await startApp()
   await settle()
+  await tapPush(MESSAGE_PUSH)
+  await shows(app, '/channels/channel-1')
+
+  await tapPush({ channelId: 'channel-1', messageId: 'message-2' })
+  await waitFor(() => expect(app.getSearchParams()).toMatchObject({ messageId: 'message-2' }))
+
+  await act(async () => router.back())
+  await shows(app, '/')
+})
+
+test('someone made a moderator while the app runs opens the reports', async () => {
+  answerServer('GET', '/me', { status: 200, body: { ...ME, canModerate: false } })
+  const app = await startApp()
+  await settle()
+  answerServer('GET', '/me', { status: 200, body: ME })
+
+  await tapPush(REPORT_PUSH)
+
+  await shows(app, '/reports')
+})
+
+test('a channel the person no longer has leads to the channel list', async () => {
+  const app = await startApp()
+  await settle()
+  await act(async () => router.push('/settings'))
+  await shows(app, '/settings')
 
   await tapPush({ channelId: 'channel-9', messageId: 'message-1' })
 
   await shows(app, '/')
+  expect(router.canGoBack()).toBe(false)
 })
 
 test.each([
@@ -74,6 +101,17 @@ test.each([
 
   expect(app.getPathname()).toBe('/settings')
   expect(pushWaits()).toBe(false)
+})
+
+test.each(['/me', '/channels'])('the app stays as it was when %s fails', async (route) => {
+  const app = await startApp({ initialUrl: '/settings' })
+  await settle()
+  answerServer('GET', route, { status: 500 })
+
+  await tapPush(MESSAGE_PUSH)
+  await waitFor(() => expect(pushWaits()).toBe(false))
+
+  expect(app.getPathname()).toBe('/settings')
 })
 
 test('an answer that comes too late moves no one', async () => {
@@ -108,9 +146,29 @@ test('a tap waits behind the oversight notice', async () => {
 test('a tap while signed out is dropped, so the next sign-in opens the channel list', async () => {
   await clearSession()
   await tapPush(MESSAGE_PUSH)
-  await startApp()
-
+  const app = await startApp()
   await findSignInButton()
-
   expect(pushWaits()).toBe(false)
+
+  await act(async () => saveSession('next-session'))
+  await settle()
+
+  await shows(app, '/')
+})
+
+test('a tap in flight at a sign-out does not move the next person to sign in', async () => {
+  const app = await startApp()
+  await settle()
+  const channels = holdServer('GET', '/channels')
+  await tapPush(MESSAGE_PUSH)
+  await settle()
+  const asked = channels.count - 1
+
+  await act(async () => clearSession())
+  await act(async () => saveSession('next-session'))
+  await settle()
+  await channels.answer(asked, { status: 200, body: CHANNELS })
+  await settle()
+
+  expect(app.getPathname()).toBe('/')
 })
