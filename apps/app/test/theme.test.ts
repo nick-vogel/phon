@@ -205,6 +205,13 @@ describe('WCAG AA and non-text contrast across all UI surfaces', () => {
   it('works out the ratio of known colours', () => {
     assert.equal(contrastRatio('#000000', '#ffffff').toFixed(2), '21.00')
     assert.equal(contrastRatio('#ff0000', '#ffffff').toFixed(2), '4.00')
+    assert.equal(contrastRatio('#767676', '#ffffff').toFixed(2), '4.54')
+  })
+
+  it('fails text below 4.5:1', () => {
+    assert.throws(() => checkAA(light, 'mutedForeground', 'muted', 'muted text on muted'), {
+      code: 'ERR_ASSERTION',
+    })
   })
 
   it('passes AA contrast for core theme and chat surfaces in both modes', () => {

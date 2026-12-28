@@ -44,9 +44,11 @@ function stored(fields: Partial<Message>): Message {
 
 describe("a frame with the member's own message", () => {
   it('settles the send with its client ID', () => {
-    const frame = { type: 'updated', message: stored({ clientId: SENT.clientId }) } as const
+    for (const type of ['message', 'updated'] as const) {
+      const frame = { type, message: stored({ clientId: SENT.clientId }) }
 
-    assert.deepEqual(settleByFrame([SENT], frame, 'person-1'), [])
+      assert.deepEqual(settleByFrame([SENT], frame, 'person-1'), [], type)
+    }
   })
 
   it('with no client ID settles no send, even one with the same text', () => {
