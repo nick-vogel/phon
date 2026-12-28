@@ -1,21 +1,31 @@
 import type * as ChatLibrary from '@kesha-antonov/react-native-chat'
 import { act, renderRouter, screen, waitFor } from 'expo-router/testing-library'
+import { AppState } from 'react-native'
 import ChannelScreen from '../../app/channels/[channelId]'
 import { message } from '../fixtures'
 import { installChannelSocket } from './channel-socket'
-import { answerServer, holdServer } from './fakes'
+import { answerServer, holdServer, serverRequests } from './fakes'
 import { signIn } from './signed-in'
 
 // The message a tapped notification opens the channel at, with a stand-in for the chat library that
-// draws nothing and records what the screen asks of it. What these tests cannot observe: the
-// library's list moving, which an iPhone and an Android phone show.
+// draws nothing, records what the screen asks of it, and reports the one row its list would open
+// at. What these tests cannot observe: the library's list drawing and moving, which an iPhone and
+// an Android phone show.
+
+type Props = ChatLibrary.ChatProps<ChatLibrary.IMessage>
+interface ListProps {
+  initialScrollAtEnd?: boolean
+  initialScrollIndex?: { index: number; viewPosition: number }
+  onReady: () => void
+  onViewableItemsChanged: (rows: object) => void
+}
 
 const mockScrolls: unknown[][] = []
-let mockChat: ChatLibrary.ChatProps<ChatLibrary.IMessage>
+let mockChat: Props
 
 jest.mock('@kesha-antonov/react-native-chat', () => ({
   ...jest.requireActual<typeof ChatLibrary>('@kesha-antonov/react-native-chat'),
-  Chat: (props: ChatLibrary.ChatProps<ChatLibrary.IMessage>) => {
+  Chat: (props: Props) => {
     const { useImperativeHandle } = require('react')
     mockChat = props
     useImperativeHandle(props.chatRef, () => ({
@@ -26,73 +36,105 @@ jest.mock('@kesha-antonov/react-native-chat', () => ({
 }))
 
 const PATH = '/channels/channel-1/messages'
-const history = (...ids: string[]) => ({
+const history = {
   status: 200,
-  body: { messages: ids.map((id) => message({ id })), authors: [] },
-})
-/** The list draws its rows, and says which are on screen. */
-const drawRows = () =>
+  body: {
+    messages: ['old', 'mid', 'new'].map((id, minute) =>
+      message({ id, sentAt: `2026-12-01T10:0${minute}:00.000Z` }),
+    ),
+    authors: [],
+  },
+}
+
+/** The message the library's list opens at: the row it was given, or its newest. */
+const opensAt = () => {
+  const listProps = mockChat.listProps as unknown as ListProps
+  // The library draws the newest message last, and takes them newest first.
+  const rows = [...(mockChat.messages ?? [])].reverse()
+  const row = listProps.initialScrollAtEnd === false ? listProps.initialScrollIndex : undefined
+  return rows[row?.index ?? rows.length - 1]
+}
+/** The list draws at the message it opens at, reports it, and is ready. */
+const draw = () =>
   act(async () => {
-    const listProps = mockChat.listProps as { onViewableItemsChanged: (rows: object) => void }
-    listProps.onViewableItemsChanged({ viewableItems: [], changed: [] })
+    const listProps = mockChat.listProps as unknown as ListProps
+    listProps.onViewableItemsChanged({ viewableItems: [{ item: opensAt() }], changed: [] })
+    listProps.onReady()
   })
 const open = (query: string) =>
   renderRouter(
     { 'channels/[channelId]': ChannelScreen },
     { initialUrl: `/channels/channel-1${query}` },
   )
-const loaded = (count: number) => waitFor(() => expect(mockChat.messages).toHaveLength(count))
+const loaded = () => waitFor(() => expect(mockChat.messages).toHaveLength(3))
+const marked = () =>
+  serverRequests.filter(({ route }) => route.endsWith('/read')).map(({ body }) => body)
 
 beforeEach(async () => {
   mockScrolls.length = 0
+  AppState.currentState = 'active'
   installChannelSocket()
   await signIn()
-  answerServer('GET', PATH, history('message-1', 'message-2'))
+  answerServer('GET', PATH, history)
 })
 
-test('the channel opens at the message once the list has drawn, and only once', async () => {
-  await open('?messageId=message-1')
-  await loaded(2)
+test('the list opens at the message, and nothing newer is marked read', async () => {
+  await open('?messageId=old')
+  await loaded()
+  expect(opensAt()?._id).toBe('old')
+
+  await draw()
+
+  expect(marked()).toEqual([{ messageId: 'old' }])
+})
+
+test('the message is highlighted once the list is ready, and only once', async () => {
+  await open('?messageId=old')
+  await loaded()
   expect(mockScrolls).toEqual([])
 
-  await drawRows()
-  await drawRows()
+  await draw()
+  await draw()
 
-  expect(mockScrolls).toEqual([['message-1', expect.objectContaining({ isHighlighted: true })]])
+  expect(mockScrolls).toEqual([['old', expect.objectContaining({ isHighlighted: true })]])
 })
 
-test('it waits for the message when the list draws first', async () => {
+test('it waits for the message when the list is ready first', async () => {
   const held = holdServer('GET', PATH)
-  await open('?messageId=message-1')
+  await open('?messageId=old')
   await waitFor(() => expect(held.count).toBeGreaterThan(0))
-  await drawRows()
+  await act(async () => (mockChat.listProps as unknown as ListProps).onReady())
   expect(mockScrolls).toEqual([])
 
-  await held.answer(held.count - 1, history('message-1', 'message-2'))
-  await loaded(2)
+  await held.answer(held.count - 1, history)
+  await loaded()
 
   expect(mockScrolls).toHaveLength(1)
 })
 
 test('a later tap on another message of the open channel moves to that one', async () => {
   const { router } = require('expo-router')
-  await open('?messageId=message-1')
-  await loaded(2)
-  await drawRows()
+  await open('?messageId=old')
+  await loaded()
+  await draw()
 
-  await act(async () => router.setParams({ messageId: 'message-2' }))
+  await act(async () => router.setParams({ messageId: 'mid' }))
 
-  expect(mockScrolls.map(([id]) => id)).toEqual(['message-1', 'message-2'])
+  expect(mockScrolls.map(([id]) => id)).toEqual(['old', 'mid'])
 })
 
 test.each([
-  ['is gone', '?messageId=message-9'],
-  ['was not named', ''],
-])('it stays at the newest message when the one to open at %s', async (_why, query) => {
+  ['the newest', '?messageId=new'],
+  ['gone', '?messageId=gone'],
+  ['not named', ''],
+])('it opens at the newest message when the one to open at is %s', async (_why, query) => {
   await open(query)
-  await loaded(2)
-  await drawRows()
+  await loaded()
+  // Opened at its end, the list also follows the messages that arrive.
+  expect((mockChat.listProps as unknown as ListProps).initialScrollAtEnd).not.toBe(false)
 
-  expect(mockScrolls).toEqual([])
+  await draw()
+
+  expect(marked()).toEqual([{ messageId: 'new' }])
   expect(screen.queryByText('This channel is not available')).toBeNull()
 })

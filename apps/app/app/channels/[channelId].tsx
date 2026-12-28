@@ -478,16 +478,17 @@ export default function ChannelScreen() {
     }, [channelId, overseeing]),
   )
 
-  // A tap on a notification opens the channel at its message, once, when the message has loaded. The
-  // library's list takes no scroll until it has drawn its rows, which it reports below. A message
-  // that is gone never loads, and the channel stays at its newest.
+  // A tap on a notification leads to its message, once: `listProps` below opens the list there, and
+  // this highlights it, or moves an open channel to it. The library's list takes no scroll until it
+  // is ready, and one asked for sooner loses to its own opening scroll. A message that is gone never
+  // loads, and the channel stays at its newest.
   const chat = useRef<ChatHandle>(null)
-  const listDrawn = useRef(false)
+  const listReady = useRef(false)
   const openAt = useRef<string | null>(null)
   const loadedIds = useRef<ReadonlySet<string>>(new Set())
   const openAtMessage = useCallback(() => {
     const target = openAt.current
-    if (target === null || !listDrawn.current || !loadedIds.current.has(target)) return
+    if (target === null || !listReady.current || !loadedIds.current.has(target)) return
     openAt.current = null
     chat.current?.scrollToMessage(target, { animated: false, isHighlighted: true })
   }, [])
@@ -512,15 +513,8 @@ export default function ChannelScreen() {
         if (item !== undefined && item.delivery === undefined) rows.push(item)
       }
       readMarker.current?.seen(rows)
-      listDrawn.current = true
-      openAtMessage()
     },
-    [openAtMessage],
-  )
-  // The config's own `id` keeps these rows apart from the chat library's pair (READ_MARKER_VIEWABILITY).
-  const listProps = useMemo(
-    () => ({ onViewableItemsChanged, viewabilityConfig: READ_MARKER_VIEWABILITY }),
-    [onViewableItemsChanged],
+    [],
   )
 
   // Downloads each message image once. A failed download is asked for again the next time the
@@ -569,6 +563,31 @@ export default function ChannelScreen() {
             ),
           ],
     [pending, reactionTries, messages, me, names, localImages, avatars],
+  )
+
+  // The row of the message a tapped notification names. The library takes the messages newest first
+  // and draws the newest last. The newest needs no row: the list opens there, and follows its end.
+  const newerThanTarget = chatMessages.findIndex(({ _id }) => String(_id) === messageId)
+  const openAtRow = newerThanTarget > 0 ? chatMessages.length - 1 - newerThanTarget : null
+  // The list draws its first rows at that message, so the newer ones are never on screen, and never
+  // marked read, on the way there. The viewability config's own `id` keeps these rows apart from the
+  // chat library's pair (READ_MARKER_VIEWABILITY).
+  const listProps = useMemo(
+    () => ({
+      onViewableItemsChanged,
+      viewabilityConfig: READ_MARKER_VIEWABILITY,
+      onReady: () => {
+        listReady.current = true
+        openAtMessage()
+      },
+      ...(openAtRow === null
+        ? null
+        : {
+            initialScrollAtEnd: false,
+            initialScrollIndex: { index: openAtRow, viewPosition: 0.5 },
+          }),
+    }),
+    [onViewableItemsChanged, openAtMessage, openAtRow],
   )
 
   // Cancels every send's wait once the screen goes.
