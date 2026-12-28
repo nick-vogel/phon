@@ -67,7 +67,7 @@ export const APP_VERSION = '1.4.2'
 
 jest.mock('expo-application', () => ({ nativeApplicationVersion: '1.4.2' }))
 
-/** The origin the fake server answers on: a reserved name (RFC 2606), as in the node tests. */
+/** The origin the fake server answers on: a reserved name (RFC 2606). */
 const SERVER_ORIGIN = 'https://phon.example'
 process.env.EXPO_PUBLIC_PHON_API_URL = SERVER_ORIGIN
 

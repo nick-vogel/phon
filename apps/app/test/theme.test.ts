@@ -209,9 +209,14 @@ describe('WCAG AA and non-text contrast across all UI surfaces', () => {
   })
 
   it('fails text below 4.5:1', () => {
-    assert.throws(() => checkAA(light, 'mutedForeground', 'muted', 'muted text on muted'), {
+    const onWhite = (mutedForeground: string): ResolvedTheme => ({
+      ...light,
+      tokens: { ...light.tokens, mutedForeground, muted: '#ffffff' },
+    })
+    assert.throws(() => checkAA(onWhite('#777777'), 'mutedForeground', 'muted', '4.48:1'), {
       code: 'ERR_ASSERTION',
     })
+    checkAA(onWhite('#767676'), 'mutedForeground', 'muted', '4.54:1')
   })
 
   it('passes AA contrast for core theme and chat surfaces in both modes', () => {
