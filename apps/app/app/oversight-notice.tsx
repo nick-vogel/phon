@@ -5,6 +5,9 @@ import { useTheme } from '../src/theme/use-theme'
 import { Button } from '../src/ui/button'
 import { NoticeScreen, useNoticeBodyStyle } from '../src/ui/notice-screen'
 import { ONE_TIME_SCREEN_COLOURS } from '../src/ui/screen-colours'
+import { useAnnounced } from '../src/use-announced'
+
+const FAILED_TEXT = 'That did not go through. Please try again.'
 
 /**
  * The oversight notice, shown once to every person before their first channel. Its button records
@@ -19,6 +22,7 @@ export default function OversightNotice() {
   }
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
+  useAnnounced(failed ? FAILED_TEXT : null)
 
   const acknowledge = async () => {
     setBusy(true)
@@ -42,11 +46,7 @@ export default function OversightNotice() {
         can see that record.
       </Text>
       <Button label="I understand" busy={busy} onPress={() => void acknowledge()} />
-      {failed && (
-        <Text style={failedStyle} accessibilityLiveRegion="polite">
-          That did not go through. Please try again.
-        </Text>
-      )}
+      {failed && <Text style={failedStyle}>{FAILED_TEXT}</Text>}
     </NoticeScreen>
   )
 }
