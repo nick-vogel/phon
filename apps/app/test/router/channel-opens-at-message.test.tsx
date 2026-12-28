@@ -112,6 +112,24 @@ test('it waits for the message when the list is ready first', async () => {
   expect(mockScrolls).toHaveLength(1)
 })
 
+test('someone who left before the message loaded still comes back to it', async () => {
+  const { router, Stack } = require('expo-router')
+  const held = holdServer('GET', PATH)
+  // With no layout the router drops the first screen as the second opens.
+  await renderRouter(
+    { _layout: () => <Stack />, 'channels/[channelId]': ChannelScreen, other: () => null },
+    { initialUrl: '/channels/channel-1?messageId=old' },
+  )
+  await waitFor(() => expect(held.count).toBeGreaterThan(0))
+
+  await act(async () => router.push('/other'))
+  answerServer('GET', PATH, history)
+  await act(async () => router.back())
+  await loaded()
+
+  expect(opensAt()?._id).toBe('old')
+})
+
 test('a later tap on another message of the open channel moves to that one', async () => {
   const { router } = require('expo-router')
   await open('?messageId=old')
