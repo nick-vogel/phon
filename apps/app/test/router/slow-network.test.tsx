@@ -13,7 +13,13 @@ import { bearerToken, saveSession } from '../../src/api/session'
 import type * as Push from '../../src/push'
 import { markUrgentSetupSeen } from '../../src/urgent-setup'
 import { installChannelSocket } from './channel-socket'
-import { alertAnswers, answerServer, holdServer, planningCenterAnswers } from './fakes'
+import {
+  alertAnswers,
+  answerServer,
+  holdServer,
+  planningCenterAnswers,
+  serverRequests,
+} from './fakes'
 import { startApp } from './start-app'
 import { findSignInButton } from './steps'
 
@@ -430,6 +436,7 @@ describe('phon#160: sign out', () => {
     await confirmSignOut()
 
     expect(await findSignInButton()).toBeOnTheScreen()
+    expect(sentBodies()).toStrictEqual([undefined])
   })
 
   test('leaves a sign-in made while it waited, and that session can sign out', async () => {
@@ -459,6 +466,10 @@ describe('phon#160: sign out', () => {
     expect(request.count).toBe(2)
     await request.answer(1, { status: 204 })
     expect(await findSignInButton()).toBeOnTheScreen()
+    const sessions = serverRequests
+      .filter(({ route }) => route === `POST ${SIGN_OUT_PATH}`)
+      .map(({ headers }) => headers.get('authorization'))
+    expect(sessions).toEqual(['Bearer test-session', 'Bearer newer-session'])
   })
 })
 
