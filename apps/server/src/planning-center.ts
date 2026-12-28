@@ -221,10 +221,18 @@ export function personBirthdate(person: Resource): string | null {
   return planningCenterBirthdate(person.attributes?.birthdate)
 }
 
+/** A person's name as Planning Center holds it, or their ID when it holds none. */
+export function personName(person: Resource): string {
+  const { full_name, first_name, last_name } = person.attributes ?? {}
+  if (typeof full_name === 'string' && full_name.trim() !== '') return full_name.trim()
+  const parts = [first_name, last_name].filter((part) => typeof part === 'string' && part !== '')
+  return parts.length > 0 ? parts.join(' ') : person.id
+}
+
 /**
  * The name of the organization an access token belongs to (`GET /people/v2`, Planning Center
  * People's Organization), trimmed, or null when it has none. `options` go to `planningCenterGet`:
- * a read a person waits on passes `{ retries: 0, pace: false }`. Throws when the call fails.
+ * a read a person waits on passes `{ waits: false }`. Throws when the call fails.
  */
 export async function readOrganizationName(
   accessToken: string,
@@ -246,7 +254,7 @@ export async function findEmailOwners(address: string, accessToken: string): Pro
   const read = await planningCenterGet(
     `/people/v2/emails?${new URLSearchParams({ 'where[address]': address })}`,
     accessToken,
-    { retries: 0, pace: false },
+    { waits: false },
   )
   const asked = address.toLowerCase()
   const owners = new Set<string>()
@@ -419,15 +427,11 @@ const RETRY_LIMIT = 5
 
 export interface ReadOptions {
   /**
-   * How many times one call is repeated after a 429, default 5. A read a person is waiting on
-   * passes 0, so a rate limit throws at once instead of waiting.
+   * Whether the read waits for the rate limit, default true: it repeats a call after a 429, and
+   * waits out the rate period once an answer reports the limit reached. A read a person waits on
+   * passes false, so a 429 throws at once.
    */
-  retries?: number
-  /**
-   * Whether to wait out the rate period once an answer reports the limit reached, default true. A
-   * read a person waits on passes false.
-   */
-  pace?: boolean
+  waits?: boolean
 }
 
 /**
@@ -435,23 +439,22 @@ export interface ReadOptions {
  * token, following `links.next`, 100 records a page. It paces itself from Planning Center's own
  * headers, never from a hard-coded limit: once an answer's `X-PCO-API-Request-Rate-Count`
  * reaches its `X-PCO-API-Request-Rate-Limit`, it waits `X-PCO-API-Request-Rate-Period` seconds
- * before the next call (not when `options.pace` is false), and a 429 waits `Retry-After` seconds
- * (the period when it is missing) and repeats the call, up to 5 times (`options.retries`). Throws
- * when a call fails, so a caller never mistakes part of a collection for the whole.
+ * before the next call, and a 429 waits `Retry-After` seconds (the period when it is missing) and
+ * repeats the call, up to 5 times. It does neither when `options.waits` is false. Throws when a
+ * call fails, so a caller never mistakes part of a collection for the whole.
  */
 export async function planningCenterGet(
   path: string,
   accessToken: string,
   options: ReadOptions = {},
 ): Promise<Collection> {
-  const retries = options.retries ?? RETRY_LIMIT
-  const pace = options.pace ?? true
+  const waits = options.waits ?? true
   const collection: Collection = { data: [], included: [] }
   const first = new URL(`${PLANNING_CENTER_ORIGIN}${path}`)
   first.searchParams.set('per_page', '100')
   let next: string | null = `${first.pathname}${first.search}`
   while (next !== null) {
-    const page = await getPage(next, accessToken, retries, pace)
+    const page = await getPage(next, accessToken, waits)
     collection.data.push(...page.data)
     collection.included.push(...page.included)
     next = page.next
@@ -462,9 +465,9 @@ export async function planningCenterGet(
 async function getPage(
   path: string,
   accessToken: string,
-  retries: number,
-  pace: boolean,
+  waits: boolean,
 ): Promise<Collection & { next: string | null }> {
+  const retries = waits ? RETRY_LIMIT : 0
   for (let attempt = 0; ; attempt += 1) {
     const response = await planningCenterFetch(path, {
       headers: { authorization: `Bearer ${accessToken}` },
@@ -498,7 +501,7 @@ async function getPage(
     }
     const limit = wholeNumber(response.headers.get('x-pco-api-request-rate-limit'))
     const count = wholeNumber(response.headers.get('x-pco-api-request-rate-count'))
-    if (pace && limit !== null && count !== null && period !== null && count >= limit) {
+    if (waits && limit !== null && count !== null && period !== null && count >= limit) {
       await wait(period)
     }
 

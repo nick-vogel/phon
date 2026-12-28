@@ -145,6 +145,22 @@ describe('searching GIFs', () => {
     expect(query.get('customer_id')).toMatch(/^[0-9a-f]{64}$/)
   })
 
+  it('gives KLIPY the ID it has always known the person by', async () => {
+    const { churchId } = await seedChurch({
+      churchId: 'klipy-customer',
+      people: [ben],
+      channels: [],
+    })
+    const klipy = fakeKlipy({ pages: [[klipyItem('wave')]] })
+
+    await asMember(churchId, 'ben', '/gifs?q=hello')
+
+    // `printf 'klipy-customer:ben' | shasum -a 256`
+    expect(klipy.queries()[0]?.get('customer_id')).toBe(
+      '2f42689ce082282259ae47b436f3e47b7e194f8ccd7a4d0c43547180ce15981d',
+    )
+  })
+
   it('asks for the page the app asks for, and says when it is the last', async () => {
     const churchId = await church()
     fakeKlipy({ pages: [[klipyItem('wave')], [klipyItem('cheer')]] })

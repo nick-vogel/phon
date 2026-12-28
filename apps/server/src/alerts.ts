@@ -6,7 +6,7 @@ import type { AlertLevel, ChannelKind, QuietHours } from '@phon/api-types'
  */
 
 /** Every alert level, as the wire spells it. */
-export const ALERT_LEVELS: readonly AlertLevel[] = [
+const ALERT_LEVELS: readonly AlertLevel[] = [
   'every-message',
   'mentions-and-team-announcements',
   'mentions',

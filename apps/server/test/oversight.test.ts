@@ -116,7 +116,6 @@ describe('the oversight record', () => {
     expect(log.views).toHaveLength(1)
     const view = log.views[0] as OversightView
     expect(view).toMatchObject({
-      adminId: 'ana',
       adminName: 'Ana Ortiz',
       channelId: 'staff',
       channelName: 'Staff',
@@ -204,10 +203,10 @@ describe('the oversight record', () => {
     socket.close()
 
     expect(
-      (await readOversightLog(churchId, 'ana')).views.map((v) => [v.adminId, v.channelId]),
+      (await readOversightLog(churchId, 'ana')).views.map((v) => [v.adminName, v.channelId]),
     ).toEqual([
-      ['ana', 'staff'],
-      ['ana', 'staff'],
+      ['Ana Ortiz', 'staff'],
+      ['Ana Ortiz', 'staff'],
     ])
   })
 
@@ -252,7 +251,7 @@ function setStaff(churchId: string, callerId: string, personIds: string[]) {
 /** Who the oversight log says opened which channel, oldest first. */
 async function looks(churchId: string, readerId: string): Promise<string[][]> {
   const { views } = await readOversightLog(churchId, readerId)
-  return views.map((view) => [view.adminId, view.channelId]).reverse()
+  return views.map((view) => [view.adminName, view.channelId]).reverse()
 }
 
 describe('an admin added to a private channel', () => {
@@ -270,7 +269,7 @@ describe('an admin added to a private channel', () => {
     socket.close()
     expect((await setStaff(churchId, 'gus', ['ben', 'cy', 'dee'])).status).toBe(204)
 
-    expect(await looks(churchId, 'ana')).toEqual([['gus', 'staff']])
+    expect(await looks(churchId, 'ana')).toEqual([['Gus Lindqvist', 'staff']])
   })
 
   it('is recorded when another admin adds them, once, and no member or chat admin added is', async () => {
@@ -284,7 +283,7 @@ describe('an admin added to a private channel', () => {
     ).toBe(204)
     expect((await setStaff(churchId, 'ana', ['ben', 'cy', 'dee', 'gus'])).status).toBe(204)
 
-    expect(await looks(churchId, 'ana')).toEqual([['gus', 'staff']])
+    expect(await looks(churchId, 'ana')).toEqual([['Gus Lindqvist', 'staff']])
   })
 })
 

@@ -421,9 +421,7 @@ describe('a birthdate a person enters that makes them 18 or older', () => {
     ])
     expect(people.writes()).toEqual([])
     expect(await readBirthdateRequests(churchId, 'ada')).toEqual({
-      requests: [
-        { personId: 'ned', name: 'Ned Achebe', birthdate, requestedAt: expect.any(String) },
-      ],
+      requests: [{ personId: 'ned', name: 'Ned Achebe', birthdate }],
     })
     expect(await readBirthdate(churchId, 'ned')).toEqual({
       birthdate: null,
@@ -489,7 +487,6 @@ describe('a birthdate a person enters that makes them 18 or older', () => {
           personId: 'ned',
           name: 'Ned Achebe',
           birthdate: birthdateFor(30),
-          requestedAt: expect.any(String),
         },
       ],
     })
@@ -801,7 +798,6 @@ describe('when Planning Center already holds a birthdate before a write', () => 
           personId: 'ned',
           name: 'Ned Achebe',
           birthdate: entered,
-          requestedAt: expect.any(String),
         },
       ],
     })

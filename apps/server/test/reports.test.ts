@@ -312,7 +312,6 @@ describe('the open reports list', () => {
         reportId: expect.any(String),
         channelId: 'general',
         channelName: 'general',
-        reporterId: 'ben',
         reporterName: 'Ben Okafor',
         reportedAt: expect.any(String),
         authorId: 'dee',
@@ -323,7 +322,6 @@ describe('the open reports list', () => {
         reportId: expect.any(String),
         channelId: 'general',
         channelName: 'general',
-        reporterId: 'cy',
         reporterName: 'Cy Park',
         reportedAt: expect.any(String),
         authorId: 'ben',
@@ -372,7 +370,6 @@ describe('the open reports list', () => {
     expect(views).toEqual([
       {
         viewId: expect.any(String),
-        adminId: 'ana',
         adminName: 'Ana Ortiz',
         channelId: 'staff',
         channelName: 'Staff',
@@ -427,12 +424,12 @@ describe('who reported a message', () => {
       const body = await answer.text()
 
       expect((JSON.parse(body) as ReportList).reports).toMatchObject([
-        { authorId, reporterId: '', reporterName: 'a member', message: { id: message.id } },
+        { authorId, reporterName: 'a member', message: { id: message.id } },
       ])
       expect(body).not.toMatch(/"cy"|Cy Park/)
       for (const moderator of ['ana', 'fay', 'gus', 'hal'].filter((id) => id !== authorId)) {
         expect((await readReports(churchId, moderator)).reports, moderator).toMatchObject([
-          { reporterId: 'cy', reporterName: 'Cy Park' },
+          { reporterName: 'Cy Park' },
         ])
       }
     },
@@ -452,13 +449,11 @@ describe('who reported a message', () => {
 
     const reporters = async (callerId: string) => {
       const { reports } = (await (await closedReports(churchId, callerId)).json()) as ReportList
-      return Object.fromEntries(
-        reports.map((report) => [report.authorId, [report.reporterId, report.reporterName]]),
-      )
+      return Object.fromEntries(reports.map((report) => [report.authorId, report.reporterName]))
     }
 
-    expect(await reporters('hal')).toEqual({ hal: ['', 'a member'], ben: ['cy', 'Cy Park'] })
-    expect(await reporters('ana')).toEqual({ hal: ['cy', 'Cy Park'], ben: ['cy', 'Cy Park'] })
+    expect(await reporters('hal')).toEqual({ hal: 'a member', ben: 'Cy Park' })
+    expect(await reporters('ana')).toEqual({ hal: 'Cy Park', ben: 'Cy Park' })
   })
 })
 
@@ -547,7 +542,7 @@ describe('the closed reports list', () => {
       { channelId: 'staff', message: { ...message, deleted: { by: 'fay' } }, closedById: 'fay' },
     ])
     expect((await readOversightLog(churchId, 'hal')).views).toMatchObject([
-      { adminId: 'hal', channelId: 'staff' },
+      { adminName: 'Hal Brook', channelId: 'staff' },
     ])
   })
 

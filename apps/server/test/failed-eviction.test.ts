@@ -211,7 +211,7 @@ describe('an admin taken out of a private channel while their eviction failed', 
     expect((await readOversightLog(churchId, 'ada')).views).toEqual([])
     const again = await openSocket(churchId, 'fin', 'staff')
     expect((await readOversightLog(churchId, 'ada')).views).toMatchObject([
-      { adminId: 'fin', channelId: 'staff' },
+      { adminName: 'Fin Adeyemi', channelId: 'staff' },
     ])
     await postMessage(churchId, 'cy', 'staff', 'Budget is in')
     expect(await again.nextFrame()).toMatchObject({
