@@ -91,6 +91,16 @@ describe('a minor and an adult, channel kind by channel kind', () => {
       expect(await access(churchId, 'tia', channelId), `minor ${kind}`).toEqual(minor)
       expect(await access(churchId, 'abe', channelId), `adult ${kind}`).toEqual(adult)
     }
+    // Sorted by name across the kinds.
+    expect((await listChannels(churchId, 'abe')).channels.map((c) => c.id)).toEqual([
+      'news',
+      'general',
+      'team-2',
+      'staff',
+      'group-1',
+      'team-1',
+      'leads-1',
+    ])
   })
 
   it('delivers the minor a post in their team and team leads channels', async () => {

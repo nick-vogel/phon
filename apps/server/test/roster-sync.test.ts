@@ -333,11 +333,15 @@ describe('the roster sync', () => {
       pruneUnder13Birthdates: failing('birthdates'),
     })
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let lines: string[]
 
-    await syncChurch(envWithDirectory(churchId, directory), churchId)
+    try {
+      await syncChurch(envWithDirectory(churchId, directory), churchId)
+      lines = logged.mock.calls.map(([line]) => String(line))
+    } finally {
+      logged.mockRestore()
+    }
 
-    const lines = logged.mock.calls.map(([line]) => String(line))
-    logged.mockRestore()
     expect(ran).toEqual([
       `sessions ${churchId}`,
       `email sign-in ${churchId}`,
