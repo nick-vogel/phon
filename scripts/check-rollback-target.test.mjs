@@ -1,9 +1,8 @@
-import { spawnSync } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { gitIn, initScratchRepo, runIn } from './lib/scratch-repo.mjs'
 
 // check-rollback-target.mjs against a scratch git repository, whose `apps/server/wrangler.jsonc`
 // gains Durable Object migrations commit by commit, and a version file standing in for what
@@ -19,12 +18,6 @@ afterEach(async () => {
   if (dir) await rm(dir, { recursive: true, force: true })
   dir = undefined
 })
-
-function gitIn(cwd, ...args) {
-  const result = spawnSync('git', args, { cwd, encoding: 'utf8' })
-  if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`)
-  return result.stdout.trim()
-}
 
 function git(...args) {
   return gitIn(dir, ...args)
@@ -58,11 +51,8 @@ function commitConfig(text, message) {
 }
 
 async function initScratch() {
-  const repo = await mkdtemp(join(tmpdir(), 'rollback-target-'))
+  const repo = await initScratchRepo('rollback-target-')
   await mkdir(join(repo, 'apps/server'), { recursive: true })
-  gitIn(repo, 'init', '-q', '-b', 'main')
-  gitIn(repo, 'config', 'user.name', 'Maintainer')
-  gitIn(repo, 'config', 'user.email', 'maintainer@users.noreply.github.com')
   return repo
 }
 
@@ -117,7 +107,7 @@ function check(file, { id = VERSION_ID, config: path = CONFIG, cwd = dir } = {})
 }
 
 function run(args, cwd = dir) {
-  return spawnSync('node', [SCRIPT, ...args], { cwd, encoding: 'utf8' })
+  return runIn(cwd, SCRIPT, args)
 }
 
 describe('the rollback target check', () => {
