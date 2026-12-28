@@ -163,3 +163,65 @@ test('on a 409 conflict whose reload answers 404, the birthdate screen shows the
   await fireEvent.press(screen.getByRole('button', { name: 'OK' }))
   expect(await findSignInButton()).toBeOnTheScreen()
 })
+
+test('an admin who enters a birthdate under 18 no longer sees the admin rows in Settings', async () => {
+  await signInReady()
+  const admin: Member = { ...MEMBER, role: 'admin', canAssignRoles: true }
+  answerServer('GET', '/me', { status: 200, body: admin })
+  answerServer('GET', '/channels', { status: 200, body: CHANNELS })
+  answerServer('GET', '/me/birthdate', {
+    status: 200,
+    body: { birthdate: null, pendingBirthdate: null, ageGroup: 'minor' },
+  })
+  answerServer('PUT', '/me/birthdate', {
+    status: 200,
+    body: { birthdate: '2010-06-15', pendingBirthdate: null, ageGroup: 'minor' },
+  })
+
+  await startApp({ initialUrl: '/settings' })
+  expect(await screen.findByText('Roles')).toBeOnTheScreen()
+  await act(async () => router.push('/birthdate'))
+  await screen.findByRole('header', { name: 'Your birthdate' })
+  answerServer('GET', '/me', {
+    status: 200,
+    body: { ...MEMBER, role: 'member', canModerate: false },
+  })
+  await fireEvent.changeText(screen.getByLabelText('Month'), '06')
+  await fireEvent.changeText(screen.getByLabelText('Day'), '15')
+  await fireEvent.changeText(screen.getByLabelText('Year'), '2010')
+  await fireEvent.press(screen.getByRole('button', { name: 'Save' }))
+  expect(await screen.findByText('June 15, 2010')).toBeOnTheScreen()
+  await act(async () => router.back())
+
+  await waitFor(() => expect(screen.queryByText('Roles')).toBeNull())
+})
+
+test('entering a birthdate under 13 keeps the signed-out page up until OK, and asks the server nothing more', async () => {
+  await signInReady()
+  answerServer('GET', '/me', { status: 200, body: MEMBER })
+  answerServer('GET', '/channels', { status: 200, body: CHANNELS })
+  answerServer('GET', '/me/birthdate', {
+    status: 200,
+    body: { birthdate: null, pendingBirthdate: null, ageGroup: 'minor' },
+  })
+  answerServer('PUT', '/me/birthdate', {
+    status: 200,
+    body: { birthdate: '2016-06-15', pendingBirthdate: null, ageGroup: 'under-13' },
+  })
+
+  await startApp({ initialUrl: '/' })
+  await screen.findByText('announcements')
+  await act(async () => router.push('/birthdate'))
+  await screen.findByRole('header', { name: 'Your birthdate' })
+  answerServer('GET', '/me', { status: 401 })
+  answerServer('GET', '/channels', { status: 401 })
+  await fireEvent.changeText(screen.getByLabelText('Month'), '06')
+  await fireEvent.changeText(screen.getByLabelText('Day'), '15')
+  await fireEvent.changeText(screen.getByLabelText('Year'), '2016')
+  const asked = serverRequests.length
+  await fireEvent.press(screen.getByRole('button', { name: 'Save' }))
+
+  expect(await screen.findByRole('button', { name: 'OK' })).toBeOnTheScreen()
+  await act(async () => {})
+  expect(serverRequests.slice(asked).map((r) => r.route)).toEqual(['PUT /me/birthdate'])
+})

@@ -131,19 +131,24 @@ describe('posting an image', () => {
     expect((await readHistory(churchId, 'ben', 'general')).messages).toEqual([])
   })
 
-  it.each(['image/heic', 'image/svg+xml', 'text/plain', 'application/octet-stream'])(
-    'refuses a part declared as %s',
-    async (type) => {
-      const { churchId } = await seedChurch({ people: [ben], channels: [general] })
+  // The last two are names every JavaScript object holds, so a lookup by type must not find them.
+  it.each([
+    'image/heic',
+    'image/svg+xml',
+    'text/plain',
+    'application/octet-stream',
+    'constructor',
+    '__proto__',
+  ])('refuses a part declared as %s', async (type) => {
+    const { churchId } = await seedChurch({ people: [ben], channels: [general] })
 
-      const response = await postImage(churchId, 'ben', 'general', {
-        bytes: imageBytes('image/png'),
-        type,
-      })
+    const response = await postImage(churchId, 'ben', 'general', {
+      bytes: imageBytes('image/png'),
+      type,
+    })
 
-      expect(response.status).toBe(415)
-    },
-  )
+    expect(response.status).toBe(415)
+  })
 
   it('refuses an image larger than 10 MiB, and takes one of exactly 10 MiB', async () => {
     const { churchId } = await seedChurch({ people: [ben], channels: [general] })
@@ -305,6 +310,48 @@ describe('posting an image marked urgent or as a team announcement', () => {
       expect((await env.IMAGES.list({ prefix: `${churchId}/` })).objects).toEqual([])
     },
   )
+})
+
+describe('the metadata of a posted image', () => {
+  /** A JPEG whose Exif data says where it was taken, and the same picture without it. */
+  const picture = imageBytes('image/jpeg')
+  const place = [...'Exif\0\0GPS 12.34'].map((character) => character.charCodeAt(0))
+  const located = Uint8Array.from([
+    ...picture.slice(0, 2),
+    ...[0xff, 0xe1, 0, place.length + 2],
+    ...place,
+    ...picture.slice(2),
+  ])
+
+  it('is taken out before the image is stored', async () => {
+    const { churchId } = await seedChurch({ people: [ben, cy], channels: [general] })
+
+    const response = await postImage(churchId, 'ben', 'general', {
+      bytes: located,
+      type: 'image/jpeg',
+    })
+
+    expect(response.status).toBe(201)
+    const imageId = ((await response.json()) as ImagePosted).message.image?.id as string
+    const stored = await env.IMAGES.get(`${churchId}/general/${imageId}`)
+    expect(new Uint8Array((await stored?.arrayBuffer()) as ArrayBuffer)).toEqual(picture)
+    const fetched = await fetchImage(churchId, 'cy', 'general', imageId)
+    expect(new Uint8Array(await fetched.arrayBuffer())).toEqual(picture)
+  })
+
+  it('is taken out of an image stored before that, as it is served', async () => {
+    const { churchId } = await seedChurch({ people: [ben, cy], channels: [general] })
+    const imageId = (await posted(churchId, 'ben', 'general', 'image/jpeg')).image?.id as string
+    // As the server stored one when it kept an upload as it was sent.
+    await env.IMAGES.put(`${churchId}/general/${imageId}`, located, {
+      httpMetadata: { contentType: 'image/jpeg' },
+    })
+
+    const fetched = await fetchImage(churchId, 'cy', 'general', imageId)
+
+    expect(fetched.headers.get('content-type')).toBe('image/jpeg')
+    expect(new Uint8Array(await fetched.arrayBuffer())).toEqual(picture)
+  })
 })
 
 describe('fetching an image', () => {

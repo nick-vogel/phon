@@ -18,8 +18,8 @@ import { methodNotAllowed, NO_STORE } from './sign-in.ts'
  * - `POST /auth/email/code` looks the address up live in the church's Planning Center People
  *   with its sync account's token, and emails a 6-digit code when it belongs to a person the
  *   church directory knows. Every request gets the same 204, whatever the address, so the answer
- *   never tells who is on a church's profiles. The email is sent after the answer, so its send
- *   time never shows in the answer's. Only a Planning Center failure, or a church that has spent
+ *   never tells who is on a church's profiles. The code is stored and emailed after the answer, so
+ *   the time that takes never shows in the answer's. Only a Planning Center failure, or a church that has spent
  *   its lookups for now, answers 503.
  * - `POST /auth/email/session` checks the code and answers a Phon session, the same one the
  *   Planning Center sign-in starts. When several people the church knows share the address, the
@@ -72,10 +72,9 @@ export async function emailSignInRoute(
  * Sends a sign-in code when the address belongs to one or more people the church knows. A
  * malformed request, a church with no sync account, an address Planning Center does not hold, one
  * held only by people the church does not know and one at its send limit all answer exactly what a
- * sent code answers. Every address of a connected church is looked up the same way, and the email
- * is sent through `ctx.waitUntil` after the answer, so neither the answer nor the work before it
- * waits on a send. The one wait a known address still adds is the directory call that issues its
- * code, which an address Planning Center does not hold for a known person skips.
+ * sent code answers. Every address of a connected church is looked up the same way, and the code is
+ * issued and sent through `ctx.waitUntil` after the answer, so nothing before the answer depends on
+ * whether the lookup found anyone.
  */
 async function requestCode(
   request: Request,
@@ -106,25 +105,39 @@ async function requestCode(
     console.error(`Looking an email address up in ${churchId}'s Planning Center failed`, error)
     return tryAgain()
   }
-  if (owners.length === 0) return sent()
-
-  const code = randomCode()
-  const issued = await directory.issueEmailCode(
-    churchId,
-    addressHash,
-    owners,
-    await keyedHash(env, code),
-  )
-  if (issued === 'issued') {
-    // The send runs after the answer, and a failed one only logs: waiting on it, or answering
-    // differently when it fails, would tell that the address is known.
-    ctx.waitUntil(
-      mailer(signInCodeEmail(address, code), env).catch((error: unknown) => {
-        console.error(`Sending an email sign-in code for ${churchId} failed`, error)
-      }),
-    )
-  }
+  ctx.waitUntil(issueCode(env, mailer, { churchId, address, addressHash, owners }))
   return sent()
+}
+
+/**
+ * Stores a code for an address and emails it, when the church knows one of its owners. It runs
+ * after the answer, for an address with no owner too, and a failure only logs: waiting on it, or
+ * answering differently when it fails, would tell that the address is known.
+ */
+async function issueCode(
+  env: Env,
+  mailer: Mailer,
+  asked: { churchId: string; address: string; addressHash: string; owners: string[] },
+): Promise<void> {
+  const { churchId, address, addressHash, owners } = asked
+  const code = randomCode()
+  try {
+    const issued = await env.CHURCH_DIRECTORY.getByName(churchId).issueEmailCode(
+      churchId,
+      addressHash,
+      owners,
+      await keyedHash(env, code),
+    )
+    if (issued === 'none') return
+  } catch (error) {
+    console.error(`Issuing an email sign-in code for ${churchId} failed`, error)
+    return
+  }
+  try {
+    await mailer(signInCodeEmail(address, code), env)
+  } catch (error) {
+    console.error(`Sending an email sign-in code for ${churchId} failed`, error)
+  }
 }
 
 /**

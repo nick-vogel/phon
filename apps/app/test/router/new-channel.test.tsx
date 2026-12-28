@@ -161,3 +161,18 @@ test('the page is long enough to bring the search to its top, however few people
   const content = StyleSheet.flatten(page.props.contentContainerStyle)
   expect(content.minHeight).toBe(350 + 742)
 })
+
+test('a role the server refuses for a person under 18 or of no birthdate says so on the roles screen', async () => {
+  await saveSession('test-session')
+  await markUrgentSetupSeen()
+  answerServer('GET', '/me/oversight-notice', { status: 200, body: { seen: true } })
+  answerServer('GET', '/me', { status: 200, body: ADMIN })
+  answerServer('GET', '/channels', { status: 200, body: { channels: [] } })
+  answerServer('GET', '/people', { status: 200, body: { people: PEOPLE } })
+  answerServer('PUT', '/people/bo/role', { status: 400 })
+  await startApp({ initialUrl: '/roles' })
+
+  await fireEvent.press(await screen.findByLabelText('Admin for Bo Example'))
+
+  await screen.findByText(/^Under 18 or no birthdate on file/)
+})

@@ -700,7 +700,9 @@ export interface Report {
   reportId: string
   channelId: string
   channelName: string
+  /** Who reported it, or empty when the reader wrote the reported message. */
   reporterId: string
+  /** The reporter's name, or "a member" when the reader wrote the reported message. */
   reporterName: string
   /** ISO 8601. */
   reportedAt: string
