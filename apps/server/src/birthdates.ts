@@ -66,18 +66,21 @@ export async function enterBirthdate(
 }
 
 /**
- * `POST /birthdate-requests/:personId/approval`: an admin approves a pending birthdate, which is
- * written to Planning Center (after checking that Planning Center holds none) and then stored. A
- * failed read or write keeps the request. When Planning Center already holds a birthdate, that
- * one is stored, the request is dropped, the age rule is applied, and this answers `conflict`.
+ * `POST /birthdate-requests/:personId/approval`: an admin approves the pending birthdate they saw
+ * (`seen`, left out by an older app), or gets `changed` when the person entered another one since,
+ * before anything is read or written. The birthdate is written to Planning Center (after checking
+ * that Planning Center holds none) and then stored. A failed read or write keeps the request. When
+ * Planning Center already holds a birthdate, that one is stored, the request is dropped, the age
+ * rule is applied, and this answers `conflict`.
  */
 export async function approveBirthdate(
   env: Env,
   identity: Identity,
   personId: string,
-): Promise<'approved' | Refusal | WriteRefusal> {
+  seen?: string,
+): Promise<'approved' | 'changed' | Refusal | WriteRefusal> {
   const directory = env.CHURCH_DIRECTORY.getByName(identity.churchId)
-  const approval = await directory.approvalOf(identity, personId)
+  const approval = await directory.approvalOf(identity, personId, seen)
   if (typeof approval === 'string') return approval
   const written = await writeBirthdate(env, directory, identity, personId, approval.birthdate)
   return written === 'written' ? 'approved' : written

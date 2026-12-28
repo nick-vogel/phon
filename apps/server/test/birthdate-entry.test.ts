@@ -605,6 +605,34 @@ describe('a birthdate a person enters that makes them 18 or older', () => {
     expect(await readBirthdateRequests(churchId, 'ada')).toEqual({ requests: [] })
   })
 
+  it('is approved only as the date the admin saw, and an approval of an earlier one changes nothing', async () => {
+    fakeExpoPush()
+    const { people, churchId } = await syncedChurch()
+    const [seen, entered] = [birthdateFor(30), birthdateFor(31)]
+    expect((await enterBirthdate(churchId, 'ned', seen)).status).toBe(200)
+    expect((await enterBirthdate(churchId, 'ned', entered)).status).toBe(200)
+
+    const refused = await approveBirthdate(churchId, 'ada', 'ned', { birthdate: seen })
+
+    expect(refused.status).toBe(409)
+    expect(await refused.json()).toEqual({ problem: 'birthdate-changed' })
+    expect(people.writes()).toEqual([])
+    expect(await readBirthdate(churchId, 'ned')).toEqual({
+      birthdate: null,
+      pendingBirthdate: entered,
+      ageGroup: 'minor',
+    })
+    // A body that does not say which date the admin saw is no approval of the one waiting.
+    for (const body of [{ birthdate: 19990505 }, { birthdate: null }, [entered]]) {
+      expect((await approveBirthdate(churchId, 'ada', 'ned', body)).status).toBe(400)
+    }
+    expect(people.writes()).toEqual([])
+
+    const approved = await approveBirthdate(churchId, 'ada', 'ned', { birthdate: entered })
+    expect(approved.status).toBe(204)
+    expect(people.writes().map((write) => write.birthdate)).toEqual([entered])
+  })
+
   it('answers 502 to an approval Planning Center refuses, and keeps the request', async () => {
     fakeExpoPush()
     const { people, churchId } = await syncedChurch()

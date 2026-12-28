@@ -24,7 +24,9 @@ type Notice = { text: string; failed: boolean }
 /**
  * The admin's approval screen: every self-entered birthdate that makes the person 18 or older,
  * oldest first, with Approve and Decline. An approved birthdate is added to the person's Planning
- * Center profile. The list loads again after each choice, and the server decides who may choose.
+ * Center profile, and only as the admin saw it: when the person entered another since, the screen
+ * says so and shows the new one. The list loads again after each choice, and the server decides who
+ * may choose.
  */
 export default function BirthdateRequests() {
   const [load, setLoad] = useState<Load>({ state: 'loading' })
@@ -56,7 +58,7 @@ export default function BirthdateRequests() {
     setBusy(request.personId)
     setNotice(null)
     try {
-      if (approve) await approveBirthdate(request.personId)
+      if (approve) await approveBirthdate(request)
       else await declineBirthdate(request.personId)
       setNotice({
         text: approve ? `Approved for ${request.name}.` : `Declined for ${request.name}.`,
@@ -140,6 +142,9 @@ function describeDecision(error: unknown, request: BirthdateRequest): string {
   }
   if (error instanceof ServerError && error.problem === 'not-found') {
     return `${request.name}'s request is no longer waiting.`
+  }
+  if (error instanceof ServerError && error.problem === 'birthdate-changed') {
+    return `${request.name} entered a different birthdate. Check the new one below.`
   }
   if (error instanceof ServerError && error.problem === 'conflict') {
     return `Planning Center already has a birthdate for ${request.name}.`

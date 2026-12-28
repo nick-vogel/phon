@@ -395,12 +395,19 @@ export class ChurchDirectory extends DurableObject<Env> {
   /**
    * The pending birthdate an admin is about to approve, once the caller may: an admin
    * (`forbidden`), not approving their own (`forbidden`), for a current person's request
-   * (`not-found`). The caller writes it to Planning Center, then records it.
+   * (`not-found`). `changed` when it is not the birthdate the admin saw (`seen`), since the person
+   * entered another one; an app that does not say which one it showed leaves `seen` out. The
+   * caller writes it to Planning Center, then records it.
    */
-  approvalOf(identity: Identity, personId: string): { birthdate: string } | Refusal {
+  approvalOf(
+    identity: Identity,
+    personId: string,
+    seen?: string,
+  ): { birthdate: string } | Refusal | 'changed' {
     const refusal = this.birthdateDecision(identity, personId)
     if (refusal !== null) return refusal
-    return { birthdate: this.pendingBirthdateOf({ churchId: identity.churchId, personId }) ?? '' }
+    const birthdate = this.pendingBirthdateOf({ churchId: identity.churchId, personId }) ?? ''
+    return seen !== undefined && seen !== birthdate ? 'changed' : { birthdate }
   }
 
   /** Declines a pending birthdate, with `approvalOf`'s checks. Nothing is written anywhere else. */

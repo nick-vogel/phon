@@ -1,4 +1,5 @@
 import type {
+  BirthdateChanged,
   BirthdateRequestList,
   BirthdateStatus,
   ChannelAlerts,
@@ -33,6 +34,7 @@ import {
   methodNotAllowed,
   noContent,
   notFound,
+  parseJsonObject,
   readJsonObject,
   signInFirst,
 } from './http.ts'
@@ -206,7 +208,14 @@ export function createWorker(deps: WorkerDeps): ExportedHandler<Env> {
         const personId = decodeURIComponent(birthdateRequestRoute[1] as string)
         if (birthdateRequestRoute[2] !== undefined) {
           if (request.method !== 'POST') return methodNotAllowed()
-          const approved = await approveBirthdate(env, identity, personId)
+          const seen = await birthdateSeen(request)
+          if (seen === null) return badRequest()
+          const approved = await approveBirthdate(env, identity, personId, seen)
+          if (approved === 'changed') {
+            return Response.json({ problem: 'birthdate-changed' } satisfies BirthdateChanged, {
+              status: 409,
+            })
+          }
           return approved === 'approved' ? noContent() : refusedOrUnwritten(approved)
         }
         if (request.method !== 'DELETE') return methodNotAllowed()
@@ -754,6 +763,17 @@ function refused(refusal: Refusal): Response {
     case 'conflict':
       return new Response('Conflict', { status: 409 })
   }
+}
+
+/**
+ * The birthdate an approval names, the one the admin saw. Undefined for no body at all, as an older
+ * app sends, and null for a body that names none.
+ */
+async function birthdateSeen(request: Request): Promise<string | undefined | null> {
+  const text = await request.text()
+  if (text === '') return undefined
+  const birthdate = parseJsonObject(text)?.birthdate
+  return typeof birthdate === 'string' ? birthdate : null
 }
 
 /**

@@ -345,10 +345,18 @@ export function readBirthdateRequests(
 }
 
 /** Approves a person's pending birthdate as the caller. */
-export function approveBirthdate(churchId: string, callerId: string, personId: string) {
-  return asMember(churchId, callerId, `/birthdate-requests/${personId}/approval`, {
-    method: 'POST',
-  })
+export function approveBirthdate(
+  churchId: string,
+  callerId: string,
+  personId: string,
+  seen?: unknown,
+) {
+  return asMember(
+    churchId,
+    callerId,
+    `/birthdate-requests/${personId}/approval`,
+    seen === undefined ? { method: 'POST' } : json('POST', seen),
+  )
 }
 
 /** Declines a person's pending birthdate as the caller. */

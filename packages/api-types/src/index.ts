@@ -364,6 +364,24 @@ export interface BirthdateRequestList {
 }
 
 /**
+ * What the app sends to `POST /birthdate-requests/:personId/approval`: the birthdate the admin saw
+ * (`YYYY-MM-DD`), which is the only one the approval takes. An older app sends no body, and its
+ * approval takes the birthdate that is waiting.
+ */
+export interface ApproveBirthdateRequest {
+  birthdate: string
+}
+
+/**
+ * The 409 to an approval whose birthdate is no longer the one waiting: the person entered another
+ * since, and nothing changed. The 409 for a birthdate Planning Center already holds has no such
+ * body.
+ */
+export interface BirthdateChanged {
+  problem: 'birthdate-changed'
+}
+
+/**
  * Every current person of the church with no birthdate on file, sorted by name
  * (`GET /people/without-birthdate`, admins only).
  */
