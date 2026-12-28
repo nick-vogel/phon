@@ -68,7 +68,14 @@ export default function BirthdateScreen() {
     setSaving(true)
     setNotice(null)
     try {
-      setLoad({ state: 'loaded', status: await setBirthdate(birthdate) })
+      const status = await setBirthdate(birthdate)
+      // One stored at once is under 18, which takes a role away. Under 13 the session has ended,
+      // and asking the server again would close this screen before it says so.
+      if (status.birthdate !== null && status.ageGroup !== 'under-13') {
+        forgetMe()
+        channelsChanged()
+      }
+      setLoad({ state: 'loaded', status })
     } catch (error) {
       setNotice(describeSave(error))
       if (error instanceof ServerError && error.problem === 'conflict') {

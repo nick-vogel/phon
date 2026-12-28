@@ -1,7 +1,7 @@
 import { ageGroup, utcToday } from './age.ts'
 import { syncedAvatar } from './avatar.ts'
 import { channelObjectName } from './channel.ts'
-import type { SyncedRoster } from './church-directory.ts'
+import type { PendingEviction, SyncedRoster } from './church-directory.ts'
 import { REGISTRY_NAME } from './church-registry.ts'
 import {
   type Collection,
@@ -76,14 +76,15 @@ export async function syncAllChurches(env: Env): Promise<void> {
  * Syncs one church: refreshes the sync account's token when it is about to expire (storing the
  * new pair before anything else), reads the whole roster (Services teams, the Group types, and the
  * Groups of the enabled types) and the People profile of each admin and chat admin it does not
- * list, and applies it only once all of it was read. A birthdate stored while it reads is newer
- * than what it read and stays, and a person it took out stays out (`applyRoster`). With no Group
- * type on that the latest sync saw, a failed Group types read does not stop it: Services alone is
- * applied. When
+ * list, and of each person who left under 13, and applies it only once all of it was read. A
+ * birthdate stored while it reads is newer than what it read and stays, and a person it took out
+ * stays out (`applyRoster`). With no Group type on that the latest sync saw, a failed Group types
+ * read does not stop it: Services alone is applied. When
  * Services lists no one who may be in Phon and the last sync found people on teams, those people
  * stay as they were (`applyRoster`), and the log says so. The same goes for the synced Groups. A person who lost a channel, in this sync or an earlier one, has their live sockets on
- * it closed, and the email sign-in rows no one can use again and the sessions past their lifetime
- * are swept, whether or not this sync's read succeeds.
+ * it closed, the sessions past their lifetime are swept and their sockets closed, and the email
+ * sign-in rows no one can use again and the birthdates under 13 of people who left are swept,
+ * whether or not this sync's read succeeds.
  */
 export async function syncChurch(
   env: Env,
@@ -94,9 +95,11 @@ export async function syncChurch(
   try {
     await readAndApplyRoster(env, directory, churchId, options.named)
   } finally {
+    // Before the closes, which take the sockets of the sessions it ends.
+    await pruneSessions(directory, churchId)
     await closeLostSockets(env, directory, churchId)
     await pruneEmailSignIn(directory, churchId)
-    await pruneSessions(directory, churchId)
+    await pruneUnder13Birthdates(directory, churchId)
   }
 }
 
@@ -110,6 +113,21 @@ async function pruneSessions(directory: Directory, churchId: string): Promise<vo
   } catch (error) {
     console.error(
       `Sweeping ${churchId}'s expired sessions failed; the next tick tries again`,
+      error,
+    )
+  }
+}
+
+/**
+ * Deletes the birthdates under 13 still on file for people who left the church. A failed sweep is
+ * logged and never fails the church's sync; the next tick tries again. Never throws.
+ */
+async function pruneUnder13Birthdates(directory: Directory, churchId: string): Promise<void> {
+  try {
+    await directory.pruneUnder13Birthdates(churchId)
+  } catch (error) {
+    console.error(
+      `Sweeping ${churchId}'s birthdates under 13 failed; the next tick tries again`,
       error,
     )
   }
@@ -169,11 +187,13 @@ async function readAndApplyRoster(
   const profiles = await readProfiles(accessToken, groupOnlyPeople(roster, groups))
   const synced = toSyncedRoster(roster, groupTypes, groups, profiles)
   const holders = await unlistedRoleHolders(directory, churchId, accessToken, synced)
+  const noLongerUnder13 = await unlistedNoLongerUnder13(directory, churchId, accessToken, synced)
   const { teamsHeld, groupsHeld } = await directory.applyRoster(churchId, {
     ...synced,
     dropped: [...synced.dropped, ...holders.dropped],
     departed: holders.departed,
     roleHolders: holders.kept,
+    noLongerUnder13,
     enabledGroupTypes: [...enabled],
     birthdatesAsOf,
   })
@@ -190,6 +210,33 @@ async function readAndApplyRoster(
       `Roster sync for ${churchId} held back its Groups: Planning Center listed no one in any synced Group, and the last sync did. Everyone in a Group of a type whose sync is on stays in it; the next tick tries again`,
     )
   }
+}
+
+/**
+ * Reads the People profile of each person who left Phon under 13 and whom the roster does not list,
+ * and answers those it now finds old enough (`SyncedRoster.noLongerUnder13`), so an administrator on
+ * no team can connect the church again once Planning Center holds their right birthdate. Any other
+ * answer, a profile with no birthdate among them, leaves the person refused until the next sync.
+ */
+async function unlistedNoLongerUnder13(
+  directory: Directory,
+  churchId: string,
+  accessToken: string,
+  roster: SyncedRoster,
+): Promise<string[]> {
+  const today = utcToday()
+  const listed = new Set([...roster.people.map((person) => person.personId), ...roster.dropped])
+  const found: string[] = []
+  for (const personId of await directory.leftUnder13Ids(churchId)) {
+    if (listed.has(personId)) continue
+    const read = await readProfile(accessToken, personId)
+    if (read.found !== 'active') continue
+    const { birthdate, child } = read.profile
+    if (birthdate !== null && !child && ageGroup(birthdate, today) !== 'under-13') {
+      found.push(personId)
+    }
+  }
+  return found
 }
 
 /** What the People profiles of the admins and chat admins the roster does not list say of them. */
@@ -265,10 +312,10 @@ async function backfillName(env: Env, churchId: string, accessToken: string): Pr
  * Closes the sockets of every pending eviction, each on its own, so one failing channel stops
  * only its own eviction. A failed one stays pending, and the next sync retries it. Never throws.
  * The roster sync runs it after each sync, and the Worker after an admin sets a private channel's
- * members.
+ * members or ends a person's sessions.
  */
 export async function closeLostSockets(env: Env, directory: Directory, churchId: string) {
-  let pending: Array<{ personId: string; channelId: string; takeMentions: boolean }>
+  let pending: PendingEviction[]
   try {
     pending = await directory.pendingEvictions(churchId)
   } catch (error) {
@@ -278,7 +325,9 @@ export async function closeLostSockets(env: Env, directory: Directory, churchId:
   for (const eviction of pending) {
     try {
       const channel = env.CHANNEL.getByName(channelObjectName(churchId, eviction.channelId))
-      await channel.evict(eviction.personId)
+      if (eviction.endedOnly) {
+        await channel.evict(eviction.personId, { churchId, channelId: eviction.channelId })
+      } else await channel.evict(eviction.personId)
       // Their unread mentions there leave their total in the same step that clears the eviction,
       // so a retried eviction never takes them twice.
       const mentions = eviction.takeMentions

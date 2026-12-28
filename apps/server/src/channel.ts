@@ -8,8 +8,9 @@ import type {
   Reaction,
   ServerFrame,
 } from '@phon/api-types'
-import type { PostAccess, PostFlags } from './church-directory.ts'
+import type { ChannelOpener, PostAccess, PostFlags } from './church-directory.ts'
 import { pushMessages, sendPushes } from './expo-push.ts'
+import type { Identity } from './identity.ts'
 
 /**
  * A channel's newest live message as this object knows it: the author's ID in place of their first
@@ -28,6 +29,11 @@ export interface SocketHolder {
    * its holder may open the channel only by oversight, so that look is recorded too.
    */
   overseeing?: boolean
+  /**
+   * The hash of the session the socket was opened with, so the socket ends with it. A test
+   * identity has none, and neither does a socket from before this was kept.
+   */
+  sessionHash?: string
 }
 
 interface MessageRow extends Record<string, SqlStorageValue> {
@@ -54,7 +60,18 @@ export const HOLDER_HEADERS = {
   channelId: 'x-phon-channel-id',
   personId: 'x-phon-person-id',
   overseeing: 'x-phon-overseeing',
+  sessionHash: 'x-phon-session-hash',
 } as const
+
+/** Whom a socket acts for: its holder, with the session it was opened with. */
+function identityOf({ churchId, personId, sessionHash }: SocketHolder): Identity {
+  return { churchId, personId, ...(sessionHash === undefined ? {} : { sessionHash }) }
+}
+
+/** Whether the session a socket was opened with has ended, by what the directory answered. */
+function hasEnded({ sessionHash }: SocketHolder, opener: ChannelOpener): boolean {
+  return sessionHash !== undefined && opener.endedSessions.includes(sessionHash)
+}
 
 /** Two churches' channels never share an object, even when their channel IDs match. */
 export function channelObjectName(churchId: string, channelId: string): string {
@@ -176,16 +193,19 @@ export class Channel extends DurableObject<Env> {
   /**
    * Accepts a socket for a holder the Worker has already authenticated and checked. Only the
    * Worker can reach this object, so the holder headers are trusted here. Access is checked again
-   * once the socket is accepted: a roster sync that takes the channel from the holder after the
-   * Worker's check either lands before this check or finds the socket to close. A holder let in is
+   * once the socket is accepted: a roster sync that takes the channel from the holder, or a
+   * sign-out that ends their session, after the Worker's check either lands before this check or
+   * finds the socket to close. A holder let in is
    * greeted with a pong, which tells their app that this server answers a ping.
    */
   override async fetch(request: Request): Promise<Response> {
+    const sessionHash = request.headers.get(HOLDER_HEADERS.sessionHash)
     const holder: SocketHolder = {
       churchId: request.headers.get(HOLDER_HEADERS.churchId) ?? '',
       channelId: request.headers.get(HOLDER_HEADERS.channelId) ?? '',
       personId: request.headers.get(HOLDER_HEADERS.personId) ?? '',
       overseeing: request.headers.get(HOLDER_HEADERS.overseeing) === '1',
+      ...(sessionHash === null ? {} : { sessionHash }),
     }
     if (request.headers.get('upgrade') !== 'websocket' || Object.values(holder).includes('')) {
       return new Response('Expected a WebSocket upgrade from the Worker', { status: 400 })
@@ -194,7 +214,7 @@ export class Channel extends DurableObject<Env> {
     this.ctx.acceptWebSocket(server)
     server.serializeAttachment(holder)
     const access = await this.env.CHURCH_DIRECTORY.getByName(holder.churchId).readAccess(
-      { churchId: holder.churchId, personId: holder.personId },
+      identityOf(holder),
       holder.channelId,
     )
     if (access === 'denied') {
@@ -497,40 +517,50 @@ export class Channel extends DurableObject<Env> {
    * it, and answers the function that picks the sockets to send to, called once the frame is ready.
    * It answers each socket whose holder may, and each one accepted since the directory was asked,
    * which its own access check covers. It closes every other socket with 4403, so a person whose
-   * eviction failed gets nothing more here, and closes a socket opened as a member whose holder may
+   * eviction failed gets nothing more here, and neither does a socket whose session has ended or is
+   * past its lifetime, while the same person's other sockets go on. It also closes a socket opened as a member whose holder may
    * now open the channel only by oversight to open again (`OPEN_AGAIN`), so that look is recorded.
    * Throws when the directory cannot answer.
    */
   private async audience(churchId: string, channelId: string): Promise<() => Reader[]> {
-    const asked = new Set(
-      this.ctx
-        .getWebSockets()
-        .map((socket) => (socket.deserializeAttachment() as SocketHolder).personId),
-    )
-    const openers = new Map(
-      asked.size === 0
-        ? []
-        : (
-            await this.env.CHURCH_DIRECTORY.getByName(churchId).openersOf(churchId, channelId, [
-              ...asked,
-            ])
-          ).map(({ personId, asMember }) => [personId, asMember]),
-    )
+    const holders = this.ctx
+      .getWebSockets()
+      .map((socket) => socket.deserializeAttachment() as SocketHolder)
+    const asked = new Set(holders.map(({ personId }) => personId))
+    const openers = await this.openers(churchId, channelId, holders)
     return () =>
       this.ctx.getWebSockets().flatMap((socket) => {
         const holder = socket.deserializeAttachment() as SocketHolder
         if (!asked.has(holder.personId)) return [{ socket, holder }]
-        const asMember = openers.get(holder.personId)
-        if (asMember === undefined) {
+        const opener = openers.get(holder.personId)
+        if (opener === undefined || hasEnded(holder, opener)) {
           closeLost(socket)
           return []
         }
-        if (!asMember && holder.overseeing !== true) {
+        if (!opener.asMember && holder.overseeing !== true) {
           closeToOpenAgain(socket)
           return []
         }
         return [{ socket, holder }]
       })
+  }
+
+  /** What the church directory says of the holders who may still open the channel, by person. */
+  private async openers(
+    churchId: string,
+    channelId: string,
+    holders: SocketHolder[],
+  ): Promise<Map<string, ChannelOpener>> {
+    if (holders.length === 0) return new Map()
+    const openers = await this.env.CHURCH_DIRECTORY.getByName(churchId).openersOf(
+      churchId,
+      channelId,
+      holders.map(({ personId }) => personId),
+      holders.flatMap(({ personId, sessionHash }) =>
+        sessionHash === undefined ? [] : [{ personId, sessionHash }],
+      ),
+    )
+    return new Map(openers.map((opener) => [opener.personId, opener]))
   }
 
   /** Every pinned message's pin in a channel, by message ID. */
@@ -668,11 +698,32 @@ export class Channel extends DurableObject<Env> {
     }
   }
 
-  /** Closes every socket a person holds on this channel, once they may no longer open it. */
-  evict(personId: string): void {
-    for (const socket of this.ctx.getWebSockets()) {
-      const holder = socket.deserializeAttachment() as SocketHolder
-      if (holder.personId !== personId) continue
+  /**
+   * Closes every socket a person holds on this channel, once they may no longer open it. For a
+   * person whose sessions ended and who may still open it, `ended` names the channel, and the
+   * sockets they opened with a session that is live, as after a new sign-in, stay.
+   */
+  async evict(personId: string, ended?: { churchId: string; channelId: string }): Promise<void> {
+    const held = () =>
+      this.ctx
+        .getWebSockets()
+        .map((socket) => ({ socket, holder: socket.deserializeAttachment() as SocketHolder }))
+        .filter(({ holder }) => holder.personId === personId)
+    const asked = held()
+    const opener =
+      ended === undefined
+        ? undefined
+        : (
+            await this.openers(
+              ended.churchId,
+              ended.channelId,
+              asked.map(({ holder }) => holder),
+            )
+          ).get(personId)
+    for (const { socket, holder } of asked) {
+      if (opener !== undefined && holder.sessionHash !== undefined && !hasEnded(holder, opener)) {
+        continue
+      }
       closeLost(socket)
     }
   }
@@ -692,7 +743,8 @@ export class Channel extends DurableObject<Env> {
    * Adds or takes off the holder's reaction, then sends the message's whole set to everyone. Anyone
    * who may open the channel as a member reacts, in announcements too, where only some may post. An
    * admin who reads it only by oversight may not: oversight is read only. The directory is asked on
-   * every reaction, so a role change takes effect on the next one.
+   * every reaction, so a role change takes effect on the next one, and before the message is looked
+   * for, so a holder who lost the channel is not told whether it is there.
    */
   private async handleReaction(ws: WebSocket, frame: ReactionFrame): Promise<void> {
     const holder = ws.deserializeAttachment() as SocketHolder
@@ -700,24 +752,10 @@ export class Channel extends DurableObject<Env> {
       send(ws, { type: 'error', reason: 'A reaction is a single emoji.' })
       return
     }
-    const sql = this.ctx.storage.sql
-    const shown = sql
-      .exec(
-        `SELECT 1 FROM messages
-         WHERE church_id = ? AND channel_id = ? AND id = ? AND deleted_at IS NULL`,
-        holder.churchId,
-        holder.channelId,
-        frame.messageId,
-      )
-      .toArray()
-    if (shown.length === 0) {
-      send(ws, { type: 'error', reason: 'That message is not in this channel.' })
-      return
-    }
     let post: PostAccess
     try {
       post = await this.env.CHURCH_DIRECTORY.getByName(holder.churchId).postAccess(
-        { churchId: holder.churchId, personId: holder.personId },
+        identityOf(holder),
         holder.channelId,
       )
     } catch (error) {
@@ -737,6 +775,21 @@ export class Channel extends DurableObject<Env> {
     }
     if (post.access === 'denied') {
       send(ws, { type: 'error', reason: 'You can no longer react in this channel.' })
+      closeLost(ws)
+      return
+    }
+    const sql = this.ctx.storage.sql
+    const shown = sql
+      .exec(
+        `SELECT 1 FROM messages
+         WHERE church_id = ? AND channel_id = ? AND id = ? AND deleted_at IS NULL`,
+        holder.churchId,
+        holder.channelId,
+        frame.messageId,
+      )
+      .toArray()
+    if (shown.length === 0) {
+      send(ws, { type: 'error', reason: 'That message is not in this channel.' })
       return
     }
     if (frame.type === 'react') {
@@ -858,6 +911,8 @@ export class Channel extends DurableObject<Env> {
       return
     }
     if (posted.access !== 'granted') answer(POST_REFUSALS[posted.access])
+    // They may not open the channel any more, or their session has ended.
+    if (posted.access === 'denied') closeLost(ws)
   }
 
   /** The message its holder already sent here with this client ID, deleted or not, or null. */
@@ -893,7 +948,7 @@ export class Channel extends DurableObject<Env> {
   /**
    * Posts a message with an image the Worker has already checked and stored in R2, in turn with the
    * channel's text sends. The body is its caption, and may be empty. The post gate is asked again
-   * here, as for a send, so a role changed since the Worker's check is the one that counts.
+   * here, as for a send, so a role changed or a session ended since the Worker's check counts.
    */
   postImage(
     holder: SocketHolder,
@@ -940,7 +995,7 @@ export class Channel extends DurableObject<Env> {
     // fails the send before anything is counted or stored.
     const reachable = await this.audience(holder.churchId, holder.channelId)
     const post = await this.env.CHURCH_DIRECTORY.getByName(holder.churchId).postAccess(
-      { churchId: holder.churchId, personId: holder.personId },
+      identityOf(holder),
       holder.channelId,
       content.mentions,
       content.flags,
