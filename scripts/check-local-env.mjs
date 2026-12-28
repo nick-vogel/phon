@@ -54,11 +54,7 @@ if (process.argv.includes('--report')) {
 const { file, exists } = localEnvSource({ root, env: process.env, home: homedir() })
 const dotenvPath = join(root, '.env')
 const dotenv = existsSync(dotenvPath) ? parseEnv(readFileSync(dotenvPath, 'utf8')) : null
-const { env: childStart } = childEnv({
-  env: scrubbedEnv({ env: process.env, expected }),
-  dotenv,
-  sopsFile: exists,
-})
+const childStart = childEnv({ env: scrubbedEnv({ env: process.env, expected }), dotenv })
 const reportArgv = [process.execPath, SELF, '--report']
 const spawnOptions = {
   cwd: root,

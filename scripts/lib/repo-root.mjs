@@ -1,37 +1,10 @@
-// The checkout this script belongs to, and a way to make every relative path in
-// the process resolve against it.
+// The checkout this script belongs to, and a way to run in it.
 //
-// WHY THIS EXISTS, and why it is a chdir rather than a path helper.
-//
-// One defect class was found FIVE times in Riverbed, which holds the twin of
-// this file, in four review
-// rounds, each time in a different file: something resolves a path or a target
-// from AMBIENT STATE (the caller's working directory or environment) instead of
-// from the code's own location. The instances, in order:
-//
-//   1. `lib/mongo-url.mjs` derived the database from `process.cwd()`.
-//   2. Its replacement asked git, and an ambient `GIT_DIR` redirected that.
-//   3. `gate-reader-suite.mjs` loaded `.env` and spawned its purge from cwd, which
-//      SATISFIED its own fail-closed guard with another checkout's MONGODB_URL.
-//   4. `gate-demo-suite.mjs` had the identical defect, one file away.
-//   5. Gates that are themselves PARENTS spawn migration scripts from cwd, so
-//      anchoring the suites' children was not enough: `gate-folders.mjs`,
-//      `gate-read-model.mjs` and `gate-capture-migration.mjs` are run directly,
-//      never through a suite, and their children ran against another checkout.
-//
-// Every one of those was fixed by anchoring the specific path someone had found.
-// That is losing: the fix arrives one instance at a time, and instance six is a
-// file nobody has opened yet.
-//
-// So this normalises the CWD ITSELF, once, at the top of a script. After the call,
-// every relative path in this process AND IN EVERY CHILD IT SPAWNS resolves
-// against this checkout, including the relative paths nobody has audited. It turns
-// "remember to anchor each path" into "remember once, at the entry point", and the
-// test beside this file checks that every spawning script remembers.
-//
-// It is a NO-OP in normal use. A `pnpm` script already runs with the repo root
-// as its working directory, so this only bites when a script is invoked by
-// absolute path from somewhere else, which is precisely the case that was broken.
+// A relative path, and every child process, resolves against the CALLER'S working directory. A
+// script run by its absolute path from another checkout would then read that checkout's files, or
+// have its children write to them. So a script that spawns moves to its own checkout first, once,
+// instead of anchoring each path, and `repo-root.test.mjs` checks that every spawning script does.
+// Under `pnpm` it changes nothing: the working directory is the repo root already.
 
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -62,9 +35,8 @@ export function runFromRepoRoot() {
  *
  * `cwd:` is NOT enough to aim a git subprocess. `GIT_DIR` overrides cwd-based
  * discovery entirely, so a git command with the right `cwd` still answers for
- * whatever repository `GIT_DIR` names. That is instance 2 in the list above, and
- * git EXPORTS these to hook subprocesses, so any script run from a hook inherits
- * them without anyone setting them by hand.
+ * whatever repository `GIT_DIR` names. Git EXPORTS these to hook subprocesses, so
+ * any script run from a hook inherits them without anyone setting them by hand.
  *
  * Pass this as `env` whenever spawning git, so the command is aimed by the
  * directory it runs in and nothing else.
