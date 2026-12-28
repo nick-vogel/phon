@@ -176,3 +176,11 @@ Tests added: 1 ("fails text below 4.5:1"). Extended: 4 (the grey ratio, the sett
 ## Verdict
 
 **Not ready.** 0 CRITICAL, 0 HIGH, 1 MEDIUM, 2 LOW. The gate is finding 1: fix it, and run the type check again. Findings 2 and 3 are a few lines and fit this branch, or can follow. Item A needs a phone and does not block.
+
+## Remediation
+
+| Finding | State                              | Commit    | Proof                                                                                      |
+| ------- | ---------------------------------- | --------- | ------------------------------------------------------------------------------------------ |
+| 1       | Fixed                              | `4658546` | `pnpm --filter @phon/app typecheck` exited 1 before and 0 after. `pnpm typecheck` exits 0. |
+| 2       | Left for the next part of phon#163 |           | LOW                                                                                        |
+| 3       | Left for the next part of phon#163 |           | LOW                                                                                        |
