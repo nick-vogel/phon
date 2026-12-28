@@ -10,6 +10,7 @@ import type {
 } from '@phon/api-types'
 import type { ChannelOpener, PostAccess, PostFlags } from './church-directory.ts'
 import { pushMessages, sendPushes } from './expo-push.ts'
+import { notFound } from './http.ts'
 import type { Identity } from './identity.ts'
 
 /**
@@ -223,11 +224,11 @@ export class Channel extends DurableObject<Env> {
     )
     if (access === 'denied') {
       closeLost(server)
-      return new Response('Not found', { status: 404 })
+      return notFound()
     }
     if (access.overseeing && holder.overseeing !== true) {
       closeToOpenAgain(server)
-      return new Response('Not found', { status: 404 })
+      return notFound()
     }
     sendText(server, PONG)
     return new Response(null, { status: 101, webSocket: client })
@@ -653,10 +654,7 @@ export class Channel extends DurableObject<Env> {
       )
       sql.exec('DELETE FROM pins WHERE message_id = ?', row.id)
     })
-    const marked = toMessage(
-      { ...row, deleted_at: deletedAt, deleted_by: personId },
-      this.reactionsByMessage(row.church_id, row.channel_id, row.id).get(row.id) ?? [],
-    )
+    const marked = this.asItStands({ ...row, deleted_at: deletedAt, deleted_by: personId })
 
     const holders = this.ctx
       .getWebSockets()

@@ -1519,7 +1519,7 @@ export class ChurchDirectory extends DurableObject<Env> {
    * Center says hold it. Only the people this directory knows count: someone who left, or was
    * never synced (such as a person under 13), is no one. `none` when no one counts or the address
    * reached its send limit, and nothing is stored; otherwise the send is counted and the code
-   * replaces any earlier one for the address, working for 10 minutes.
+   * replaces any earlier one for the address, working for `CODE_MINUTES`.
    */
   issueEmailCode(
     churchId: string,
