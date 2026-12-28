@@ -1,19 +1,36 @@
+import { ReadableStream, type ReadableStreamDefaultController } from 'node:stream/web'
+import { TextEncoder } from 'node:util'
 import type { ChannelList, Member, Report } from '@phon/api-types'
 import { fireEvent, screen, testRouter } from 'expo-router/testing-library'
 import { act } from 'react'
-import { AccessibilityInfo, AppState, type AppStateStatus } from 'react-native'
-import { saveSession } from '../../src/api/session'
+import {
+  AccessibilityInfo,
+  Alert,
+  type AlertButton,
+  AppState,
+  type AppStateStatus,
+} from 'react-native'
+import { channelsChanged, forgetMe, getMe } from '../../src/api/client'
+import { bearerToken, saveSession } from '../../src/api/session'
+import type * as Push from '../../src/push'
 import { markUrgentSetupSeen } from '../../src/urgent-setup'
 import { installChannelSocket } from './channel-socket'
-import { answerServer, holdServer, planningCenterAnswers } from './fakes'
+import {
+  alertAnswers,
+  answerServer,
+  holdServer,
+  planningCenterAnswers,
+  serverRequests,
+} from './fakes'
 import { startApp } from './start-app'
 import { findSignInButton } from './steps'
 
-// The launch, the channel list, the Reports screen and a birthdate conflict on a network that never
-// answers, or that fails for a while (phon#98, phon#100, phon#118), and what the screen reader is
-// handed there (phon#159). What these tests cannot observe, and the Simulator walk that covers them:
-// see `startApp`. Jest draws no native launch screen, so a frame with nothing in it stands for it,
-// and its preset mocks `AccessibilityInfo`, so VoiceOver and TalkBack are for that walk too.
+// The launch, the channel list, the Reports screen, a birthdate conflict, sign out and the member's
+// read on a network that never answers, or that fails for a while (phon#98, phon#100, phon#118,
+// phon#160), and what the screen reader is handed there (phon#159). What these tests cannot observe,
+// and the Simulator walk that covers them: see `startApp`. Jest draws no native launch screen, so a
+// frame with nothing in it stands for it, and its preset mocks `AccessibilityInfo`, so VoiceOver and
+// TalkBack are for that walk too.
 
 const MEMBER: Member = {
   personId: 'person-1',
@@ -39,7 +56,7 @@ beforeEach(() => {
   announce.mockClear()
 })
 
-/** Passes the time limit of a request the launch waits for. */
+/** Passes the time limit of a request the app waits for. */
 async function waitOutTheLimit() {
   await act(async () => {
     jest.advanceTimersByTime(10_000)
@@ -440,5 +457,312 @@ describe('phon#118: the Reports screen', () => {
 
     expect(await screen.findByText(REFUSED)).toBeOnTheScreen()
     expect(screen.queryByText('# Welcome')).toBeNull()
+  })
+})
+
+describe('phon#160: sign out', () => {
+  const SIGN_OUT_PATH = '/me/sign-out'
+  const alert = Alert.alert as unknown as jest.Mock
+  let phoneToken: jest.SpyInstance
+
+  beforeEach(() => {
+    alert.mockClear()
+    // `fakes.ts` mocks the module, and the app calls through the mock's own object.
+    phoneToken = jest.spyOn(jest.requireMock<typeof Push>('../../src/push'), 'registeredPushToken')
+  })
+  afterEach(() => {
+    phoneToken.mockRestore()
+  })
+
+  const row = () => screen.findByRole('button', { name: 'Sign out' })
+
+  async function openSettings() {
+    await saveSession('test-session')
+    await markUrgentSetupSeen()
+    answerServer('GET', NOTICE_PATH, { status: 200, body: { seen: true } })
+    answerServer('GET', '/me', { status: 200, body: MEMBER })
+    answerServer('GET', '/channels', { status: 200, body: CHANNELS })
+    await startApp({ initialUrl: '/' })
+    await fireEvent.press(await screen.findByRole('button', { name: 'Settings' }))
+    await row()
+  }
+
+  async function confirmSignOut() {
+    alertAnswers('Sign out')
+    await fireEvent.press(await row())
+  }
+
+  /** The body of each sign-out request the app sent. */
+  const sentBodies = () =>
+    (globalThis.fetch as jest.Mock).mock.calls
+      .filter(([url]) => String(url).endsWith(SIGN_OUT_PATH))
+      .map(([, init]) => init.body)
+
+  test('reaches the signed-out screen within the limit when the server never answers', async () => {
+    const request = holdServer('POST', SIGN_OUT_PATH)
+    await openSettings()
+
+    await confirmSignOut()
+    expect(request.count).toBe(1)
+    await waitOutTheLimit()
+
+    expect(await findSignInButton()).toBeOnTheScreen()
+  })
+
+  test('shows that it is running from the confirm on, takes no second tap, and ends when the server answers', async () => {
+    phoneToken.mockResolvedValue('ExponentPushToken[phone]')
+    const request = holdServer('POST', SIGN_OUT_PATH)
+    await openSettings()
+    // The person taps Cancel, or dismisses the alert.
+    await fireEvent.press(await row())
+    expect(await row()).toBeEnabled()
+
+    await confirmSignOut()
+    expect(await row()).toBeBusy()
+    expect(await row()).toBeDisabled()
+    expect(announce).toHaveBeenCalledTimes(1)
+    await confirmSignOut()
+
+    expect(request.count).toBe(1)
+    expect(sentBodies()).toEqual([JSON.stringify({ deviceToken: 'ExponentPushToken[phone]' })])
+    await request.answer(0, { status: 204 })
+    expect(await findSignInButton()).toBeOnTheScreen()
+  })
+
+  test('starts once when two alerts are both confirmed', async () => {
+    const request = holdServer('POST', SIGN_OUT_PATH)
+    await openSettings()
+    await fireEvent.press(await row())
+    await fireEvent.press(await row())
+    const confirms = alert.mock.calls.map(([, , buttons]: [string, string, AlertButton[]]) =>
+      buttons.find((button) => button.text === 'Sign out'),
+    )
+    expect(confirms).toHaveLength(2)
+
+    await act(async () => {
+      for (const confirm of confirms) confirm?.onPress?.()
+    })
+
+    expect(request.count).toBe(1)
+    await request.answer(0, { status: 204 })
+    expect(await findSignInButton()).toBeOnTheScreen()
+  })
+
+  test('still shows as running, and takes no tap, on Settings opened again meanwhile', async () => {
+    const request = holdServer('POST', SIGN_OUT_PATH)
+    await openSettings()
+    await confirmSignOut()
+
+    await testRouter.back('/')
+    await fireEvent.press(await screen.findByRole('button', { name: 'Settings' }))
+
+    expect(await row()).toBeBusy()
+    await confirmSignOut()
+    expect(request.count).toBe(1)
+    await request.answer(0, { status: 204 })
+    expect(await findSignInButton()).toBeOnTheScreen()
+  })
+
+  test("asks the server and ends within the limit when the phone's push token never comes", async () => {
+    phoneToken.mockReturnValue(new Promise(() => {}))
+    const request = holdServer('POST', SIGN_OUT_PATH)
+    await openSettings()
+
+    await confirmSignOut()
+    await act(async () => {
+      jest.advanceTimersByTime(2000)
+    })
+    expect(request.count).toBe(1)
+    await act(async () => {
+      jest.advanceTimersByTime(8000)
+    })
+
+    expect(await findSignInButton()).toBeOnTheScreen()
+  })
+
+  test("signs out when the phone's push token cannot be read", async () => {
+    phoneToken.mockRejectedValue(new Error('keychain locked'))
+    answerServer('POST', SIGN_OUT_PATH, { status: 204 })
+    await openSettings()
+
+    await confirmSignOut()
+
+    expect(await findSignInButton()).toBeOnTheScreen()
+    expect(sentBodies()).toStrictEqual([undefined])
+  })
+
+  test('leaves a sign-in made while it waited, and that session can sign out', async () => {
+    let tokenComes = (_token: string | null) => {}
+    phoneToken.mockReturnValueOnce(
+      new Promise<string | null>((resolve) => {
+        tokenComes = resolve
+      }),
+    )
+    const request = holdServer('POST', SIGN_OUT_PATH)
+    await openSettings()
+    await confirmSignOut()
+    // The server ends the session meanwhile, and the person signs in again.
+    answerServer('GET', '/channels', { status: 401 })
+    await act(async () => channelsChanged())
+    await findSignInButton()
+    answerServer('GET', '/channels', { status: 200, body: CHANNELS })
+    await act(async () => saveSession('newer-session'))
+    await fireEvent.press(await screen.findByRole('button', { name: 'Settings' }))
+
+    await act(async () => tokenComes(null))
+    expect(await row()).toBeEnabled()
+    await request.answer(0, { status: 204 })
+
+    expect(bearerToken()).toBe('newer-session')
+    await confirmSignOut()
+    expect(request.count).toBe(2)
+    await request.answer(1, { status: 204 })
+    expect(await findSignInButton()).toBeOnTheScreen()
+    const sessions = serverRequests
+      .filter(({ route }) => route === `POST ${SIGN_OUT_PATH}`)
+      .map(({ headers }) => headers.get('authorization'))
+    expect(sessions).toEqual(['Bearer test-session', 'Bearer newer-session'])
+  })
+})
+
+describe('phon#160: a read of the member that never answers', () => {
+  const ADMIN: Member = { ...MEMBER, role: 'admin', canCreate: ['open'], canModerate: true }
+
+  test('serves the list and Settings with one request, fails within the limit, and the next read asks again', async () => {
+    await saveSession('test-session')
+    await markUrgentSetupSeen()
+    answerServer('GET', NOTICE_PATH, { status: 200, body: { seen: true } })
+    answerServer('GET', '/channels', { status: 200, body: CHANNELS })
+    const reads = holdServer('GET', '/me')
+    await startApp({ initialUrl: '/' })
+    await fireEvent.press(await screen.findByRole('button', { name: 'Settings' }))
+    await screen.findByRole('button', { name: 'Sign out' })
+    expect(reads.count).toBe(1)
+
+    await waitOutTheLimit()
+    await testRouter.back('/')
+    expect(reads.count).toBe(2)
+    await reads.answer(1, { status: 200, body: ADMIN })
+
+    expect(await screen.findByRole('button', { name: 'New channel' })).toBeOnTheScreen()
+    await fireEvent.press(screen.getByRole('button', { name: 'Settings' }))
+    expect(await screen.findByRole('button', { name: 'Reports' })).toBeOnTheScreen()
+    expect(reads.count).toBe(2)
+  })
+
+  test('changes nothing when its answer comes after a newer one', async () => {
+    jest.useFakeTimers()
+    await saveSession('test-session')
+    // A platform that does not heed the abort: the old answer still arrives.
+    let answerLate = (_response: Response) => {}
+    const fetched = globalThis.fetch as jest.Mock
+    fetched.mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          answerLate = resolve
+        }),
+    )
+    const failed = jest.fn()
+    getMe().catch(failed)
+    await waitOutTheLimit()
+    expect(failed).toHaveBeenCalledTimes(1)
+
+    answerServer('GET', '/me', { status: 200, body: ADMIN })
+    expect(await getMe()).toEqual(ADMIN)
+    await act(async () => answerLate(new Response(JSON.stringify(MEMBER), { status: 200 })))
+
+    expect(await getMe()).toEqual(ADMIN)
+    expect(fetched).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('phon#160: a read of the member whose answer comes in pieces', () => {
+  const NAMED: Member = { ...MEMBER, name: 'Zoë Example' }
+  const bytes = new TextEncoder().encode(JSON.stringify(NAMED))
+  // Inside the two bytes of the "ë", so neither piece is text on its own.
+  const split = bytes.indexOf(0xc3) + 1
+
+  /** Has the next request answered at once, with a body that the test sends piece by piece. */
+  function answerInPieces() {
+    let body: ReadableStreamDefaultController<Uint8Array> | undefined
+    const dropped = jest.fn()
+    const stream = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        body = controller
+      },
+      cancel: dropped,
+    })
+    const fetched = globalThis.fetch as jest.Mock
+    // React Native's types know no stream as a body.
+    fetched.mockResolvedValueOnce(new Response(stream as unknown as string))
+    return {
+      dropped,
+      send: (piece: Uint8Array) => act(async () => body?.enqueue(piece)),
+      end: () => act(async () => body?.close()),
+    }
+  }
+
+  const wait = (ms: number) => act(async () => jest.advanceTimersByTime(ms))
+
+  beforeEach(async () => {
+    jest.useFakeTimers()
+    await saveSession('test-session')
+  })
+
+  test('is not cut off while pieces still arrive, however long the whole answer takes', async () => {
+    const answer = answerInPieces()
+    const waiting = [getMe(), getMe()]
+    const settled = jest.fn()
+    Promise.all(waiting).then(settled, settled)
+
+    await wait(9_000)
+    await answer.send(bytes.slice(0, split))
+    await wait(9_000)
+    await answer.send(bytes.slice(split))
+    await wait(9_000)
+    expect(settled).not.toHaveBeenCalled()
+    await answer.end()
+
+    expect(await Promise.all(waiting)).toEqual([NAMED, NAMED])
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1)
+    // No timer is left to abort a read that has ended.
+    const { signal } = jest.mocked(globalThis.fetch).mock.calls[0]?.[1] ?? {}
+    await wait(10_000)
+    expect(signal?.aborted).toBe(false)
+  })
+
+  test('fails ten seconds after its last piece, lets the answer go, and the next read asks again', async () => {
+    const answer = answerInPieces()
+    const failed = jest.fn()
+    getMe().catch(failed)
+    await wait(9_000)
+    await answer.send(bytes.slice(0, split))
+    await wait(5_000)
+    // An empty piece is no progress.
+    await answer.send(new Uint8Array())
+    await wait(4_999)
+    expect(failed).not.toHaveBeenCalled()
+    await wait(1)
+
+    expect(failed).toHaveBeenCalledTimes(1)
+    expect(answer.dropped).toHaveBeenCalledTimes(1)
+    answerServer('GET', '/me', { status: 200, body: MEMBER })
+    expect(await getMe()).toEqual(MEMBER)
+  })
+
+  test('does not replace a newer read when it ends after the member was forgotten', async () => {
+    const answer = answerInPieces()
+    const older = getMe()
+    await answer.send(bytes.slice(0, split))
+    forgetMe()
+    answerServer('GET', '/me', { status: 200, body: MEMBER })
+    expect(await getMe()).toEqual(MEMBER)
+
+    await answer.send(bytes.slice(split))
+    await answer.end()
+
+    expect(await older).toEqual(NAMED)
+    expect(await getMe()).toEqual(MEMBER)
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2)
   })
 })
