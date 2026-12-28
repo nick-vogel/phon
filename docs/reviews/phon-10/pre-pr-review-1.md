@@ -33,7 +33,7 @@ Every change to the source ran in scratch worktrees outside the repository, now 
 
 ## Confirmed Issues
 
-### 1. No test notices if the app stops following the appearance choice (LOW)
+### 1. No test notices if the app stops following the appearance choice — LOW
 
 - **Location:** `apps/app/test/router/auth-routing.test.tsx:195-211`, for `apps/app/src/theme/appearance.ts:57-59`
 - **Attribution:** pre-existing, untouched. No test at the merge-base names `setAppearance` or `useAppearance` (`git grep -nE "setAppearance|useAppearance" f8b8570 -- apps/app/test` finds nothing). The branch rebuilds the hook and adds the first test that changes the choice, which leaves this half open.
@@ -84,7 +84,7 @@ Widen the test's name to match, for example "a choice of Dark in Settings shows 
 - **Do not touch:** `apps/app/src/theme/appearance.ts`. Its order, the style before the store, is right.
 - **Proof:** change `return useStore(state)` to `return state.get()` at `apps/app/src/theme/appearance.ts:58`, run `pnpm --filter @phon/app exec jest test/router/auth-routing.test.tsx` and see the test fail. Restore the line and see it pass.
 
-### 2. A sign-out left running still marks the next session with the same token as signing out (LOW)
+### 2. A sign-out left running still marks the next session with the same token as signing out — LOW
 
 - **Location:** `apps/app/src/sign-out.ts:12` and `:27-31`, `apps/app/test/router/slow-network.test.tsx:531-532`
 - **Attribution:** pre-existing, untouched. The base module also cleared `signingOut` only when its own request ended (`git show f8b8570:apps/app/src/sign-out.ts`). phon-160's review 1 finding 2 recorded two failures. `72d5a24` closes the first, a mounted hook that misses a session change. This is the second.
