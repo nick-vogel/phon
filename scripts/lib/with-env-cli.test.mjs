@@ -1,19 +1,10 @@
 import { spawnSync } from 'node:child_process'
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
-import { tmpdir } from 'node:os'
+import { cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import { expectedNames } from './local-env.mjs'
+import { useTempDirs } from './temp-dirs.mjs'
 
 // eng-pipeline#54. The paths of `node scripts/with-env.mjs` where it refuses or
 // cannot start, run for real. None of them reaches a profile's command, and none
@@ -22,17 +13,7 @@ import { expectedNames } from './local-env.mjs'
 const REPO_ROOT = join(import.meta.dirname, '..', '..')
 const WRAPPER = join(REPO_ROOT, 'scripts', 'with-env.mjs')
 const EXPECTED = expectedNames(readFileSync(join(REPO_ROOT, '.env.example'), 'utf8'))
-const dirs = []
-
-afterEach(() => {
-  while (dirs.length > 0) rmSync(dirs.pop(), { recursive: true, force: true })
-})
-
-function tempDir(prefix) {
-  const dir = mkdtempSync(join(tmpdir(), prefix))
-  dirs.push(dir)
-  return dir
-}
+const tempDir = useTempDirs()
 
 /** A PATH that holds this node and nothing else, so `sops` cannot be found. */
 function nodeOnlyPath() {
