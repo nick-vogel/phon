@@ -945,7 +945,7 @@ describe('small group sync and the people who hold a role', () => {
     expect(await meWith(cyToken)).toMatchObject({ role: 'admin', canCreate: ['open', 'private'] })
   })
 
-  it('lets a chat admin on no team who is in a synced Group open the church-wide channels as a member after a sync, and post in general', async () => {
+  it('lets a chat admin on no team who is in a synced Group open the church-wide channels as a member after a sync, post in general, and keep the role once out of the Group', async () => {
     const { groups, anaToken, token: kitToken } = await syncedGroupChurchWith('kit')
 
     await assignRole(anaToken, 'kit', 'chat-admin')

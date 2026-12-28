@@ -129,7 +129,7 @@ describe('a member changing a channel alert level', () => {
     expect(await plainMessagePushes(churchId, expo, 'general')).toEqual([tokenOf('cy')])
   })
 
-  it('turns a private channel off, and gets nothing, not even an @mention', async () => {
+  it('turns a private channel off for themselves only, and gets nothing, not even an @mention', async () => {
     const { expo, churchId } = await churchWithDevices()
     expect((await setAlertLevel(churchId, 'cy', 'staff', 'off')).status).toBe(204)
     expect(await readAlerts(churchId, 'ben', 'staff')).toMatchObject({ level: 'every-message' })
