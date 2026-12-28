@@ -7,8 +7,8 @@ import { withCaller } from './callers.ts'
 import { DEPLOYED_ORIGIN } from './deployed.ts'
 
 /**
- * Mailers for tests. No test sends a real email: a Worker that should send none gets the refusing
- * mailer, and an email sign-in test a recording or a held one.
+ * Mailers for tests. No test sends a real email: a Worker a test builds that should send none gets
+ * the refusing mailer, and an email sign-in test a recording or a held one.
  */
 
 const refused: EmailMessageBuilder[] = []
@@ -16,7 +16,7 @@ const refused: EmailMessageBuilder[] = []
 /**
  * A mailer that refuses every email: for Workers that should never send one. `refusedEmails.verify()`
  * (run after every test by `setup.ts`) fails the test even when the code under test caught the
- * refusal.
+ * refusal, for an email refused before the test ends.
  */
 export const refusingMailer: Mailer = async (message) => {
   refused.push(message)
