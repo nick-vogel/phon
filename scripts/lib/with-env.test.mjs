@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
+import { useTempDirs } from './temp-dirs.mjs'
 import {
   childEnv,
   localEnvFile,
@@ -25,17 +25,7 @@ import {
 
 const HOME = '/Users/someone'
 const NODE = '/opt/node/bin/node'
-const dirs = []
-
-afterEach(() => {
-  while (dirs.length > 0) rmSync(dirs.pop(), { recursive: true, force: true })
-})
-
-function tempDir(prefix) {
-  const dir = mkdtempSync(join(tmpdir(), prefix))
-  dirs.push(dir)
-  return dir
-}
+const tempDir = useTempDirs()
 
 describe('secretsDir', () => {
   it('is ~/.config/sops/envs by default', () => {
@@ -72,28 +62,12 @@ describe('childEnv', () => {
   // the inherited ones. So the wrapper builds only the two lower layers: `.env` over the shell.
   it('lays .env over the shell', () => {
     expect(
-      childEnv({
-        env: { A: 'shell', B: 'shell' },
-        dotenv: { B: 'dotenv', C: 'dotenv' },
-        sopsFile: false,
-      }),
-    ).toEqual({ env: { A: 'shell', B: 'dotenv', C: 'dotenv' }, dropped: [] })
+      childEnv({ env: { A: 'shell', B: 'shell' }, dotenv: { B: 'dotenv', C: 'dotenv' } }),
+    ).toEqual({ A: 'shell', B: 'dotenv', C: 'dotenv' })
   })
 
   it('is the shell alone when there is no .env', () => {
-    expect(childEnv({ env: { A: 'shell' }, dotenv: null, sopsFile: true })).toEqual({
-      env: { A: 'shell' },
-      dropped: [],
-    })
-  })
-
-  // This repo has no per-lane names, so with the SOPS file in use nothing is dropped from `.env`.
-  it('drops nothing from .env when the SOPS file is in use, since no name is per-lane', () => {
-    const dotenv = { EXPO_PUBLIC_PHON_API_URL: 'http://localhost:8787', A: '1' }
-    expect(childEnv({ env: { PATH: '/bin' }, dotenv, sopsFile: true })).toEqual({
-      env: { PATH: '/bin', EXPO_PUBLIC_PHON_API_URL: 'http://localhost:8787', A: '1' },
-      dropped: [],
-    })
+    expect(childEnv({ env: { A: 'shell' }, dotenv: null })).toEqual({ A: 'shell' })
   })
 })
 
@@ -163,14 +137,10 @@ describe('outerSpawn', () => {
 })
 
 describe('profileArgv', () => {
-  const root = '/repo'
-
   // Each runs in its own package, so `wrangler` and `expo` resolve from that package's
   // `node_modules/.bin`, with the arguments pnpm appends last.
   it('runs wrangler dev in the server package for dev:server', () => {
-    expect(
-      profileArgv({ root, execPath: NODE, profile: 'dev:server', args: ['--port', '8788'] }),
-    ).toEqual([
+    expect(profileArgv({ profile: 'dev:server', args: ['--port', '8788'] })).toEqual([
       'pnpm',
       '--filter',
       '@phon/server',
@@ -184,7 +154,7 @@ describe('profileArgv', () => {
   })
 
   it('runs expo start in the app package for dev:app', () => {
-    expect(profileArgv({ root, execPath: NODE, profile: 'dev:app', args: ['--ios'] })).toEqual([
+    expect(profileArgv({ profile: 'dev:app', args: ['--ios'] })).toEqual([
       'pnpm',
       '--filter',
       '@phon/app',
@@ -198,9 +168,7 @@ describe('profileArgv', () => {
   // The wrapper runs a fixed command per profile. A command of the caller's choosing, such as
   // `env`, would print every decrypted value.
   it('refuses a profile it does not know', () => {
-    expect(() => profileArgv({ root, execPath: NODE, profile: 'env', args: [] })).toThrow(
-      /not a profile/,
-    )
+    expect(() => profileArgv({ profile: 'env', args: [] })).toThrow(/not a profile/)
   })
 })
 
@@ -253,13 +221,9 @@ describe('strayEnvFiles', () => {
 })
 
 describe('missingNames', () => {
+  // An empty value counts as present: a clone with no KLIPY key still runs everything but GIF search.
   it('lists the expected names the environment lacks', () => {
     expect(missingNames({ expected: ['A', 'B', 'C'], env: { A: '1', C: '' } })).toEqual(['B'])
-  })
-
-  // A clone with no KLIPY key still runs everything but GIF search.
-  it('counts an empty value as present', () => {
-    expect(missingNames({ expected: ['KLIPY_API_KEY'], env: { KLIPY_API_KEY: '' } })).toEqual([])
   })
 })
 

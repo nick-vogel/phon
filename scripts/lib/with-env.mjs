@@ -12,20 +12,18 @@
 // THE ORDER, highest first: that SOPS file, then the root `.env`, then the shell. The
 // wrapper lays `.env` over the shell itself, then runs its inner step inside
 // `sops exec-env`, which sets the decrypted values after the inherited ones. So a
-// stray `.env` never wins over the SOPS file. With the SOPS file in use, the
-// per-lane names are dropped from `.env`; this repo has none (`local-env.mjs`
-// says why), so nothing is dropped. An outside clone has no secrets repo and runs
-// from a root `.env` copied from `.env.example`, every name of it, with no SOPS
-// installed.
+// stray `.env` never wins over the SOPS file. An outside clone has no secrets
+// repo and runs from a root `.env` copied from `.env.example`, every name of it,
+// with no SOPS installed.
 //
 // NO ENV FILE IN A PACKAGE. `wrangler dev` reads `apps/server/.dev.vars` or
 // `apps/server/.env*` ahead of the environment the wrapper builds, and Expo reads
 // `apps/app/.env*` too. So the outer step refuses to run while one is there
 // (`strayEnvFiles`), and the root `.env` is the one plaintext fallback.
 //
-// THE INNER STEP checks that every name `.env.example` sets has arrived, less the
-// per-lane ones (`PER_LANE_NAMES` in `local-env.mjs`), and names each missing
-// one without its value. Then it runs the profile's fixed command.
+// THE INNER STEP checks that every name `.env.example` sets has arrived, and
+// names each missing one without its value. Then it runs the profile's fixed
+// command.
 //
 // IT RUNS FIXED COMMANDS ONLY. The inner step holds every decrypted value, so it
 // runs one command per profile, with the arguments pnpm appends. A command of
@@ -33,7 +31,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { PER_LANE_NAMES } from './local-env.mjs'
 import { shellQuote } from './shell-quote.mjs'
 
 const PACKAGE_NAME = /^[a-z0-9][a-z0-9._-]*$/
@@ -63,33 +60,18 @@ export function localEnvSource({ root, env = process.env, home }) {
   return { file, exists: existsSync(file) }
 }
 
-/**
- * The environment the inner step starts from, before SOPS: `.env` over the
- * shell. With the SOPS file in use (`sopsFile`), the per-lane names are left out
- * of `.env` and returned in `dropped`, so a stray one never beats the derived
- * per-worktree value. A per-lane name typed in the shell still gets through.
- */
-export function childEnv({ env, dotenv, sopsFile }) {
-  const layer = { ...(dotenv ?? {}) }
-  const dropped = []
-  if (sopsFile) {
-    for (const name of PER_LANE_NAMES) {
-      if (Object.hasOwn(layer, name)) {
-        dropped.push(name)
-        delete layer[name]
-      }
-    }
-  }
-  return { env: { ...env, ...layer }, dropped }
+/** The environment the inner step starts from, before SOPS: `.env` over the shell. */
+export function childEnv({ env, dotenv }) {
+  return { ...env, ...dotenv }
 }
 
 /**
- * Each profile's fixed command, as an argument list, with pnpm's appended
- * arguments last. Each runs in its own package through `pnpm --filter ... exec`,
- * so `wrangler` and `expo` resolve from that package's `node_modules/.bin`.
+ * Each profile's fixed command, as an argument list. Each runs in its own
+ * package through `pnpm --filter ... exec`, so `wrangler` and `expo` resolve
+ * from that package's `node_modules/.bin`.
  */
 export const PROFILES = Object.freeze({
-  'dev:server': ({ args }) => [
+  'dev:server': [
     'pnpm',
     '--filter',
     '@phon/server',
@@ -99,9 +81,8 @@ export const PROFILES = Object.freeze({
     // Without it the Worker sees the origin of the `api.phon.chat` route, and a local sign-in sends
     // Planning Center there and not back to localhost (phon#40).
     '--infer-origin-from-routes=false',
-    ...args,
   ],
-  'dev:app': ({ args }) => ['pnpm', '--filter', '@phon/app', 'exec', 'expo', 'start', ...args],
+  'dev:app': ['pnpm', '--filter', '@phon/app', 'exec', 'expo', 'start'],
 })
 
 /** The package folders whose own env files would win over the wrapper. */
@@ -125,14 +106,14 @@ export function strayEnvFiles({ root }) {
   return stray
 }
 
-/** The argument list a profile runs. Throws on an unknown profile. */
-export function profileArgv({ root, execPath, profile, args }) {
+/** The argument list a profile runs, with `args` last. Throws on an unknown profile. */
+export function profileArgv({ profile, args }) {
   if (!Object.hasOwn(PROFILES, profile)) {
     throw new Error(
       `${JSON.stringify(profile)} is not a profile. Use one of: ${Object.keys(PROFILES).join(', ')}.`,
     )
   }
-  return PROFILES[profile]({ root, execPath, args })
+  return [...PROFILES[profile], ...args]
 }
 
 /**
@@ -156,8 +137,5 @@ export function missingNames({ expected, env }) {
 /** The `.env` names whose value the environment no longer holds, because the SOPS file set them. */
 export function shadowedNames({ dotenv, env }) {
   if (!dotenv) return []
-  // The per-lane names never come from the SOPS file; the outer step left them out.
-  return Object.keys(dotenv).filter(
-    (name) => !PER_LANE_NAMES.includes(name) && env[name] !== dotenv[name],
-  )
+  return Object.keys(dotenv).filter((name) => env[name] !== dotenv[name])
 }
