@@ -411,9 +411,13 @@ export class ChurchDirectory extends DurableObject<Env> {
   }
 
   /** Declines a pending birthdate, with `approvalOf`'s checks. Nothing is written anywhere else. */
-  declineBirthdate(identity: Identity, personId: string): 'declined' | Refusal {
-    const refusal = this.birthdateDecision(identity, personId)
-    if (refusal !== null) return refusal
+  declineBirthdate(
+    identity: Identity,
+    personId: string,
+    seen?: string,
+  ): 'declined' | Refusal | 'changed' {
+    const waiting = this.approvalOf(identity, personId, seen)
+    if (typeof waiting === 'string') return waiting
     this.ctx.storage.sql.exec(
       'DELETE FROM birthdate_requests WHERE church_id = ? AND person_id = ?',
       identity.churchId,

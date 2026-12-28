@@ -364,16 +364,17 @@ export interface BirthdateRequestList {
 }
 
 /**
- * What the app sends to `POST /birthdate-requests/:personId/approval`: the birthdate the admin saw
- * (`YYYY-MM-DD`), which is the only one the approval takes. An older app sends no body, and its
- * approval takes the birthdate that is waiting.
+ * What the app sends with an approval (`POST /birthdate-requests/:personId/approval`) or a decline
+ * (`DELETE /birthdate-requests/:personId`): the birthdate the admin saw (`YYYY-MM-DD`), which is the
+ * only one the choice is for. An older app sends no body, and its choice takes the birthdate that
+ * is waiting.
  */
-export interface ApproveBirthdateRequest {
+export interface BirthdateDecision {
   birthdate: string
 }
 
 /**
- * The 409 to an approval whose birthdate is no longer the one waiting: the person entered another
+ * The 409 to an approval or a decline whose birthdate is no longer the one waiting: the person entered another
  * since, and nothing changed. The 409 for a birthdate Planning Center already holds has no such
  * body.
  */

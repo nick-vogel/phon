@@ -1,6 +1,6 @@
 import type {
   AlertLevel,
-  ApproveBirthdateRequest,
+  BirthdateDecision,
   BirthdateRequest,
   BirthdateRequestList,
   BirthdateStatus,
@@ -51,8 +51,8 @@ import {
  * from it: a 401 is "not signed in", a 403 "not allowed", a 404 "not found", a 400 "invalid", a
  * 409 "conflict", a 413 "too large", a 415 "unsupported", a 503 `{ problem: 'turned-off' }` "turned
  * off" (a feature behind a flag the server turned off, phon#49), a 409
- * `{ problem: 'birthdate-changed' }` "birthdate changed" (an approval of a birthdate the person has
- * changed since), and anything else "unavailable".
+ * `{ problem: 'birthdate-changed' }` "birthdate changed" (an approval or a decline of a birthdate
+ * the person has changed since), and anything else "unavailable".
  */
 export type ServerProblem =
   | 'not-signed-in'
@@ -469,13 +469,16 @@ export function getBirthdateRequests(): Promise<BirthdateRequestList> {
 export async function approveBirthdate({ personId, birthdate }: BirthdateRequest): Promise<void> {
   await call(`/birthdate-requests/${encodeURIComponent(personId)}/approval`, {
     method: 'POST',
-    body: { birthdate } satisfies ApproveBirthdateRequest,
+    body: { birthdate } satisfies BirthdateDecision,
   })
 }
 
-/** Declines a person's pending birthdate, as an admin. A refusal comes back as a `ServerError`. */
-export async function declineBirthdate(personId: string): Promise<void> {
-  await call(`/birthdate-requests/${encodeURIComponent(personId)}`, { method: 'DELETE' })
+/** Declines a person's pending birthdate, as an admin, with `approveBirthdate`'s rule. */
+export async function declineBirthdate({ personId, birthdate }: BirthdateRequest): Promise<void> {
+  await call(`/birthdate-requests/${encodeURIComponent(personId)}`, {
+    method: 'DELETE',
+    body: { birthdate } satisfies BirthdateDecision,
+  })
 }
 
 /** Every person of the church with no birthdate on file, sorted by name, for an admin. */
