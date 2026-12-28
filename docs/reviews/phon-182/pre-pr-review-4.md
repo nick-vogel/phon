@@ -213,3 +213,13 @@ In `apps/app/src/open-tapped-push.ts`:
 ## Verdict
 
 **Not ready to merge.** One MEDIUM break, finding 1, blocks the merge. Findings 2 and 3 are LOW and can be follow-ups.
+
+## Remediation
+
+The three repro files moved out of the repository. The cases for findings 1 and 3 are now in `apps/app/test/router/tapped-push.test.tsx`, and each failed before its fix.
+
+| Finding | Commit    | What changed                                                                                                                                                                         |
+| ------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1       | `7f471a8` | The phone keeps the last 50 opened taps, newest first, and writes them one after another.                                                                                            |
+| 2       | none      | Open, LOW. On the iPhone Simulator the menu closed at a touch outside it. The library has no call that closes it, and a new patch to the library waits for a decision on that patch. |
+| 3       | `f7f1a83` | A tap asks for a fresh member, which replaces the held one only once it is here.                                                                                                     |

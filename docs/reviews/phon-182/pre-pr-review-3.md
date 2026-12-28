@@ -114,3 +114,10 @@ The fix adds one file with three cases. Two fail without the fix. The third, a c
 ## Verdict
 
 **Ready to open a PR.** Finding 1 is a missing test and can go in as a follow-up. Review 2's question A and question A above wait for the device walk, before the flag is turned on.
+
+## Remediation
+
+| Finding    | Commit    | What changed                                                     |
+| ---------- | --------- | ---------------------------------------------------------------- |
+| 1          | `9469873` | The recommended test is in. It fails with the condition removed. |
+| Question A | none      | Left for the walk on real phones, before the flag is turned on.  |
