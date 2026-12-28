@@ -12,13 +12,13 @@ const EXPO_BATCH_LIMIT = 100
 const MAX_PUSH_TEXT = 180
 
 /** The Android notification channel the app creates for message alerts. */
-export const ANDROID_MESSAGES_CHANNEL = 'messages'
+const ANDROID_MESSAGES_CHANNEL = 'messages'
 
 /**
  * The Android notification channel the app creates for urgent messages, at the highest importance,
  * which the person may let through Do Not Disturb. Report alerts use it too.
  */
-export const ANDROID_URGENT_CHANNEL = 'urgent'
+const ANDROID_URGENT_CHANNEL = 'urgent'
 
 /**
  * One device to push to, with its person's unread mention total across every channel, which the

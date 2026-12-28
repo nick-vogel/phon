@@ -4,7 +4,7 @@
  */
 
 /** The longest side, in pixels, a photo uploads at. */
-export const LONG_SIDE = 2048
+const LONG_SIDE = 2048
 
 /**
  * Whether a picked image uploads exactly as picked: a GIF or WebP, which may be animated and would

@@ -9,7 +9,7 @@ const longestDelayMs = 30_000
  * How long a dropped channel socket waits before its next try, by how many tries have gone since
  * a socket last opened: 1 s, then twice as long each try, up to 30 s.
  */
-export function reconnectDelayMs(attempt: number): number {
+function reconnectDelayMs(attempt: number): number {
   return Math.min(firstDelayMs * 2 ** attempt, longestDelayMs)
 }
 
