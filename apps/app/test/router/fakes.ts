@@ -59,7 +59,7 @@ export function storeSession(token: string): void {
 
 /** Records on the fake device that a notification was opened, as an earlier launch left it. */
 export function storeOpenedPush(id: string): void {
-  mockSecureStore.set(OPENED_PUSH_STORAGE_KEY, id)
+  mockSecureStore.set(OPENED_PUSH_STORAGE_KEY, JSON.stringify([id]))
 }
 
 const mockTappedPush = store<{ id: string; data: unknown } | null>(null)

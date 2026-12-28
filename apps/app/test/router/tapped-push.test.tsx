@@ -67,6 +67,20 @@ test('a tap for the channel already on screen opens no second one', async () => 
 
 // Android hands an app it ended in the background its first tap again when the person reopens it
 // from the recent apps.
+test('a tap opened before the last one is not opened again either', async () => {
+  const app = await startApp()
+  await tapPush(MESSAGE_PUSH, 'first')
+  await shows(app, '/channels/channel-1')
+  await tapPush(REPORT_PUSH, 'second')
+  await shows(app, '/reports')
+  await act(async () => router.dismissTo('/'))
+  await shows(app, '/')
+
+  await tapPush(MESSAGE_PUSH, 'first')
+  await waitFor(() => expect(pushWaits()).toBe(false))
+  expect(app.getPathname()).toBe('/')
+})
+
 test('a tap that was opened is not opened again when the phone hands it over again', async () => {
   storeOpenedPush('opened-last-launch')
   await tapPush(MESSAGE_PUSH, 'opened-last-launch')
