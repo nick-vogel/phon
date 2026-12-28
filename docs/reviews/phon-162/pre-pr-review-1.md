@@ -54,7 +54,7 @@ Paths in the first column are relative to `docs/reviews/`, with each file in its
 
 ## Confirmed Issues
 
-None. Zero critical, high, medium or low findings.
+None.
 
 ## Needs Further Investigation
 
