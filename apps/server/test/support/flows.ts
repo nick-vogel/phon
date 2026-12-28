@@ -1,6 +1,6 @@
 import type { SignInRequest, SignInSession } from '@phon/api-types'
 import { expect } from 'vitest'
-import { acceptSocket, type MemberSocket } from './church.ts'
+import { acceptSocket, json, type MemberSocket } from './church.ts'
 import { fetchDeployed } from './deployed.ts'
 import { type FakeSignIn, type fakePlanningCenter, pkce, randomPart } from './planning-center.ts'
 
@@ -87,11 +87,7 @@ async function playAuthorization(
     codeVerifier: verifier,
     nonce,
   }
-  const session = await fetchDeployed(routes.final, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(spoil(request)),
-  })
+  const session = await fetchDeployed(routes.final, json('POST', spoil(request)))
   return { start, callback, session, sessionBody: await session.text() }
 }
 

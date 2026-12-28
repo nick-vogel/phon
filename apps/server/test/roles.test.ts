@@ -1,6 +1,6 @@
 import type { PeopleList, Role } from '@phon/api-types'
 import { describe, expect, it } from 'vitest'
-import { asMember, listChannels, readMe, seedChurch, setRole } from './support/church.ts'
+import { asMember, json, listChannels, readMe, seedChurch, setRole } from './support/church.ts'
 import { birthdateFor } from './support/people.ts'
 
 const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
@@ -134,11 +134,7 @@ describe('an admin assigning roles', () => {
   ])('answers 400 for %s', async (_label, body) => {
     const { churchId } = await seedChurch({ people: [ana, cy], channels: [] })
 
-    const response = await asMember(churchId, 'ana', '/people/cy/role', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    })
+    const response = await asMember(churchId, 'ana', '/people/cy/role', json('PUT', body))
 
     expect(response.status).toBe(400)
     expect(await readMe(churchId, 'cy')).toMatchObject({ role: 'member' })

@@ -11,6 +11,7 @@ import {
   asMember,
   enterBirthdate,
   historyStatus,
+  json,
   listChannels,
   listedOfKind,
   openSocket,
@@ -431,11 +432,7 @@ describe('the roster sync', () => {
     await runScheduled()
     const first = await signIn(planningCenter, { organizationId, personId: 'eli' })
     const { token } = JSON.parse(first.sessionBody) as SignInSession
-    const registered = await asSession(token, '/devices', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ token: tokenOf('eli') }),
-    })
+    const registered = await asSession(token, '/devices', json('POST', { token: tokenOf('eli') }))
     expect(registered.status).toBe(204)
     expect((await registerDevice(churchId, 'dee', tokenOf('dee'))).status).toBe(204)
 
@@ -603,11 +600,7 @@ const CHURCH_WIDE_POSTING = [
 
 /** Sets a person's role as an admin, through the deployed entry. */
 async function assignRole(adminToken: string, personId: string, role: Role) {
-  const response = await asSession(adminToken, `/people/${personId}/role`, {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ role }),
-  })
+  const response = await asSession(adminToken, `/people/${personId}/role`, json('PUT', { role }))
   expect(response.status).toBe(204)
 }
 
@@ -807,11 +800,11 @@ describe("the roster sync and a role holder's Planning Center profile", () => {
   it('brings back a departed admin who rejoins a team as a member, with no oversight of private channels', async () => {
     const { planningCenter, services, organizationId, ivyToken } = await churchWithOfficeAdmin()
     await runScheduled()
-    const created = await asSession(ivyToken, '/channels', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'Staff', kind: 'private', memberIds: ['ana', 'bo', 'cy'] }),
-    })
+    const created = await asSession(
+      ivyToken,
+      '/channels',
+      json('POST', { name: 'Staff', kind: 'private', memberIds: ['ana', 'bo', 'cy'] }),
+    )
     expect(created.status).toBe(201)
     const staffId = ((await created.json()) as ChannelSummary).id
     planningCenter.holdProfile('ivy', 'inactive')
@@ -868,11 +861,11 @@ describe("the roster sync and a role holder's Planning Center profile", () => {
       const { planningCenter, services, organizationId, churchId, ivyToken } =
         await churchWithOfficeAdmin()
       await runScheduled()
-      const created = await asSession(ivyToken, '/channels', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name: 'Staff', kind: 'private', memberIds: ['ana', 'bo', 'cy'] }),
-      })
+      const created = await asSession(
+        ivyToken,
+        '/channels',
+        json('POST', { name: 'Staff', kind: 'private', memberIds: ['ana', 'bo', 'cy'] }),
+      )
       expect(created.status).toBe(201)
       const staffId = ((await created.json()) as ChannelSummary).id
       await runInDurableObject(env.CHURCH_DIRECTORY.getByName(churchId), (_directory, state) => {
@@ -1082,11 +1075,11 @@ describe('the roster sync and a private channel', () => {
   it('closes a private channel to its last two members once the third leaves the church, live sockets included, and an admin still reads it', async () => {
     const { churchId, services, ivyToken } = await churchWithOfficeAdmin()
     await runScheduled()
-    const created = await asSession(ivyToken, '/channels', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'Core', kind: 'private', memberIds: ['bo', 'cy', 'eli'] }),
-    })
+    const created = await asSession(
+      ivyToken,
+      '/channels',
+      json('POST', { name: 'Core', kind: 'private', memberIds: ['bo', 'cy', 'eli'] }),
+    )
     expect(created.status).toBe(201)
     const channelId = ((await created.json()) as ChannelSummary).id
     const bosSocket = await openSocket(churchId, 'bo', channelId)

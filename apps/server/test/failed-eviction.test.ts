@@ -9,6 +9,7 @@ import {
   requestWith,
 } from './support/bindings.ts'
 import {
+  json,
   type MemberSocket,
   openSocket,
   pinMessage,
@@ -40,11 +41,7 @@ async function takeOutOfStaff(churchId: string) {
     churchId,
     'ada',
     '/channels/staff/members',
-    {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ personIds: ['cy', 'dee', 'eve'] }),
-    },
+    json('PUT', { personIds: ['cy', 'dee', 'eve'] }),
   )
   expect(set.status).toBe(204)
 }

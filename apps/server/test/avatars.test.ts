@@ -3,6 +3,7 @@ import {
   approveBirthdate,
   asMember,
   enterBirthdate,
+  json,
   openSocket,
   postMessage,
   readHistory,
@@ -212,11 +213,12 @@ describe("an adult's Planning Center photo", () => {
       ],
     })
     await runScheduled()
-    const enabled = await asMember(churchId, 'ada', '/group-types/31/sync', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ enabled: true }),
-    })
+    const enabled = await asMember(
+      churchId,
+      'ada',
+      '/group-types/31/sync',
+      json('PUT', { enabled: true }),
+    )
     expect(enabled.status).toBe(204)
     await runScheduled()
     // Dee, a minor, opens no small group channel (phon#17), so only her own /me shows her avatar.

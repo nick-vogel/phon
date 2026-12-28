@@ -5,6 +5,7 @@ import {
   acceptSocket,
   applyRoster,
   asMember,
+  json,
   listChannels,
   openSocket,
   postMessage,
@@ -264,11 +265,12 @@ describe('a private channel and a minor', () => {
 
   /** An admin's `POST /channels` for a private channel. */
   function createPrivate(churchId: string, memberIds: string[]) {
-    return asMember(churchId, 'ada', '/channels', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'Core', kind: 'private', memberIds }),
-    })
+    return asMember(
+      churchId,
+      'ada',
+      '/channels',
+      json('POST', { name: 'Core', kind: 'private', memberIds }),
+    )
   }
 
   it.each([

@@ -3,6 +3,7 @@ import { env } from 'cloudflare:workers'
 import { describe, expect, it } from 'vitest'
 import {
   asMember,
+  json,
   postMessage,
   readAlerts,
   registerDevice,
@@ -167,11 +168,12 @@ describe('a member changing a channel alert level', () => {
       ['a level no channel offers', 'general', 'loud'],
       ['no level at all', 'staff', undefined],
     ] as const) {
-      const response = await asMember(churchId, 'cy', `/channels/${channelId}/alerts`, {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(level === undefined ? {} : { level }),
-      })
+      const response = await asMember(
+        churchId,
+        'cy',
+        `/channels/${channelId}/alerts`,
+        json('PUT', level === undefined ? {} : { level }),
+      )
       expect(response.status, label).toBe(400)
       expect(await readAlerts(churchId, 'cy', channelId), label).toMatchObject({
         level: channelId === 'staff' ? 'every-message' : 'mentions',

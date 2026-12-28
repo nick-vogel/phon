@@ -9,6 +9,7 @@ import {
   LIMIT_TEST_TIMEOUT_MS,
   newCallerAddress,
 } from './support/callers.ts'
+import { json } from './support/church.ts'
 import { fetchDeployed, runScheduled } from './support/deployed.ts'
 import { asSession, connectSyncAccount, pcoChurchId, signIn } from './support/flows.ts'
 import type { FakeJsonApiOptions } from './support/json-api.ts'
@@ -61,12 +62,7 @@ async function syncedChurch(
 }
 
 function post(path: string, body: unknown): RequestInit & { path: string } {
-  return {
-    path,
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  }
+  return { path, ...json('POST', body) }
 }
 
 /** Makes a church's stored sync token one that expires in a minute, inside the refresh margin. */

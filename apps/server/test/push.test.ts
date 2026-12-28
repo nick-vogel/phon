@@ -16,6 +16,7 @@ import {
   asMember,
   deleteMessage,
   imageBytes,
+  json,
   postImage,
   postMessage,
   registerDevice,
@@ -276,11 +277,10 @@ describe('a registered device', () => {
 
 describe('registering a device', () => {
   it('refuses a request with no session', async () => {
-    const response = await exports.default.fetch('https://phon.test/devices', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ token: tokenOf('cy') }),
-    })
+    const response = await exports.default.fetch(
+      'https://phon.test/devices',
+      json('POST', { token: tokenOf('cy') }),
+    )
 
     expect(response.status).toBe(401)
   })

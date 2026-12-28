@@ -34,6 +34,15 @@ export function testIdentity(churchId: string, personId: string): string {
   return `Bearer test:${churchId}:${personId}`
 }
 
+/** A request's init that sends a body as JSON. */
+export function json(method: 'POST' | 'PUT', body: unknown): RequestInit {
+  return {
+    method,
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  }
+}
+
 /**
  * Seeds a church through the test entry's seed route. Each call gets a fresh church ID unless
  * the seed names one, because the WebSocket tests share storage across test files. A person whose
@@ -47,11 +56,7 @@ export async function seedChurch(seed: Omit<ChurchSeed, 'churchId'> & { churchId
       person.birthdate === undefined ? { ...person, birthdate: ADULT_BIRTHDATE } : person,
     ),
   }
-  const response = await exports.default.fetch(`${ORIGIN}/__test/seed`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(church),
-  })
+  const response = await exports.default.fetch(`${ORIGIN}/__test/seed`, json('POST', church))
   if (response.status !== 204) {
     throw new Error(`Seeding ${church.churchId} answered ${response.status}`)
   }
@@ -179,11 +184,7 @@ export function setChannelMembers(
   channelId: string,
   personIds: unknown,
 ) {
-  return asMember(churchId, callerId, `/channels/${channelId}/members`, {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ personIds }),
-  })
+  return asMember(churchId, callerId, `/channels/${channelId}/members`, json('PUT', { personIds }))
 }
 
 /** The Group types an admin lists. Fails when the route does not answer 200. */
@@ -193,11 +194,7 @@ export function listGroupTypes(churchId: string, personId: string): Promise<Grou
 
 /** Sets a person's role as the caller, through `PUT /people/:personId/role`. */
 export function setRole(churchId: string, callerId: string, personId: string, role: Role) {
-  return asMember(churchId, callerId, `/people/${personId}/role`, {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ role }),
-  })
+  return asMember(churchId, callerId, `/people/${personId}/role`, json('PUT', { role }))
 }
 
 /** Deletes a message as the caller, through `DELETE /channels/:channelId/messages/:messageId`. */
@@ -287,11 +284,7 @@ export function acknowledgeOversightNotice(churchId: string, personId: string) {
 
 /** Registers a device's Expo push token for a person, through `POST /devices`. */
 export function registerDevice(churchId: string, personId: string, token: string) {
-  return asMember(churchId, personId, '/devices', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ token }),
-  })
+  return asMember(churchId, personId, '/devices', json('POST', { token }))
 }
 
 /** Reads a person's alert level for a channel. Fails when the route does not answer 200. */
@@ -310,20 +303,17 @@ export function setAlertLevel(
   channelId: string,
   level: AlertLevel | string,
 ) {
-  return asMember(churchId, personId, `/channels/${channelId}/alerts`, {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ level }),
-  })
+  return asMember(churchId, personId, `/channels/${channelId}/alerts`, json('PUT', { level }))
 }
 
 /** Moves a person's read marker in a channel, through `PUT /channels/:channelId/read`. */
 export function markRead(churchId: string, personId: string, channelId: string, messageId: string) {
-  return asMember(churchId, personId, `/channels/${channelId}/read`, {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ messageId } satisfies ReadMarkerRequest),
-  })
+  return asMember(
+    churchId,
+    personId,
+    `/channels/${channelId}/read`,
+    json('PUT', { messageId } satisfies ReadMarkerRequest),
+  )
 }
 
 /** Reads a person's quiet hours. Fails when the route does not answer 200. */
@@ -333,11 +323,7 @@ export function readQuietHours(churchId: string, personId: string): Promise<Quie
 
 /** Sets a person's quiet hours, through `PUT /me/quiet-hours`, with any body. */
 export function setQuietHours(churchId: string, personId: string, body: unknown) {
-  return asMember(churchId, personId, '/me/quiet-hours', {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  })
+  return asMember(churchId, personId, '/me/quiet-hours', json('PUT', body))
 }
 
 /** Reads a person's own birthdate status. Fails when the route does not answer 200. */
@@ -347,11 +333,7 @@ export function readBirthdate(churchId: string, personId: string): Promise<Birth
 
 /** Enters a person's own birthdate, through `PUT /me/birthdate`, with any value. */
 export function enterBirthdate(churchId: string, personId: string, birthdate: unknown) {
-  return asMember(churchId, personId, '/me/birthdate', {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ birthdate }),
-  })
+  return asMember(churchId, personId, '/me/birthdate', json('PUT', { birthdate }))
 }
 
 /** Reads the birthdates waiting for approval, as an admin. Fails unless it answers 200. */

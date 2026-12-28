@@ -9,6 +9,7 @@ import {
   breakSummaries,
   deleteMessage,
   enterBirthdate,
+  json,
   listChannels,
   markRead,
   postFrame,
@@ -450,11 +451,12 @@ describe('losing oversight after leaving a channel', () => {
     const afterRemoval = await postMessage(churchId, 'ben', 'general', 'Hello everyone 1')
     expect(await badgeFor(expo, 'ana', afterRemoval.id)).toBe(1)
 
-    const demoted = await asMember(churchId, 'boss', '/people/ana/role', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ role: 'member' }),
-    })
+    const demoted = await asMember(
+      churchId,
+      'boss',
+      '/people/ana/role',
+      json('PUT', { role: 'member' }),
+    )
     expect(demoted.status).toBe(204)
 
     const afterDemotion = await postMessage(churchId, 'ben', 'general', 'Hello everyone 2')

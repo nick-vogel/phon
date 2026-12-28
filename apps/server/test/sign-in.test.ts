@@ -1,6 +1,6 @@
 import type { Member, SignInRequest, SignInSession } from '@phon/api-types'
 import { describe, expect, it } from 'vitest'
-import { directoryTables, postMessage, seedChurch } from './support/church.ts'
+import { directoryTables, json, postMessage, seedChurch } from './support/church.ts'
 import { fetchDeployed } from './support/deployed.ts'
 import { asSession, pcoChurchId, seenByApp, signIn } from './support/flows.ts'
 import { network } from './support/network.ts'
@@ -221,11 +221,7 @@ describe('a sign-in Phon refuses', () => {
       return request
     })
 
-    const again = await fetchDeployed('/auth/session', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(sent),
-    })
+    const again = await fetchDeployed('/auth/session', json('POST', sent))
 
     expect(again.status).toBe(400)
   })

@@ -6,6 +6,7 @@ import {
   acceptSocket,
   asMember,
   historyStatus,
+  json,
   listChannels,
   listedOfKind,
   listGroupTypes,
@@ -127,11 +128,7 @@ async function groupChurch(groupTypes: FakeGroupType[] = GROUP_TYPES, teams: Fak
 
 /** Sets a Group type's sync as the caller, through `PUT /group-types/:groupTypeId/sync`. */
 function setGroupTypeSync(churchId: string, callerId: string, groupTypeId: string, body: unknown) {
-  return asMember(churchId, callerId, `/group-types/${groupTypeId}/sync`, {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  })
+  return asMember(churchId, callerId, `/group-types/${groupTypeId}/sync`, json('PUT', body))
 }
 
 /** Turns a Group type's sync on as Ana, the admin. */
@@ -363,25 +360,27 @@ describe('small group sync', () => {
       canCreate: ['open', 'private'],
     })
     for (const personId of ['hal', 'ivy']) {
-      const response = await asMember(churchId, personId, '/channels', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name: `Open from ${personId}`, kind: 'open' }),
-      })
+      const response = await asMember(
+        churchId,
+        personId,
+        '/channels',
+        json('POST', { name: `Open from ${personId}`, kind: 'open' }),
+      )
       expect(response.status, personId).toBe(201)
     }
     expect((await listChannels(churchId, 'ana')).channels.map((channel) => channel.name)).toEqual(
       expect.arrayContaining(['Open from hal', 'Open from ivy']),
     )
-    const privateChannel = await asMember(churchId, 'ivy', '/channels', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
+    const privateChannel = await asMember(
+      churchId,
+      'ivy',
+      '/channels',
+      json('POST', {
         name: 'Class helpers',
         kind: 'private',
         memberIds: ['hal', 'ivy', 'jo'],
       }),
-    })
+    )
     expect(privateChannel.status).toBe(201)
   })
 
@@ -816,11 +815,7 @@ async function syncedGroupChurchWith(personId: string) {
 
 /** Sets a person's role with an admin's session, through the deployed entry. */
 async function assignRole(adminToken: string, personId: string, role: Role) {
-  const response = await asSession(adminToken, `/people/${personId}/role`, {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ role }),
-  })
+  const response = await asSession(adminToken, `/people/${personId}/role`, json('PUT', { role }))
   expect(response.status).toBe(204)
 }
 

@@ -2,7 +2,13 @@ import { env } from 'cloudflare:workers'
 import type { ChurchList, Member, SignInSession } from '@phon/api-types'
 import { describe, expect, it, vi } from 'vitest'
 import { REGISTRY_NAME } from '../src/registry-name.ts'
-import { enterBirthdate, readBirthdate, registerDevice, seedChurch } from './support/church.ts'
+import {
+  enterBirthdate,
+  json,
+  readBirthdate,
+  registerDevice,
+  seedChurch,
+} from './support/church.ts'
 import { fetchDeployed, runScheduled } from './support/deployed.ts'
 import { EXPO_PUSH_ENDPOINT, fakeExpoPush, tokenOf } from './support/expo-push.ts'
 import {
@@ -470,11 +476,7 @@ describe('connecting a church, which names its first admin', () => {
     ) as SignInSession
 
     for (const role of ['chat-admin', 'admin'] as const) {
-      const set = await asSession(token, '/people/ben/role', {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ role }),
-      })
+      const set = await asSession(token, '/people/ben/role', json('PUT', { role }))
       expect(set.status).toBe(204)
       expect((await meWith(benSession.token)).role).toBe(role)
     }
@@ -650,11 +652,7 @@ describe('connecting a church that already has an admin', () => {
   it('alerts every admin from before the connect, and no one else, when there are several', async () => {
     const expo = fakeExpoPush()
     const { planningCenter, organizationId, anaToken } = await churchWithAdmin()
-    const made = await asSession(anaToken, '/people/cy/role', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ role: 'admin' }),
-    })
+    const made = await asSession(anaToken, '/people/cy/role', json('PUT', { role: 'admin' }))
     expect(made.status).toBe(204)
 
     const eve = await connectChurch(planningCenter, {
@@ -694,11 +692,7 @@ describe('connecting a church that already has an admin', () => {
   it('signs a current admin who connects again in, and changes and alerts nothing', async () => {
     const expo = fakeExpoPush()
     const { planningCenter, organizationId, anaToken } = await churchWithAdmin()
-    await asSession(anaToken, '/people/cy/role', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ role: 'admin' }),
-    })
+    await asSession(anaToken, '/people/cy/role', json('PUT', { role: 'admin' }))
 
     const again = await connectChurch(planningCenter, {
       organizationId,
@@ -1104,11 +1098,11 @@ describe('connecting a church and the age rule', () => {
       planningCenter.holdProfile('ivy', 'active', { birthdate: birthdateFor(30), avatar })
       await runScheduled()
       expect(await meWith(before)).toMatchObject({ avatar, canCreate: ['open', 'private'] })
-      const created = await asSession(before, '/channels', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name: 'Staff', kind: 'private', memberIds: ['ana', 'bo', 'cy'] }),
-      })
+      const created = await asSession(
+        before,
+        '/channels',
+        json('POST', { name: 'Staff', kind: 'private', memberIds: ['ana', 'bo', 'cy'] }),
+      )
       const { id: staff } = (await created.json()) as { id: string }
       planningCenter.holdProfile('ivy', left.status, {
         birthdate: birthdateFor(30),

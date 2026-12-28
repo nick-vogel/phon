@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { asMember, postMessage, readHistory, seedChurch, testIdentity } from './support/church.ts'
+import {
+  asMember,
+  json,
+  postMessage,
+  readHistory,
+  seedChurch,
+  testIdentity,
+} from './support/church.ts'
 import { fetchDeployed } from './support/deployed.ts'
 import { turnFlag } from './support/flags.ts'
 import { fakeKlipy, klipyCalls } from './support/klipy.ts'
@@ -131,15 +138,14 @@ describe('the deployed Worker and the seeded test identities', () => {
 
   it('has no seed route, and a seed sent to it creates nothing', async () => {
     const churchId = `church-${crypto.randomUUID()}`
-    const response = await fetchDeployed('/__test/seed', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
+    const response = await fetchDeployed(
+      '/__test/seed',
+      json('POST', {
         churchId,
         people: [{ personId: 'ana', name: 'Ana Ortiz' }],
         channels: [{ channelId: 'sunday-team', name: 'Sunday team', kind: 'open' }],
       }),
-    })
+    )
 
     expect(response.status).toBe(404)
     await expect(readHistory(churchId, 'ana', 'sunday-team')).rejects.toThrow('answered 404')

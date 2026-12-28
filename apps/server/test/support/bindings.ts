@@ -3,7 +3,7 @@ import { env } from 'cloudflare:workers'
 import { REGISTRY_NAME } from '../../src/registry-name.ts'
 import { createWorker } from '../../src/worker.ts'
 import { withCaller } from './callers.ts'
-import { testIdentity } from './church.ts'
+import { json, testIdentity } from './church.ts'
 import { refusingMailer } from './mailer.ts'
 import { testIdentities } from './test-worker.ts'
 
@@ -148,9 +148,5 @@ export function registerDeviceWith(
   personId: string,
   token: string,
 ): Promise<Response> {
-  return requestWith(bindings, churchId, personId, '/devices', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ token }),
-  })
+  return requestWith(bindings, churchId, personId, '/devices', json('POST', { token }))
 }

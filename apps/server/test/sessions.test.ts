@@ -10,6 +10,7 @@ import { envWithDirectory, envWithFailingEvict, passThrough } from './support/bi
 import {
   directoryTables,
   imageBytes,
+  json,
   postMessage,
   readHistory,
   seedChurch,
@@ -64,14 +65,6 @@ async function syncedChurch() {
   return { planningCenter, emails, organizationId, churchId: pcoChurchId(organizationId) }
 }
 
-function post(body: unknown): RequestInit {
-  return {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  }
-}
-
 /** Signs a person in with a code sent to an address only they have, and answers the token. */
 async function emailSignIn(
   church: Awaited<ReturnType<typeof syncedChurch>>,
@@ -80,11 +73,15 @@ async function emailSignIn(
 ): Promise<string> {
   church.emails.hold(personId, address)
   const outbox = recordingMailer()
-  await fetchWith(outbox.mailer, '/auth/email/code', post({ churchId: church.churchId, address }))
+  await fetchWith(
+    outbox.mailer,
+    '/auth/email/code',
+    json('POST', { churchId: church.churchId, address }),
+  )
   const response = await fetchWith(
     refusingMailer,
     '/auth/email/session',
-    post({ churchId: church.churchId, address, code: codeIn(outbox.sent()[0]) }),
+    json('POST', { churchId: church.churchId, address, code: codeIn(outbox.sent()[0]) }),
   )
   expect(response.status).toBe(200)
   return ((await response.json()) as SignInSession).token
@@ -347,7 +344,7 @@ async function seededChurch(planningCenter = fakePlanningCenter()) {
 
 /** Registers a device's Expo push token with a session, through `POST /devices`. */
 async function registerWith(token: string, deviceToken: string): Promise<void> {
-  const response = await asSession(token, '/devices', post({ token: deviceToken }))
+  const response = await asSession(token, '/devices', json('POST', { token: deviceToken }))
   expect(response.status).toBe(204)
 }
 
@@ -418,7 +415,7 @@ describe('signing out', () => {
     const response = await asSession(
       phone,
       '/devices',
-      post({ token: tokenOf('ana') }),
+      json('POST', { token: tokenOf('ana') }),
       signedOutMeanwhile,
     )
 

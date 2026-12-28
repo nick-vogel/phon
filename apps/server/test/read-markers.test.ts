@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import {
   asMember,
   deleteMessage,
+  json,
   markRead,
   postMessage,
   readHistory,
@@ -286,11 +287,10 @@ describe('a refused marker', () => {
   })
 
   it('answers 401 with no identity', async () => {
-    const response = await exports.default.fetch('https://phon.test/channels/general/read', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ messageId: 'any' }),
-    })
+    const response = await exports.default.fetch(
+      'https://phon.test/channels/general/read',
+      json('PUT', { messageId: 'any' }),
+    )
 
     expect(response.status).toBe(401)
   })
@@ -333,11 +333,11 @@ describe('a marker across sessions', () => {
     }
     expect(await worshipOn(tablet)).toEqual({ unread: true, mentions: 0 })
 
-    const marked = await asSession(phone, '/channels/team-21/read', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ messageId: message.id }),
-    })
+    const marked = await asSession(
+      phone,
+      '/channels/team-21/read',
+      json('PUT', { messageId: message.id }),
+    )
 
     expect(marked.status).toBe(204)
     expect(await worshipOn(tablet)).toEqual({ unread: false, mentions: 0 })

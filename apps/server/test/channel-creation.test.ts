@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest'
 import { syncChurch } from '../src/roster-sync.ts'
 import {
   asMember,
+  json,
   listChannels,
   openSocket,
   seedChurch,
@@ -38,11 +39,7 @@ const general = { channelId: 'general', name: 'general', kind: 'open' as const }
 
 /** Posts a new channel as the caller. */
 function create(churchId: string, callerId: string, body: unknown) {
-  return asMember(churchId, callerId, '/channels', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  })
+  return asMember(churchId, callerId, '/channels', json('POST', body))
 }
 
 /** Every person's channel list, by person ID. */
