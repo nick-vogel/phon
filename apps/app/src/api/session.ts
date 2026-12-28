@@ -1,5 +1,5 @@
 import * as SecureStore from 'expo-secure-store'
-import { useSyncExternalStore } from 'react'
+import { store, useStore } from '../store'
 
 /**
  * The one place the app keeps its Phon session. Every server call reads the token from here.
@@ -17,14 +17,8 @@ export interface SessionState {
   token: string | null
 }
 
-let state: SessionState = { loaded: false, token: null }
+const state = store<SessionState>({ loaded: false, token: null })
 let loading: Promise<void> | null = null
-const listeners = new Set<() => void>()
-
-function set(next: SessionState): void {
-  state = next
-  for (const listener of listeners) listener()
-}
 
 /** Reads the stored session once. A store that cannot be read counts as signed out. */
 export function loadSession(): Promise<void> {
@@ -33,8 +27,8 @@ export function loadSession(): Promise<void> {
       .catch(() => null)
       .then((stored) => {
         // A sign-in that finished while the store was being read wins over what was stored.
-        if (state.loaded) return
-        set({ loaded: true, token: stored === '' ? null : stored })
+        if (state.get().loaded) return
+        state.set({ loaded: true, token: stored === '' ? null : stored })
       })
   }
   return loading
@@ -42,7 +36,7 @@ export function loadSession(): Promise<void> {
 
 /** Keeps a new session, in memory now and in secure storage. */
 export async function saveSession(token: string): Promise<void> {
-  set({ loaded: true, token })
+  state.set({ loaded: true, token })
   await SecureStore.setItemAsync(SESSION_STORAGE_KEY, token)
 }
 
@@ -51,27 +45,22 @@ export async function saveSession(token: string): Promise<void> {
  * one, so a refusal of an old session never signs out a newer one.
  */
 export async function clearSession(token?: string): Promise<void> {
-  if (token !== undefined && token !== state.token) return
-  set({ loaded: true, token: null })
+  if (token !== undefined && token !== state.get().token) return
+  state.set({ loaded: true, token: null })
   await SecureStore.deleteItemAsync(SESSION_STORAGE_KEY)
 }
 
 /** Calls `listener` whenever the session changes. Returns the unsubscribe. */
-export function subscribeSession(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => {
-    listeners.delete(listener)
-  }
-}
+export const subscribeSession = state.subscribe
 
 /** The current session, for a component that shows or hides screens by it. */
 export function useSession(): SessionState {
-  return useSyncExternalStore(subscribeSession, () => state)
+  return useStore(state)
 }
 
 /** The current bearer token, or null when signed out. */
 export function bearerToken(): string | null {
-  return state.token
+  return state.get().token
 }
 
 /** The `Authorization` header for the current token, or no header when there is none. */

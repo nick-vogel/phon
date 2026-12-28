@@ -1,6 +1,6 @@
-import { useSyncExternalStore } from 'react'
 import { acknowledgeOversightNotice, getOversightNotice } from './api/client'
 import { bearerToken, subscribeSession } from './api/session'
+import { store, useStore } from './store'
 
 /**
  * Whether the signed-in person has seen the oversight notice, as the server says. The layout keeps
@@ -13,20 +13,14 @@ export interface OversightNoticeState {
   seen: boolean
 }
 
-let state: OversightNoticeState = { loaded: false, seen: false }
+const state = store<OversightNoticeState>({ loaded: false, seen: false })
 let loadingFor: string | null = null
-const listeners = new Set<() => void>()
-
-function set(next: OversightNoticeState): void {
-  state = next
-  for (const listener of listeners) listener()
-}
 
 // A new session is a new person, so what the last one saw goes with it.
 subscribeSession(() => {
   if (bearerToken() === loadingFor) return
   loadingFor = null
-  set({ loaded: false, seen: false })
+  state.set({ loaded: false, seen: false })
 })
 
 /**
@@ -39,10 +33,10 @@ export function loadOversightNotice(): void {
   loadingFor = token
   getOversightNotice()
     .then((notice) => {
-      if (bearerToken() === token) set({ loaded: true, seen: notice.seen })
+      if (bearerToken() === token) state.set({ loaded: true, seen: notice.seen })
     })
     .catch(() => {
-      if (bearerToken() === token) set({ loaded: true, seen: false })
+      if (bearerToken() === token) state.set({ loaded: true, seen: false })
     })
 }
 
@@ -50,18 +44,10 @@ export function loadOversightNotice(): void {
 export async function acknowledgeNotice(): Promise<void> {
   const token = bearerToken()
   await acknowledgeOversightNotice()
-  if (bearerToken() === token) set({ loaded: true, seen: true })
+  if (bearerToken() === token) state.set({ loaded: true, seen: true })
 }
 
 /** The notice state, for the layout that guards the channel screens by it. */
 export function useOversightNotice(): OversightNoticeState {
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
-    },
-    () => state,
-  )
+  return useStore(state)
 }

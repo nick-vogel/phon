@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { store, useStore } from './store'
 
 /**
  * Whether the sign-in screen says the sync account is connected. The sync account screen sets it
@@ -7,33 +7,19 @@ import { useSyncExternalStore } from 'react'
  * only: a new launch has no line.
  */
 
-let connected = false
-const listeners = new Set<() => void>()
-
-function set(next: boolean): void {
-  connected = next
-  for (const listener of listeners) listener()
-}
+const connected = store(false)
 
 /** Has the sign-in screen say the sync account is connected. */
 export function showSyncAccountConnected(): void {
-  set(true)
+  connected.set(true)
 }
 
 /** Takes the line away, once a sign-in or connect that follows it starts or ends. */
 export function clearSyncAccountConnected(): void {
-  if (connected) set(false)
+  if (connected.get()) connected.set(false)
 }
 
 /** Whether the sign-in screen shows the line. */
 export function useSyncAccountConnected(): boolean {
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
-    },
-    () => connected,
-  )
+  return useStore(connected)
 }
