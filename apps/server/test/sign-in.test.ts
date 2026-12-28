@@ -2,7 +2,7 @@ import { runInDurableObject } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import type { Member, SignInRequest, SignInSession } from '@phon/api-types'
 import { describe, expect, it } from 'vitest'
-import { asMember, seedChurch } from './support/church.ts'
+import { postMessage, seedChurch } from './support/church.ts'
 import { fetchDeployed } from './support/deployed.ts'
 import { asSession, pcoChurchId, seenByApp, signIn } from './support/flows.ts'
 import { network } from './support/network.ts'
@@ -300,13 +300,7 @@ describe("a session for one church and another church's channels", () => {
 
   it("reads its own church's channel of a shared ID, not the other church's", async () => {
     const { token, b } = await signedInToChurchA()
-    const bo = await asMember(b, 'ana', '/channels/sunday-team/socket', {
-      headers: { upgrade: 'websocket' },
-    })
-    bo.webSocket?.accept()
-    bo.webSocket?.send(JSON.stringify({ type: 'send', body: 'Only for church B' }))
-    await new Promise<void>((resolve) => bo.webSocket?.addEventListener('message', () => resolve()))
-    bo.webSocket?.close(1000, 'test done')
+    await postMessage(b, 'ana', 'sunday-team', 'Only for church B')
 
     const response = await asSession(token, '/channels/sunday-team/messages')
 

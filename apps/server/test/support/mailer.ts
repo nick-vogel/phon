@@ -11,9 +11,30 @@ import { DEPLOYED_ORIGIN } from './deployed.ts'
  * mailer, and an email sign-in test a recording or a held one.
  */
 
-/** A mailer that fails the test it runs in: for Workers that should never send an email. */
-export const refusingMailer: Mailer = async () => {
+const refused: EmailMessageBuilder[] = []
+
+/**
+ * A mailer that refuses every email: for Workers that should never send one. `refusedEmails.verify()`
+ * (run after every test by `setup.ts`) fails the test even when the code under test caught the
+ * refusal.
+ */
+export const refusingMailer: Mailer = async (message) => {
+  refused.push(message)
   throw new Error('no email in this test')
+}
+
+export const refusedEmails = {
+  /** Throws when `refusingMailer` refused any email since the last reset. */
+  verify(): void {
+    if (refused.length > 0) {
+      throw new Error(refused.map((message) => `Unexpected email to ${message.to}`).join('\n'))
+    }
+  },
+
+  /** Clears the record. */
+  reset(): void {
+    refused.length = 0
+  },
 }
 
 /** A mailer that keeps every message it was given, in order. */

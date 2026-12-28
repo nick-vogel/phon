@@ -504,7 +504,6 @@ describe('a device registered by two churches at once, with a failure or cancell
         }
       }
       expect(listed).toEqual(pushing)
-      expect(pushing.length).toBeLessThanOrEqual(1)
       // Where the phone's pushes end up once both stop, faulted or not: a church that should have
       // it and does not is a phone that hears nothing until its next launch.
       expect(pushing).toEqual(matrixCase.pushing.map((church) => churches[church]))

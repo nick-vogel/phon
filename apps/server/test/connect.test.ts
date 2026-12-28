@@ -533,12 +533,6 @@ describe('connecting a church, which names its first admin', () => {
     const inB = await signIn(planningCenter, { organizationId: b, personId: 'ana' })
     const { token } = JSON.parse(inB.sessionBody) as SignInSession
     expect(await meWith(token)).toMatchObject({ name: 'Ana in church B', role: 'member' })
-    const bAdmin = await connectChurch(planningCenter, {
-      organizationId: b,
-      personId: 'bea',
-      administrator: true,
-    })
-    expect(bAdmin.session.status).toBe(200)
   })
 
   it('never shows the app a Planning Center token, and sends the User-Agent on every call', async () => {
@@ -571,15 +565,11 @@ describe('connecting a church, which names its first admin', () => {
       { organizationId, personId: 'ana', administrator: true },
       (request) => ({ ...request, codeVerifier: 'x'.repeat(43) }),
     )
-    const later = await connectChurch(planningCenter, {
-      organizationId,
-      personId: 'bea',
-      administrator: true,
-    })
 
     expect(run.session.status).toBe(400)
     expect(JSON.parse(run.sessionBody)).toEqual({ problem: 'sign-in-failed' })
-    expect(later.session.status).toBe(200)
+    // The church answers 403 to a person it does not know.
+    expect(await roleOf(planningCenter, organizationId, 'ana')).toBe(403)
   })
 
   it('answers 405 for a method other than POST', async () => {

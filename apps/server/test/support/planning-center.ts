@@ -262,8 +262,14 @@ export function fakePlanningCenter(options: FakePlanningCenterOptions = {}) {
     })
   }
 
-  /** Holds a profile for a person who has none held yet, unless another fake answers for them. */
-  function ensureProfile(personId: string): void {
+  /**
+   * Holds a profile for a person who has none held yet, unless another fake answers for them.
+   * `fields` replace what a held profile says too, and leave how it answers.
+   */
+  function ensureProfile(personId: string, fields?: FakeProfileFields): void {
+    if (fields !== undefined) {
+      profileFields.set(personId, { ...profileFields.get(personId), ...fields })
+    }
     if (profiles.has(personId) || network.hasPathStub('GET', profileUrl(personId))) return
     profiles.set(personId, 'active')
     installProfile(personId)

@@ -946,7 +946,7 @@ describe('small group sync and the people who hold a role', () => {
   })
 
   it('lets a chat admin on no team who is in a synced Group open the church-wide channels as a member after a sync, and post in general', async () => {
-    const { anaToken, token: kitToken } = await syncedGroupChurchWith('kit')
+    const { groups, anaToken, token: kitToken } = await syncedGroupChurchWith('kit')
 
     await assignRole(anaToken, 'kit', 'chat-admin')
     await runScheduled()
@@ -960,6 +960,10 @@ describe('small group sync and the people who hold a role', () => {
       type: 'message',
       message: { authorId: 'kit', body: 'Who has the projector key?' },
     })
+    expect(await meWith(kitToken)).toMatchObject({ role: 'chat-admin', canCreate: ['open'] })
+
+    groups.removeMember('301', 'kit')
+    await runScheduled()
     expect(await meWith(kitToken)).toMatchObject({ role: 'chat-admin', canCreate: ['open'] })
   })
 

@@ -4,14 +4,14 @@
  * through `Intl` the same way any correct server would have to.
  */
 
-/** The hour, 0 to 23, on the clock in a time zone at a moment. */
-export function localHour(timeZone: string, now: Date = new Date()): number {
+/** The hour, 0 to 23, on the clock in a time zone now. */
+function localHour(timeZone: string): number {
   const hour = new Intl.DateTimeFormat('en-US', {
     timeZone,
     hour: '2-digit',
     hourCycle: 'h23',
   })
-    .formatToParts(now)
+    .formatToParts(new Date())
     .find((part) => part.type === 'hour')?.value
   return Number(hour)
 }
@@ -28,16 +28,8 @@ export function zoneAhead(hours: number): string {
   return hours > 0 ? `Etc/GMT-${hours}` : `Etc/GMT+${-hours}`
 }
 
-/** The fixed-offset zone whose clock now reads the given hour. */
-export function zoneAtHour(hour: number, now: Date = new Date()): string {
-  let offset = hour - now.getUTCHours()
-  if (offset > 14) offset -= 24
-  if (offset < -12) offset += 24
-  return zoneAhead(offset)
-}
-
 /** `HH:00` for an hour, wrapped into 0 to 23. */
-export function onTheHour(hour: number): string {
+function onTheHour(hour: number): string {
   return `${String(((hour % 24) + 24) % 24).padStart(2, '0')}:00`
 }
 

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { planningCenterBirthdate } from '../../src/age.ts'
+import { inQuietHours } from '../../src/alerts.ts'
 import {
   APP_VERSION_HEADER,
   compareAppVersions,
@@ -103,5 +104,19 @@ describe('planningCenterBirthdate', () => {
     assert.equal(planningCenterBirthdate(null), null)
     assert.equal(planningCenterBirthdate(undefined), null)
     assert.equal(planningCenterBirthdate(19800502), null)
+  })
+})
+
+describe('inQuietHours', () => {
+  it('holds from the start of a window up to, not including, its end, past midnight too', () => {
+    for (const [start, end, quiet, awake] of [
+      ['22:00', '02:00', ['22:00', '23:30', '00:30', '01:59'], ['21:59', '02:00', '12:00']],
+      ['13:00', '15:00', ['13:00', '14:59'], ['12:59', '15:00', '00:30']],
+    ] as const) {
+      const holds = (time: string) =>
+        inQuietHours({ start, end, timeZone: 'Etc/GMT' }, new Date(`2026-03-10T${time}:00Z`))
+      for (const time of quiet) assert.equal(holds(time), true, `${start} to ${end} at ${time}`)
+      for (const time of awake) assert.equal(holds(time), false, `${start} to ${end} at ${time}`)
+    }
   })
 })

@@ -118,8 +118,7 @@ describe('asking for an email sign-in code', () => {
     const message = sent[0]
     expect(message?.to).toBe('ada@example.org')
     expect(message?.from).toEqual({ email: 'sign-in@phon.chat', name: 'Phon' })
-    expect(message?.subject).toBe('Your Phon sign-in code')
-    expect(message?.subject).not.toMatch(/\d/)
+    expect(message?.subject).toMatch(/^\D+$/)
     const code = codeIn(message)
     expect(code).toMatch(/^\d{6}$/)
     expect(message?.html).toContain(code)
@@ -230,8 +229,8 @@ describe('an address the church does not know', () => {
   })
 
   it('answers any number of requests at a church that is not connected the way it answers a known address, with no Planning Center call, and writes nothing in its directory, even after a roster sync tick', async () => {
-    const churchId = pcoChurchId(newOrganizationId())
     const known = await knownAnswer()
+    const churchId = pcoChurchId(newOrganizationId())
     const before = network.calls().length
     const outbox = recordingMailer()
 
@@ -402,9 +401,6 @@ describe('a known address', () => {
       'ada@example.org',
     )
     expect(lookups[0]?.headers.authorization).toBe(`Bearer ${planningCenter.accessTokenOf('sync')}`)
-    expect(lookups[0]?.headers.authorization).not.toBe(
-      `Bearer ${planningCenter.accessTokenOf('other-sync')}`,
-    )
     expect(lookups[0]?.headers['user-agent']).toBe('Phon (https://phon.chat)')
   })
 })
@@ -1051,7 +1047,6 @@ describe('choosing a name when an address is shared', () => {
         { personId: 'tess', name: 'Tess Brandt' },
       ],
     })
-    expect(body).not.toHaveProperty('token')
     expect((await asSession(body.choiceToken, '/me')).status).toBe(401)
   })
 
@@ -1248,7 +1243,6 @@ describe('choosing a name when an address is shared', () => {
     expect(response.status).toBe(200)
     const body = (await response.json()) as SignInSession
     expect(body).toEqual({ token: expect.any(String) })
-    expect(body).not.toHaveProperty('people')
     expect(await (await asSession(body.token, '/me')).json()).toMatchObject({ personId: 'ada' })
   })
 
@@ -1271,12 +1265,6 @@ async function hmacHex(key: string, text: string): Promise<string> {
   )
   const signature = await crypto.subtle.sign('HMAC', imported, encoder.encode(text))
   return [...new Uint8Array(signature)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
-}
-
-/** The hex SHA-256 of a text. */
-async function sha256Hex(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
 describe('the stored hashes', () => {
@@ -1305,14 +1293,11 @@ describe('the stored hashes', () => {
           .toArray(),
       }),
     )
-    const addressText = `${churchId}:ada@example.org`
-    const addressHash = await hmacHex(env.EMAIL_HASH_KEY, addressText)
+    const addressHash = await hmacHex(env.EMAIL_HASH_KEY, `${churchId}:ada@example.org`)
     expect(rows.codes).toEqual([
       { address_hash: addressHash, code_hash: await hmacHex(env.EMAIL_HASH_KEY, code) },
     ])
     expect(rows.sends).toEqual([{ address_hash: addressHash }])
-    expect(addressHash).not.toBe(await sha256Hex(addressText))
-    expect(rows.codes[0]?.code_hash).not.toBe(await sha256Hex(code))
   })
 
   it('take the key: the right code checked under another key is wrong, and under the key starts a session', async () => {

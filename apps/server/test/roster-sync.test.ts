@@ -944,6 +944,8 @@ describe('the roster sync and the birthdate and photo of a role holder on no tea
     expect((await readBirthdate(churchId, 'bo')).ageGroup).toBe('minor')
     services.removeMember('11', 'bo')
     services.removeMember('14', 'bo')
+    await runScheduled()
+    expect((await readBirthdate(churchId, 'bo')).ageGroup).toBe('minor')
     planningCenter.holdProfile('bo', 'active', { birthdate: birthdateFor(40) })
 
     await runScheduled()
