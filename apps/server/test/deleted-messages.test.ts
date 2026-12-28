@@ -10,20 +10,7 @@ import {
   readHistory,
   seedChurch,
 } from './support/church.ts'
-
-const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
-const ben = { personId: 'ben', name: 'Ben Okafor' }
-const cy = { personId: 'cy', name: 'Cy Park' }
-const dee = { personId: 'dee', name: 'Dee Mensah' }
-const fay = { personId: 'fay', name: 'Fay Okafor', role: 'chat-admin' as const }
-
-const general = { channelId: 'general', name: 'general', kind: 'open' as const }
-const staff = {
-  channelId: 'staff',
-  name: 'Staff',
-  kind: 'private' as const,
-  members: ['ben', 'cy', 'dee'],
-}
+import { ana, ben, cy, dee, fay, general, staff } from './support/fixtures.ts'
 
 describe('a member deleting their own message', () => {
   it('hides it from members and chat admins, and leaves it to admins, marked as deleted', async () => {

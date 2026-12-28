@@ -32,13 +32,10 @@ import {
   staffPushedTo,
   tokenOf,
 } from './support/expo-push.ts'
+import { ana, ben, cy, dee, general } from './support/fixtures.ts'
 import { loggedWhile } from './support/logged.ts'
 import { network } from './support/network.ts'
 
-const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
-const ben = { personId: 'ben', name: 'Ben Okafor' }
-const cy = { personId: 'cy', name: 'Cy Park' }
-const dee = { personId: 'dee', name: 'Dee Mensah' }
 const gus = { personId: 'gus', name: 'Gus Lindqvist', role: 'admin' as const }
 
 const staff = {
@@ -47,7 +44,6 @@ const staff = {
   kind: 'private' as const,
   members: ['ana', 'ben', 'cy'],
 }
-const general = { channelId: 'general', name: 'general', kind: 'open' as const }
 
 /**
  * Resolves once a channel has sent the pushes of every message posted so far. A sync point that

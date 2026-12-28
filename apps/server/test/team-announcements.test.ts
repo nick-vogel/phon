@@ -10,12 +10,9 @@ import {
   setQuietHours,
 } from './support/church.ts'
 import { seedWithDevices, tokenOf } from './support/expo-push.ts'
+import { ana, cy, dee, eli, general } from './support/fixtures.ts'
 import { quietWindowAround, zoneAhead } from './support/time-zones.ts'
 
-const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
-const cy = { personId: 'cy', name: 'Cy Park' }
-const dee = { personId: 'dee', name: 'Dee Mensah' }
-const eli = { personId: 'eli', name: 'Eli Brandt' }
 const fay = { personId: 'fay', name: 'Fay Okafor' }
 const PEOPLE = [ana, cy, dee, eli, fay]
 
@@ -33,7 +30,6 @@ const kids = {
   kind: 'team' as const,
   members: ['cy', 'dee', 'fay'],
 }
-const general = { channelId: 'general', name: 'general', kind: 'open' as const }
 const teamLeads = {
   channelId: 'team-leads',
   name: 'team-leads',

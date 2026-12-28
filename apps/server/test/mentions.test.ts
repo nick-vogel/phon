@@ -8,15 +8,10 @@ import {
   seedChurch,
 } from './support/church.ts'
 import { seedWithDevices, tokenOf } from './support/expo-push.ts'
+import { ana, ben, cy, dee, eli, general } from './support/fixtures.ts'
 
-const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
-const ben = { personId: 'ben', name: 'Ben Okafor' }
-const cy = { personId: 'cy', name: 'Cy Park' }
-const dee = { personId: 'dee', name: 'Dee Mensah' }
-const eli = { personId: 'eli', name: 'Eli Brandt' }
 const PEOPLE = [ana, ben, cy, dee, eli]
 
-const general = { channelId: 'general', name: 'general', kind: 'open' as const }
 const worship = {
   channelId: 'worship',
   name: 'Worship',

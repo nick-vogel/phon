@@ -7,10 +7,8 @@ import { REGISTRY_NAME } from '../src/registry-name.ts'
 import { envWithDirectory, envWithFailingClaim, registerDeviceWith } from './support/bindings.ts'
 import { registerDevice, seedChurch } from './support/church.ts'
 import { fakeExpoPush, staffPushedTo, tokenOf } from './support/expo-push.ts'
+import { ana, ben, cy } from './support/fixtures.ts'
 
-const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
-const ben = { personId: 'ben', name: 'Ben Okafor' }
-const cy = { personId: 'cy', name: 'Cy Park' }
 const staff = {
   channelId: 'staff',
   name: 'Staff',

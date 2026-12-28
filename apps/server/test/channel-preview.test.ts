@@ -14,28 +14,12 @@ import {
   setAlertLevel,
   summaryOf,
 } from './support/church.ts'
+import { ana, announcements, ben, cy, dee, general, staff } from './support/fixtures.ts'
 
-const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
-const ben = { personId: 'ben', name: 'Ben Okafor' }
-const cy = { personId: 'cy', name: 'Cy Park' }
-const dee = { personId: 'dee', name: 'Dee Mensah' }
-
-const general = { channelId: 'general', name: 'general', kind: 'open' as const }
-const announcements = {
-  channelId: 'announcements',
-  name: 'announcements',
-  kind: 'announcements' as const,
-}
 const worship = {
   channelId: 'worship',
   name: 'Worship',
   kind: 'team' as const,
-  members: ['ben', 'cy', 'dee'],
-}
-const staff = {
-  channelId: 'staff',
-  name: 'Staff',
-  kind: 'private' as const,
   members: ['ben', 'cy', 'dee'],
 }
 

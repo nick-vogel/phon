@@ -17,17 +17,12 @@ import {
   setQuietHours,
 } from './support/church.ts'
 import { type fakeExpoPush, seedWithDevices, tokenOf } from './support/expo-push.ts'
+import { ana, ben, cy, dee, fay, general } from './support/fixtures.ts'
 import { quietWindowAround, zoneAhead } from './support/time-zones.ts'
 
-const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
-const ben = { personId: 'ben', name: 'Ben Okafor' }
-const cy = { personId: 'cy', name: 'Cy Park' }
-const dee = { personId: 'dee', name: 'Dee Mensah' }
-const fay = { personId: 'fay', name: 'Fay Okafor', role: 'chat-admin' as const }
 const gus = { personId: 'gus', name: 'Gus Lindqvist', role: 'chat-admin' as const }
 const hal = { personId: 'hal', name: 'Hal Brook', role: 'admin' as const }
 
-const general = { channelId: 'general', name: 'general', kind: 'open' as const }
 const staff = {
   channelId: 'staff',
   name: 'Staff',

@@ -13,26 +13,9 @@ import {
   setAlertLevel,
 } from './support/church.ts'
 import { seedWithDevices, tokenOf } from './support/expo-push.ts'
+import { ana, announcements, ben, cy, dee, eli, general, staff } from './support/fixtures.ts'
 
-const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
-const ben = { personId: 'ben', name: 'Ben Okafor' }
-const cy = { personId: 'cy', name: 'Cy Park' }
-const dee = { personId: 'dee', name: 'Dee Mensah' }
-const eli = { personId: 'eli', name: 'Eli Brandt' }
-
-const general = { channelId: 'general', name: 'general', kind: 'open' as const }
 const worship = { channelId: 'worship', name: 'worship', kind: 'open' as const }
-const announcements = {
-  channelId: 'announcements',
-  name: 'announcements',
-  kind: 'announcements' as const,
-}
-const staff = {
-  channelId: 'staff',
-  name: 'Staff',
-  kind: 'private' as const,
-  members: ['ben', 'cy', 'dee'],
-}
 
 describe('posting an image', () => {
   it('stores it, and serves the same bytes and type to another member of the channel', async () => {

@@ -19,14 +19,9 @@ import {
   setRole,
 } from './support/church.ts'
 import { fakeExpoPush, registerAll, seedWithDevices, tokenOf } from './support/expo-push.ts'
+import { ana, ben, cy, dee, general } from './support/fixtures.ts'
 import { ADULT_BIRTHDATE } from './support/people.ts'
 
-const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
-const ben = { personId: 'ben', name: 'Ben Okafor' }
-const cy = { personId: 'cy', name: 'Cy Park' }
-const dee = { personId: 'dee', name: 'Dee Mensah' }
-
-const general = { channelId: 'general', name: 'general', kind: 'open' as const }
 const staff = {
   channelId: 'staff',
   name: 'Staff',

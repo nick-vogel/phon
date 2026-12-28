@@ -14,21 +14,9 @@ import {
   setChannelMembers,
   setRole,
 } from './support/church.ts'
+import { ana, ben, cy, dee, eli, fay, staff } from './support/fixtures.ts'
 
-const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
-const ben = { personId: 'ben', name: 'Ben Okafor' }
-const cy = { personId: 'cy', name: 'Cy Park' }
-const dee = { personId: 'dee', name: 'Dee Mensah' }
-const fay = { personId: 'fay', name: 'Fay Okafor', role: 'chat-admin' as const }
-const eli = { personId: 'eli', name: 'Eli Brandt' }
 const gus = { personId: 'gus', name: 'Gus Lindqvist', role: 'admin' as const }
-
-const staff = {
-  channelId: 'staff',
-  name: 'Staff',
-  kind: 'private' as const,
-  members: ['ben', 'cy', 'dee'],
-}
 
 describe('an admin reading a private channel they are not in', () => {
   it('lists it as oversight that they may not post in, and reads its history', async () => {

@@ -17,6 +17,7 @@ import {
 import { withCaller } from './support/callers.ts'
 import { postMessage, registerDevice, seedChurch } from './support/church.ts'
 import { fakeExpoPush, registerAll, tokenOf } from './support/expo-push.ts'
+import { ana, ben, cy, fay, general } from './support/fixtures.ts'
 import { connectSyncAccount, pcoChurchId } from './support/flows.ts'
 import { refusingMailer } from './support/mailer.ts'
 import { fakePlanningCenter, newOrganizationId } from './support/planning-center.ts'
@@ -126,12 +127,6 @@ async function listAtOnce(
   held.release()
   return Promise.allSettled(lists)
 }
-
-const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
-const ben = { personId: 'ben', name: 'Ben Okafor' }
-const cy = { personId: 'cy', name: 'Cy Park' }
-const fay = { personId: 'fay', name: 'Fay Okafor', role: 'chat-admin' as const }
-const general = { channelId: 'general', name: 'general', kind: 'open' as const }
 
 /** One push to each of `count` devices, as one church's batch. */
 function batchOf(count: number): ExpoPushMessage<object>[] {

@@ -16,6 +16,7 @@ import {
   seedChurch,
   setChannelMembers,
 } from './support/church.ts'
+import { ana, cy, dee, eli, general } from './support/fixtures.ts'
 
 // No direct message kind exists: TypeScript refuses each line below, so `pnpm typecheck` fails if
 // one is ever added.
@@ -27,15 +28,9 @@ const _directCreatable: CreatableChannelKind = 'direct'
 const _directMessage: ChannelKind = 'dm'
 void [_directKind, _directCreatable, _directMessage]
 
-const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
 const ben = { personId: 'ben', name: 'Ben Okafor', role: 'chat-admin' as const }
-const cy = { personId: 'cy', name: 'Cy Park' }
-const dee = { personId: 'dee', name: 'Dee Mensah' }
-const eli = { personId: 'eli', name: 'Eli Brandt' }
 const PEOPLE = [ana, ben, cy, dee, eli]
 const EVERYONE = PEOPLE.map((person) => person.personId)
-
-const general = { channelId: 'general', name: 'general', kind: 'open' as const }
 
 /** Posts a new channel as the caller. */
 function create(churchId: string, callerId: string, body: unknown) {

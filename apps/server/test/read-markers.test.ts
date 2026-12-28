@@ -15,29 +15,8 @@ import {
   summaryOf,
 } from './support/church.ts'
 import { runScheduled } from './support/deployed.ts'
+import { ana, ben, cy, dee, fay, general, staff } from './support/fixtures.ts'
 import { asSession, connectedOrganization, signInAs } from './support/flows.ts'
-
-const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
-const ben = { personId: 'ben', name: 'Ben Okafor' }
-const cy = { personId: 'cy', name: 'Cy Park' }
-const dee = { personId: 'dee', name: 'Dee Mensah' }
-const fay = {
-  personId: 'fay',
-  name: 'Fay Okafor',
-  role: 'chat-admin' as const,
-}
-
-const general = {
-  channelId: 'general',
-  name: 'general',
-  kind: 'open' as const,
-}
-const staff = {
-  channelId: 'staff',
-  name: 'Staff',
-  kind: 'private' as const,
-  members: ['ben', 'cy', 'dee'],
-}
 
 /** A church with an open channel everyone serves in, and a private one Ana reads by oversight. */
 function church() {

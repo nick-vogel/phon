@@ -6,9 +6,7 @@ import {
   readOversightNotice,
   seedChurch,
 } from './support/church.ts'
-
-const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
-const ben = { personId: 'ben', name: 'Ben Okafor' }
+import { ana, ben } from './support/fixtures.ts'
 
 describe('the oversight notice', () => {
   it('is unseen for a new person, and seen once they acknowledge it', async () => {
