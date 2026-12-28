@@ -1,5 +1,6 @@
 import * as SecureStore from 'expo-secure-store'
 import { store, useStore } from '../store'
+import { unfinishedSignOuts } from './unfinished-sign-outs'
 
 /**
  * The one place the app keeps its Phon session. Every server call reads the token from here.
@@ -20,16 +21,24 @@ export interface SessionState {
 const state = store<SessionState>({ loaded: false, token: null })
 let loading: Promise<void> | null = null
 
-/** Reads the stored session once. A store that cannot be read counts as signed out. */
+/** The sessions a sign-out on this phone has left to finish. */
+export const signOutsToFinish = unfinishedSignOuts(SecureStore)
+
+/**
+ * Reads the stored session once. A store that cannot be read counts as signed out, and so does a
+ * session the person signed out of that is still stored.
+ */
 export function loadSession(): Promise<void> {
   if (loading === null) {
-    loading = SecureStore.getItemAsync(SESSION_STORAGE_KEY)
-      .catch(() => null)
-      .then((stored) => {
-        // A sign-in that finished while the store was being read wins over what was stored.
-        if (state.get().loaded) return
-        state.set({ loaded: true, token: stored === '' ? null : stored })
-      })
+    loading = Promise.all([
+      SecureStore.getItemAsync(SESSION_STORAGE_KEY).catch(() => null),
+      signOutsToFinish.list().catch((): string[] => []),
+    ]).then(([stored, signedOut]) => {
+      // A sign-in that finished while the store was being read wins over what was stored.
+      if (state.get().loaded) return
+      const over = stored === null || stored === '' || signedOut.includes(stored)
+      state.set({ loaded: true, token: over ? null : stored })
+    })
   }
   return loading
 }

@@ -35,7 +35,13 @@ import { noteUpdateRequired, serverFetch, serverHeaders } from './app-version'
 import { jsonInParts } from './body-parts'
 import { apiOrigin } from './config'
 import { imagePart } from './image-part'
-import { authorizationHeader, bearerToken, clearSession, subscribeSession } from './session'
+import {
+  authorizationHeader,
+  bearerToken,
+  clearSession,
+  signOutsToFinish,
+  subscribeSession,
+} from './session'
 import {
   MEMBER_LIMIT_MS,
   NOTICE_LIMIT_MS,
@@ -472,9 +478,9 @@ export function getPeopleWithoutBirthdate(): Promise<PeopleWithoutBirthdate> {
 /**
  * Signs out on this phone: asks the server to end this session and, given this phone's Expo push
  * token, to stop alerting it, then forgets the session whatever the server answered or whether it
- * was reached at all, so a phone offline still signs out here. A session the server never heard
- * from ends at its lifetime, or when an admin ends it, and its phone's alerts end with it once the
- * person holds no other session.
+ * was reached at all, so a phone offline still signs out here. The session is on the list of
+ * sign-outs to finish (`finishSignOuts`) from the start until the server says it is over and the
+ * phone has deleted it.
  *
  * `readDeviceToken` reads the push token. A read that fails, or takes longer than
  * `PUSH_TOKEN_LIMIT_MS`, counts as no token. The read and the request together end within
@@ -484,11 +490,48 @@ export function getPeopleWithoutBirthdate(): Promise<PeopleWithoutBirthdate> {
 export async function signOut(readDeviceToken: () => Promise<string | null>): Promise<void> {
   const token = bearerToken()
   if (token === null) return
-  const authorization = authorizationHeader()
+  // Not waited for, so a stuck store cannot hold the sign-out up. With no list, the sign-out is as
+  // good as this one try.
+  void signOutsToFinish.add(token).catch(() => {})
+  const over = await endSession(token, readDeviceToken)
   try {
-    await withinLimit(SIGN_OUT_LIMIT_MS, async (signal) => {
+    await clearSession(token)
+    if (over) await signOutsToFinish.remove(token)
+  } catch {
+    // The phone is signed out in memory, and the list keeps the session from coming back.
+  }
+}
+
+/**
+ * Tries again to end each session a sign-out on this phone left to finish, and to delete it from the
+ * phone. One the current sign-out is still ending is left to it. This phone's push token goes along
+ * only while nobody is signed in: the server would stop alerting the same person's newer session.
+ */
+export async function finishSignOuts(readDeviceToken: () => Promise<string | null>): Promise<void> {
+  for (const token of await signOutsToFinish.list()) {
+    if (token === bearerToken()) continue
+    const over = await endSession(token, async () =>
+      bearerToken() === null ? readDeviceToken() : null,
+    )
+    // With nobody signed in, a stored session is one the phone failed to delete.
+    if (bearerToken() === null) await clearSession()
+    if (over) await signOutsToFinish.remove(token)
+  }
+}
+
+/**
+ * Asks the server to end a session, as `signOut` says. Answers whether the session is over: the
+ * server ended it now, or no longer takes it.
+ */
+async function endSession(
+  token: string,
+  readDeviceToken: () => Promise<string | null>,
+): Promise<boolean> {
+  const authorization = { Authorization: `Bearer ${token}` }
+  try {
+    return await withinLimit(SIGN_OUT_LIMIT_MS, async (signal) => {
       const deviceToken = await withinLimit(PUSH_TOKEN_LIMIT_MS, readDeviceToken).catch(() => null)
-      await serverFetch(`${apiOrigin()}/me/sign-out`, {
+      const response = await serverFetch(`${apiOrigin()}/me/sign-out`, {
         method: 'POST',
         headers:
           deviceToken === null
@@ -499,11 +542,12 @@ export async function signOut(readDeviceToken: () => Promise<string | null>): Pr
           : { body: JSON.stringify({ deviceToken } satisfies SignOutRequest) }),
         signal,
       })
+      return response.ok || response.status === 401
     })
   } catch {
-    // The server could not be reached in time; this phone signs out all the same.
+    // The server could not be reached in time.
+    return false
   }
-  await clearSession(token)
 }
 
 /**
