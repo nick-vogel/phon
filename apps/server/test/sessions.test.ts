@@ -3,9 +3,11 @@ import { env } from 'cloudflare:workers'
 import type { SignInSession } from '@phon/api-types'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { channelObjectName } from '../src/channel.ts'
+import { REGISTRY_NAME } from '../src/church-registry.ts'
 import type { Identity } from '../src/identity.ts'
+import { syncChurch } from '../src/roster-sync.ts'
 import { envWithDirectory, envWithFailingEvict, passThrough } from './support/bindings.ts'
-import { postMessage, seedChurch } from './support/church.ts'
+import { imageBytes, postMessage, readHistory, seedChurch } from './support/church.ts'
 import { fetchDeployed, runScheduled } from './support/deployed.ts'
 import { fakeExpoPush, tokenOf } from './support/expo-push.ts'
 import {
@@ -191,6 +193,98 @@ describe("a session's lifetime", () => {
     expect(await staffPushedTo(expo, churchId, 'ben')).toEqual([tokenOf('dee')])
   })
 
+  it('sends nothing more to a socket whose session is past its lifetime, and closes it', async () => {
+    const { churchId, signIn } = await seededChurch()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const start = Date.now()
+    const old = await openSessionSocket(await signIn('ben'), 'prayer')
+    vi.setSystemTime(start + LIFETIME)
+    const current = await openSessionSocket(await signIn('ben'), 'prayer')
+
+    const message = await postMessage(churchId, 'dee', 'prayer', 'After it ran out')
+
+    expect((await old.closed()).code).toBe(NO_LONGER_A_MEMBER)
+    expect(old.received()).toEqual([])
+    expect(await current.nextFrame()).toMatchObject({
+      type: 'message',
+      message: { id: message.id },
+    })
+    current.close()
+  })
+
+  it('has the roster sync tick close the sockets of a session past its lifetime on a quiet channel, and keep the live ones', async () => {
+    const { churchId, signIn } = await seededChurch()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const start = Date.now()
+    const old = await openSessionSocket(await signIn('ben'), 'prayer')
+    vi.setSystemTime(start + LIFETIME)
+    const current = await openSessionSocket(await signIn('ben'), 'prayer')
+
+    await runScheduled()
+
+    expect((await old.closed()).code).toBe(NO_LONGER_A_MEMBER)
+    const message = await postMessage(churchId, 'dee', 'prayer', 'Still open')
+    expect(await current.nextFrame()).toMatchObject({
+      type: 'message',
+      message: { id: message.id },
+    })
+    current.close()
+  })
+
+  it.each([
+    [
+      'an admin signs them out everywhere',
+      'ben',
+      (churchId: string) =>
+        env.CHURCH_DIRECTORY.getByName(churchId).endPersonSessions(
+          { churchId, personId: 'fay' },
+          'ben',
+        ),
+    ],
+    [
+      'an admin who only oversees the channel is made a member',
+      'ana',
+      (churchId: string) =>
+        env.CHURCH_DIRECTORY.getByName(churchId).setRole(
+          { churchId, personId: 'fay' },
+          'ana',
+          'member',
+        ),
+    ],
+  ])(
+    'still closes the live socket at the next sync when %s while a sync closes the old one',
+    async (_name, personId, meanwhile) => {
+      const { churchId, signIn } = await seededChurch()
+      await seedChurch({
+        churchId,
+        people: [{ personId: 'fay', name: 'Fay Moreno', role: 'admin' }],
+        channels: [],
+      })
+      vi.useFakeTimers({ toFake: ['Date'] })
+      const start = Date.now()
+      const old = await openSessionSocket(await signIn(personId), 'prayer')
+      vi.setSystemTime(start + LIFETIME)
+      const live = await openSessionSocket(await signIn(personId), 'prayer')
+      const directory = env.CHURCH_DIRECTORY.getByName(churchId)
+      let closing = true
+      const duringTheClose = passThrough(directory, {
+        evicted: async (...eviction: Parameters<typeof directory.evicted>) => {
+          // What the admin does lands here, and its own close of the live socket fails.
+          if (closing) await meanwhile(churchId)
+          closing = false
+          return directory.evicted(...eviction)
+        },
+      })
+
+      await syncChurch(envWithDirectory(churchId, duringTheClose), churchId)
+      expect((await old.closed()).code).toBe(NO_LONGER_A_MEMBER)
+      expect(closing).toBe(false)
+      await runScheduled()
+
+      expect((await live.closed()).code).toBe(NO_LONGER_A_MEMBER)
+    },
+  )
+
   it("has the roster sync tick delete the devices of a person whose last session's lifetime is over", async () => {
     const { planningCenter, organizationId, churchId } = await syncedChurch()
     vi.useFakeTimers({ toFake: ['Date'] })
@@ -213,7 +307,8 @@ describe("a session's lifetime", () => {
  * A church Phon knows, keyed on a Planning Center organization no other test uses: Ana (admin),
  * Cy (chat admin), Ben and Dee (members). Everyone is in the private staff channel, which alerts
  * on every message; Ben, Cy and Dee are in the private prayer channel, which Ana reads only by
- * oversight; and the open Sunday team channel is everyone's.
+ * oversight; and the open Sunday team channel is everyone's. It is listed in the registry, with no
+ * sync account, so a roster sync tick reaches it and reads nothing.
  */
 async function seededChurch(planningCenter = fakePlanningCenter()) {
   const organizationId = newOrganizationId()
@@ -237,6 +332,7 @@ async function seededChurch(planningCenter = fakePlanningCenter()) {
       { channelId: 'prayer', name: 'Prayer', kind: 'private', members: ['ben', 'cy', 'dee'] },
     ],
   })
+  await env.CHURCH_REGISTRY.getByName(REGISTRY_NAME).register(churchId, 'Riverside Chapel')
   return {
     churchId,
     signIn: (personId: string) => signInAs(planningCenter, organizationId, personId),
@@ -519,6 +615,115 @@ describe("an admin ending a person's sessions", () => {
       logged.mockRestore()
       prayer.close()
     }
+  })
+
+  it('sends nothing more to a socket whose close failed, takes no post or reaction from it, and closes it', async () => {
+    fakeExpoPush()
+    const { churchId, ana, prayer, phoneB } = await benOnTwoPhones()
+    const before = await postMessage(churchId, 'dee', 'prayer', 'Before')
+    expect(await prayer.nextFrame()).toMatchObject({ type: 'message', message: { id: before.id } })
+    const second = await openSessionSocket(phoneB, 'prayer')
+    const third = await openSessionSocket(phoneB, 'prayer')
+    const fourth = await openSessionSocket(phoneB, 'prayer')
+    const failing = envWithFailingEvict(channelObjectName(churchId, 'prayer'))
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await asSession(ana, '/people/ben/sign-out', { method: 'POST' }, failing)
+    } finally {
+      logged.mockRestore()
+    }
+
+    second.send({ type: 'react', messageId: before.id, emoji: '👍' })
+    expect((await second.closed()).code).toBe(NO_LONGER_A_MEMBER)
+    third.send({ type: 'send', body: 'Posted with no session' })
+    expect((await third.closed()).code).toBe(NO_LONGER_A_MEMBER)
+    // Not told whether the message is there.
+    fourth.send({ type: 'react', messageId: 'gone', emoji: '👍' })
+    expect(await fourth.nextFrame()).toEqual({
+      type: 'error',
+      reason: 'You can no longer react in this channel.',
+    })
+    expect((await fourth.closed()).code).toBe(NO_LONGER_A_MEMBER)
+    await postMessage(churchId, 'dee', 'prayer', 'After the sign-out')
+
+    expect((await prayer.closed()).code).toBe(NO_LONGER_A_MEMBER)
+    expect(prayer.received()).toHaveLength(1)
+    const { messages } = await readHistory(churchId, 'dee', 'prayer')
+    expect(messages.map((message) => [message.body, message.reactions])).toEqual([
+      ['Before', []],
+      ['After the sign-out', []],
+    ])
+  })
+
+  it('tries a failed close again at the next sync, and keeps a socket of a sign-in since', async () => {
+    fakeExpoPush()
+    const { churchId, ana, prayer, signIn } = await benOnTwoPhones()
+    const failing = envWithFailingEvict(channelObjectName(churchId, 'prayer'))
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await asSession(ana, '/people/ben/sign-out', { method: 'POST' }, failing)
+    } finally {
+      logged.mockRestore()
+    }
+    const again = await openSessionSocket(await signIn('ben'), 'prayer')
+
+    await runScheduled()
+
+    expect((await prayer.closed()).code).toBe(NO_LONGER_A_MEMBER)
+    expect(prayer.received()).toEqual([])
+    const message = await postMessage(churchId, 'dee', 'prayer', 'Welcome back')
+    expect(await again.nextFrame()).toMatchObject({ type: 'message', message: { id: message.id } })
+    again.close()
+  })
+
+  it('refuses a socket whose session ended just after the Worker checked it', async () => {
+    const { churchId, phoneB } = await benOnTwoPhones()
+    const directory = env.CHURCH_DIRECTORY.getByName(churchId)
+    const ana = { churchId, personId: 'ana' }
+    const endingAfterTheCheck = passThrough(directory, {
+      openChannel: async (identity: Identity, channelId: string) => {
+        const opened = await directory.openChannel(identity, channelId)
+        await directory.endPersonSessions(ana, 'ben')
+        return opened
+      },
+    })
+
+    const socket = await asSession(
+      phoneB,
+      '/channels/prayer/socket',
+      { headers: { upgrade: 'websocket' } },
+      envWithDirectory(churchId, endingAfterTheCheck),
+    )
+
+    expect(socket.status).toBe(404)
+    expect(socket.webSocket).toBeNull()
+  })
+
+  it('refuses an image whose session ended just after the Worker checked it', async () => {
+    fakeExpoPush()
+    const { churchId, phoneB, sunday, prayer } = await benOnTwoPhones()
+    const directory = env.CHURCH_DIRECTORY.getByName(churchId)
+    const endingAfterTheCheck = passThrough(directory, {
+      postAccess: async (identity: Identity, channelId: string) => {
+        const access = await directory.postAccess(identity, channelId)
+        await directory.endPersonSessions({ churchId, personId: 'ana' }, 'ben')
+        return access
+      },
+    })
+    const form = new FormData()
+    form.set('image', new File([imageBytes('image/png')], 'photo', { type: 'image/png' }))
+
+    const posted = await asSession(
+      phoneB,
+      '/channels/prayer/images',
+      { method: 'POST', body: form },
+      envWithDirectory(churchId, endingAfterTheCheck),
+    )
+
+    expect(posted.status).toBe(404)
+    expect((await readHistory(churchId, 'dee', 'prayer')).messages).toEqual([])
+    sunday.close()
+    prayer.close()
   })
 
   it('answers the same to a person with no session', async () => {

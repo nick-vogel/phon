@@ -517,22 +517,49 @@ export function fetchImage(churchId: string, personId: string, channelId: string
   return asMember(churchId, personId, `/channels/${channelId}/images/${imageId}`)
 }
 
-/** The first bytes of each image type `imageBytes` makes. */
-const SIGNATURES = {
-  'image/png': [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
-  'image/jpeg': [0xff, 0xd8, 0xff, 0xe0],
-  'image/gif': [...'GIF89a'].map((character) => character.charCodeAt(0)),
+/**
+ * How each image type `imageBytes` makes begins and ends: its signature, then the head of one part
+ * of picture data. A PNG's data chunk says its length, which `imageBytes` fills in.
+ */
+const IMAGE_FRAMES = {
+  'image/png': {
+    start: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, 0x49, 0x44, 0x41, 0x54],
+    // The data chunk's checksum, then the end chunk.
+    end: [0, 0, 0, 0, 0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82],
+  },
+  'image/jpeg': { start: [0xff, 0xd8, 0xff, 0xda, 0, 2], end: [0xff, 0xd9] },
+  'image/gif': {
+    start: [0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 1, 0, 1, 0, 0, 0, 0],
+    end: [0x3b],
+  },
 }
 
-/** Bytes that begin with an image type's signature, padded to a length. Not a viewable image. */
+/**
+ * An image of a type, padded to a length with picture data and holding no metadata, so the server
+ * keeps it as it is. Not a viewable image.
+ */
 export function imageBytes(
   type: 'image/png' | 'image/jpeg' | 'image/gif',
   length = 64,
-): Uint8Array {
-  const signature = SIGNATURES[type]
+): Uint8Array<ArrayBuffer> {
+  const { start, end } = IMAGE_FRAMES[type]
   const bytes = new Uint8Array(length)
-  bytes.set(signature)
-  const fillEnd = Math.min(length, 256)
-  for (let index = signature.length; index < fillEnd; index += 1) bytes[index] = index % 251
+  bytes.set(start)
+  if (type === 'image/gif') {
+    // One image: its descriptor and code size, then the smallest runs of data that fill it.
+    bytes.set([0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2], start.length)
+    for (let at = start.length + 11; at < length - 2; ) {
+      const run = Math.min(255, length - 3 - at)
+      bytes[at] = run
+      at += run + 1
+    }
+  } else {
+    const fillEnd = Math.min(length - end.length, 256)
+    for (let index = start.length; index < fillEnd; index += 1) bytes[index] = index % 251
+  }
+  if (type === 'image/png') {
+    new DataView(bytes.buffer).setUint32(8, length - start.length - end.length)
+  }
+  bytes.set(end, length - end.length)
   return bytes
 }

@@ -1,12 +1,14 @@
-import type { ChannelHistory, ChannelList, ChannelPeople, Member, Message } from '@phon/api-types'
+import type { ChannelHistory, ChannelList, ChannelPeople, Member } from '@phon/api-types'
 import { act, fireEvent, screen, waitFor } from 'expo-router/testing-library'
 import { saveSession } from '../../../../apps/app/src/api/session'
 import { markUrgentSetupSeen } from '../../../../apps/app/src/urgent-setup'
-import { longPressTheBubble } from '../../../../apps/app/test/router/bubble-gestures'
 import { installChannelSocket } from '../../../../apps/app/test/router/channel-socket'
 import { layOutChat } from '../../../../apps/app/test/router/chat-layout'
 import { answerServer } from '../../../../apps/app/test/router/fakes'
 import { startApp } from '../../../../apps/app/test/router/start-app'
+
+// The app against server-2026-12-23.1, which the rollback workflow accepts and which sends no
+// client ID back. Fails at c229316, passes at 5305cee.
 
 const MEMBER: Member = {
   personId: 'person-1',
@@ -26,26 +28,11 @@ const EMPTY: ChannelHistory = { messages: [], authors: [] }
 const PEOPLE: ChannelPeople = { people: [] }
 const BODY = 'Doors open at 8:30'
 
-function storedCopy(fields: Partial<Message> = {}): Message {
-  return {
-    id: 'message-1',
-    churchId: 'church-1',
-    channelId: 'channel-1',
-    authorId: 'person-1',
-    body: BODY,
-    sentAt: new Date().toISOString(),
-    mentions: [],
-    image: null,
-    reactions: [],
-    ...fields,
-  }
-}
-
 const { fireGestureHandler, getByGestureTestId } = jest.requireActual<
   typeof import('react-native-gesture-handler/jest-utils')
 >('react-native-gesture-handler/lib/module/jestUtils')
 
-test('error banner from a failed send clears once Send again succeeds', async () => {
+test('a message a rolled back server stored shows once, not a second time as not sent', async () => {
   const socket = installChannelSocket()
   await saveSession('test-session')
   await markUrgentSetupSeen()
@@ -68,24 +55,27 @@ test('error banner from a failed send clears once Send again succeeds', async ()
     ])
   })
   await waitFor(() => expect(socket.sent).toHaveLength(1))
-  await layOutChat()
-  const frame = socket.sent[0]
-  if (frame?.type !== 'send') throw new Error('Expected send frame')
-
   await socket.deliver({
-    type: 'error',
-    reason: 'The message was not sent. Try again.',
-    clientId: frame.clientId,
+    type: 'message',
+    message: {
+      id: 'message-1',
+      churchId: 'church-1',
+      channelId: 'channel-1',
+      authorId: 'person-1',
+      body: BODY,
+      sentAt: new Date().toISOString(),
+      mentions: [],
+      image: null,
+      reactions: [],
+    },
+  })
+  await act(async () => {
+    jest.advanceTimersByTime(15_000)
   })
   await layOutChat()
-  expect(screen.getByText('The message was not sent. Try again.')).toBeOnTheScreen()
 
-  await longPressTheBubble()
-  await fireEvent.press(await screen.findByRole('button', { name: 'Send again' }))
-  await socket.deliver({ type: 'message', message: storedCopy({ clientId: frame.clientId }) })
-  await layOutChat()
-
-  expect(screen.getAllByText(BODY)).toHaveLength(1)
-  expect(screen.queryByText('Not sent')).toBeNull()
-  expect(screen.queryByText('The message was not sent. Try again.')).toBeNull()
+  expect({
+    copies: screen.getAllByText(BODY).length,
+    notSent: screen.queryAllByText('Not sent').length,
+  }).toEqual({ copies: 1, notSent: 0 })
 })

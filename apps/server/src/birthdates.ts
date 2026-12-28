@@ -1,5 +1,5 @@
 import type { BirthdateStatus } from '@phon/api-types'
-import { ageGroup } from './age.ts'
+import { isMinor } from './age.ts'
 import type { Refusal } from './church-directory.ts'
 import { birthdateRequestPushes, sendPushes } from './expo-push.ts'
 import type { Identity } from './identity.ts'
@@ -24,8 +24,8 @@ export type WriteRefusal = 'unavailable' | 'write-failed'
  * `PUT /me/birthdate`. Before writing an under-18 birthdate or asking an admin to approve an 18+
  * one, Phon reads the person from Planning Center with the sync account's token. When Planning
  * Center already holds a birthdate, that one is stored, any pending request is dropped, the age
- * rule is applied (live sockets closed if under 13), and this answers `conflict`. Under 18 a
- * birthdate is written to Planning Center and stored (under 13 takes the person out); 18 or older
+ * rule is applied (live sockets closed if under 18), and this answers `conflict`. Under 18 a
+ * birthdate is written to Planning Center and stored (a role is taken away, and under 13 the person is taken out); 18 or older
  * it waits for an admin's approval and alerts the admins and the person's team leaders (a failed
  * read or missing sync connection on the 18+ path still leaves it pending, since approval reads
  * again before writing).
@@ -57,8 +57,9 @@ export async function enterBirthdate(
 
   const written = await writeBirthdate(env, directory, identity, identity.personId, entry.birthdate)
   if (written !== 'written') return written
+  // Under 18 takes a role away, and under 13 the person, and either can close a channel to them.
+  await closeLostSockets(env, directory, identity.churchId)
   if (entry.ageGroup === 'under-13') {
-    await closeLostSockets(env, directory, identity.churchId)
     return { birthdate: entry.birthdate, pendingBirthdate: null, ageGroup: 'under-13' }
   }
   return directory.birthdateStatus(identity)
@@ -105,9 +106,7 @@ async function heldBirthdate(
   }
   if (existing !== null) {
     await directory.recordBirthdate(identity.churchId, personId, existing)
-    if (ageGroup(existing) === 'under-13') {
-      await closeLostSockets(env, directory, identity.churchId)
-    }
+    if (isMinor(existing)) await closeLostSockets(env, directory, identity.churchId)
     return 'conflict'
   }
   return { accessToken }

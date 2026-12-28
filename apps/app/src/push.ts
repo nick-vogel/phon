@@ -1,4 +1,3 @@
-import Constants from 'expo-constants'
 import * as Notifications from 'expo-notifications'
 import * as SecureStore from 'expo-secure-store'
 import { Platform } from 'react-native'
@@ -18,18 +17,6 @@ Notifications.setNotificationHandler({
     shouldSetBadge: true,
   }),
 })
-
-/**
- * The EAS project the Expo push token belongs to, or null until the app has one (phon#20 and
- * phon#21 set it). Without it Expo issues no token.
- */
-function easProjectId(): string | null {
-  const fromEas = Constants.easConfig?.projectId
-  if (typeof fromEas === 'string' && fromEas !== '') return fromEas
-  const extra = Constants.expoConfig?.extra as { eas?: { projectId?: unknown } } | undefined
-  const fromExtra = extra?.eas?.projectId
-  return typeof fromExtra === 'string' && fromExtra !== '' ? fromExtra : null
-}
 
 /** This phone's Expo push token, kept on the device across launches. */
 const pushToken = phonePushToken(SecureStore)
@@ -79,14 +66,12 @@ async function registerForPush(
     }
     if (!permission.granted) return null
 
-    const projectId = easProjectId()
-    if (projectId === null) return null
     // Asking the phone for its token makes it send the token event too, so the event's own token
     // is passed on rather than asked for again (the library's `PushTokenListener` warns of the
     // loop).
     const devicePushToken = given ?? (await Notifications.getDevicePushTokenAsync())
     if (isStopped() || isRegistered(devicePushToken)) return null
-    const token = await Notifications.getExpoPushTokenAsync({ projectId, devicePushToken })
+    const token = await Notifications.getExpoPushTokenAsync({ devicePushToken })
     if (isStopped()) return null
     await pushToken.remember(token.data)
     if (isStopped()) return null

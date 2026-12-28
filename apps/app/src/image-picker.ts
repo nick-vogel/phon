@@ -56,30 +56,15 @@ async function picked(result: ImagePicker.ImagePickerResult): Promise<PickedAtta
 }
 
 async function attachment(asset: ImagePicker.ImagePickerAsset): Promise<PickedAttachment> {
-  const image = {
-    uri: asset.uri,
-    ...(asset.mimeType !== undefined && { mimeType: asset.mimeType }),
-  }
-  if (keepsAsPicked(image)) return asPicked(asset)
-  return shrunk(asset)
-}
-
-/** The asset exactly as the picker gave it. */
-function asPicked(asset: ImagePicker.ImagePickerAsset): PickedAttachment {
-  const attachment: PickedAttachment = { type: 'image', uri: asset.uri }
-  if (asset.width > 0) attachment.width = asset.width
-  if (asset.height > 0) attachment.height = asset.height
-  if (asset.mimeType !== undefined) attachment.mimeType = asset.mimeType
-  if (asset.fileName !== undefined && asset.fileName !== null) attachment.fileName = asset.fileName
-  return attachment
+  return { type: 'image', uri: keepsAsPicked(asset) ? asset.uri : await shrunk(asset) }
 }
 
 /**
- * The asset scaled to its upload size and saved as JPEG, or as WebP when it has transparency, which
- * JPEG cannot hold. The size comes from the loaded image, so its orientation is already applied,
- * rather than from the asset, whose size can be 0.
+ * The file of the asset scaled to its upload size and saved as JPEG, or as WebP when it has
+ * transparency, which JPEG cannot hold. The size comes from the loaded image, so its orientation
+ * is already applied, rather than from the asset, whose size can be 0.
  */
-async function shrunk(asset: ImagePicker.ImagePickerAsset): Promise<PickedAttachment> {
+async function shrunk(asset: ImagePicker.ImagePickerAsset): Promise<string> {
   const loaded = await ImageManipulator.manipulate(asset.uri).renderAsync()
   const size = uploadSize(loaded.width, loaded.height)
   const sized =
@@ -89,19 +74,7 @@ async function shrunk(asset: ImagePicker.ImagePickerAsset): Promise<PickedAttach
   const transparent = mayBeTransparent(asset) ? await savedTransparent(sized) : null
   const saved =
     transparent ?? (await sized.saveAsync({ format: SaveFormat.JPEG, compress: COMPRESS }))
-  const attachment: PickedAttachment = {
-    type: 'image',
-    uri: saved.uri,
-    width: saved.width,
-    height: saved.height,
-    mimeType: transparent === null ? 'image/jpeg' : 'image/webp',
-  }
-  if (asset.fileName !== undefined && asset.fileName !== null)
-    attachment.fileName = asset.fileName.replace(
-      /\.[^./]*$/,
-      transparent === null ? '.jpg' : '.webp',
-    )
-  return attachment
+  return saved.uri
 }
 
 /**

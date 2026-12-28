@@ -10,6 +10,7 @@ import { headerOptions, navigationColours } from '../src/theme/header-options.ts
 import {
   type BaseName,
   type ChurchTheme,
+  type ColourTokens,
   DEFAULT_THEME,
   type ResolvedTheme,
   resolveTheme,
@@ -60,18 +61,29 @@ const COLOUR_TOKENS = [
 const HEX = /^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i
 // WCAG 2.1 SC 1.4.11 Non-text Contrast (3:1 minimum for UI components and graphical objects).
 const NON_TEXT_CONTRAST = 3
+// WCAG 2.1 SC 1.4.3 Contrast, for body text.
+const TEXT_CONTRAST = 4.5
 const BUTTON_VARIANTS: ButtonVariant[] = ['primary', 'secondary', 'plain']
+
+type Token = keyof ColourTokens
 
 function onBase(base: BaseName): ChurchTheme {
   return { ...DEFAULT_THEME, base }
 }
 
-function pair(resolved: ResolvedTheme, foreground: string, background: string) {
-  const found = resolved.contrast.find(
-    (entry) => entry.foreground === foreground && entry.background === background,
-  )
-  assert.ok(found, `${foreground} on ${background} is not in the ${resolved.mode} contrast report`)
-  return found
+/** The WCAG 2 contrast ratio of two opaque `#rrggbb` colours. */
+function contrastRatio(a: string, b: string): number {
+  const [lighter, darker] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number]
+  return (lighter + 0.05) / (darker + 0.05)
+}
+
+/** WCAG 2 relative luminance. */
+function luminance(hex: string): number {
+  const channel = (start: number) => {
+    const value = Number.parseInt(hex.slice(start, start + 2), 16) / 255
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+  }
+  return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5)
 }
 
 describe('resolving a church theme', () => {
@@ -174,22 +186,26 @@ describe('WCAG AA and non-text contrast across all UI surfaces', () => {
   const dark = resolveTheme({ church: DEFAULT_THEME, choice: 'dark', scheme: 'dark' })
   const modes = [light, dark] as const
 
-  const checkAA = (resolved: ResolvedTheme, fg: string, bg: string, label: string) => {
-    const entry = pair(resolved, fg, bg)
-    assert.equal(
-      entry.passesAA,
-      true,
-      `${resolved.mode} ${label}: ${fg} on ${bg} (${entry.ratio}:1)`,
+  const checkAA = (resolved: ResolvedTheme, fg: Token, bg: Token, label: string) => {
+    const ratio = contrastRatio(resolved.tokens[fg], resolved.tokens[bg])
+    assert.ok(
+      ratio >= TEXT_CONTRAST,
+      `${resolved.mode} ${label}: ${fg} on ${bg} (${ratio.toFixed(2)}:1)`,
     )
   }
 
-  const checkNonText = (resolved: ResolvedTheme, fg: string, bg: string, label: string) => {
-    const entry = pair(resolved, fg, bg)
+  const checkNonText = (resolved: ResolvedTheme, fg: Token, bg: Token, label: string) => {
+    const ratio = contrastRatio(resolved.tokens[fg], resolved.tokens[bg])
     assert.ok(
-      entry.ratio >= NON_TEXT_CONTRAST,
-      `${resolved.mode} ${label}: ${fg} on ${bg} (${entry.ratio}:1)`,
+      ratio >= NON_TEXT_CONTRAST,
+      `${resolved.mode} ${label}: ${fg} on ${bg} (${ratio.toFixed(2)}:1)`,
     )
   }
+
+  it('works out the ratio of known colours', () => {
+    assert.equal(contrastRatio('#000000', '#ffffff').toFixed(2), '21.00')
+    assert.equal(contrastRatio('#ff0000', '#ffffff').toFixed(2), '4.00')
+  })
 
   it('passes AA contrast for core theme and chat surfaces in both modes', () => {
     for (const resolved of modes) {
@@ -272,16 +288,6 @@ describe('WCAG AA and non-text contrast across all UI surfaces', () => {
         'chosen reaction pill outline',
       )
     }
-  })
-
-  it('reports failing pairs honestly rather than passing low-contrast combinations', () => {
-    const lowContrast: ChurchTheme = {
-      ...DEFAULT_THEME,
-      accent: { ...DEFAULT_THEME.accent, onFill: '#ffffff' },
-    }
-    const resolved = resolveTheme({ church: lowContrast, choice: 'light', scheme: 'light' })
-    assert.equal(pair(resolved, 'primaryForeground', 'primary').passesAA, false)
-    assert.equal(pair(light, 'mutedForeground', 'muted').passesAA, false)
   })
 })
 

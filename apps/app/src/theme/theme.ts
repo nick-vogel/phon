@@ -93,49 +93,12 @@ const ICON_SIZE = { sm: 16, md: 20, lg: 24 } as const
 export type ThemeTokens = ColourTokens &
   typeof SCALE & { iconSize: Record<keyof typeof ICON_SIZE, number>; headerIconSize: number }
 
-/** How well one foreground reads on one background, for the mode resolved. */
-export interface ContrastPair {
-  foreground: keyof ColourTokens
-  background: keyof ColourTokens
-  /** The WCAG 2 contrast ratio, rounded to two decimals. */
-  ratio: number
-  /** At least 4.5:1, WCAG AA for body text. */
-  passesAA: boolean
-}
-
 export interface ResolvedTheme {
   mode: Mode
   tokens: ThemeTokens
   /** The chat library's `theme` and `darkTheme` props, both built whichever mode resolved. */
   chat: { theme: PartialChatTheme; darkTheme: PartialChatTheme }
-  contrast: ContrastPair[]
 }
-
-/**
- * The foreground and background pairs the module defines: shadcn's `*Foreground` tokens on their
- * surfaces, muted text on the plain surfaces too, and the accent and mention colours. Borders,
- * inputs and rings are not text, so they are not here.
- */
-const PAIRS: [keyof ColourTokens, keyof ColourTokens][] = [
-  ['foreground', 'background'],
-  ['foreground', 'muted'],
-  ['cardForeground', 'card'],
-  ['popoverForeground', 'popover'],
-  ['primaryForeground', 'primary'],
-  ['secondaryForeground', 'secondary'],
-  ['mutedForeground', 'muted'],
-  ['mutedForeground', 'background'],
-  ['mutedForeground', 'card'],
-  ['accentForeground', 'accent'],
-  ['destructive', 'background'],
-  ['destructive', 'card'],
-  ['primaryText', 'background'],
-  ['primaryText', 'card'],
-  ['foreground', 'mention'],
-  ['foreground', 'primarySoft'],
-]
-
-const AA = 4.5
 
 export interface ResolveThemeInput {
   church: ChurchTheme
@@ -159,10 +122,6 @@ export function resolveTheme({
     md: Math.round(ICON_SIZE.md * fontScale),
     lg: Math.round(ICON_SIZE.lg * fontScale),
   }
-  const contrast = PAIRS.map(([foreground, background]) => {
-    const ratio = Math.round(contrastRatio(colour[foreground], colour[background]) * 100) / 100
-    return { foreground, background, ratio, passesAA: ratio >= AA }
-  })
   return {
     mode,
     // The header's glyphs stay at their size, as the composer's do: the navigation bar does not
@@ -172,7 +131,6 @@ export function resolveTheme({
       theme: chatTheme(colours(church, 'light'), fontScale),
       darkTheme: chatTheme(colours(church, 'dark'), fontScale),
     },
-    contrast,
   }
 }
 
@@ -270,19 +228,4 @@ function chatTheme(t: ColourTokens, fontScale: number): PartialChatTheme {
     wallpaper: { isEnabled: false },
     bubble: { hasTail: false, outgoingGradient: null },
   }
-}
-
-/** The WCAG 2 contrast ratio of two opaque `#rrggbb` colours. */
-function contrastRatio(a: string, b: string): number {
-  const [lighter, darker] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number]
-  return (lighter + 0.05) / (darker + 0.05)
-}
-
-/** WCAG 2 relative luminance. */
-function luminance(hex: string): number {
-  const channel = (start: number) => {
-    const value = Number.parseInt(hex.slice(start, start + 2), 16) / 255
-    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
-  }
-  return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5)
 }

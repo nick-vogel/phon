@@ -7,9 +7,9 @@ import { BANNER_COLOURS } from './banner-colours'
 
 export interface BannerProps {
   /** The icon before the text, which says the notice's kind by more than colour. */
-  icon?: LucideIcon
-  /** The notice. With none, the banner draws the icon and the action only. */
-  text?: string | null
+  icon: LucideIcon
+  /** The notice. */
+  text: string
   /** One button on the banner, such as Reconnect. */
   action?: { label: string; onPress: () => void }
 }
@@ -69,24 +69,15 @@ export function Banner({ icon: Icon, text, action }: BannerProps) {
       }),
     [tokens],
   )
-  const hasText = typeof text === 'string' && text !== ''
-  useAnnounced(hasText ? text : null)
+  useAnnounced(text)
   return (
     <View style={styles.card}>
-      {(Icon || hasText) && (
-        <View
-          style={hasText ? styles.notice : undefined}
-          accessible={hasText}
-          accessibilityRole={hasText ? 'alert' : undefined}
-        >
-          {Icon && (
-            <View accessible={false}>
-              <Icon color={tokens[BANNER_COLOURS.icon]} size={tokens.iconSize.md} strokeWidth={2} />
-            </View>
-          )}
-          {hasText && <Text style={styles.text}>{text}</Text>}
+      <View style={styles.notice} accessible={true} accessibilityRole="alert">
+        <View accessible={false}>
+          <Icon color={tokens[BANNER_COLOURS.icon]} size={tokens.iconSize.md} strokeWidth={2} />
         </View>
-      )}
+        <Text style={styles.text}>{text}</Text>
+      </View>
       {action && (
         <Pressable
           accessibilityRole="button"
