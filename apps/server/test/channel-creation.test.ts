@@ -324,7 +324,13 @@ describe('an admin creating a private channel', () => {
     ).toBe('set')
 
     expect(await directory.pendingEvictions(churchId)).toEqual([
-      { personId: 'ben', channelId: 'staff', takeMentions: true },
+      {
+        personId: 'ben',
+        channelId: 'staff',
+        takeMentions: true,
+        endedOnly: false,
+        mark: expect.any(String),
+      },
     ])
     await syncChurch(env, churchId)
     expect(await bensSocket.closed()).toEqual({ code: 4403, reason: 'No longer a member' })

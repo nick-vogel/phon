@@ -1,6 +1,7 @@
-import { exports } from 'cloudflare:workers'
+import { runInDurableObject } from 'cloudflare:test'
+import { env, exports } from 'cloudflare:workers'
 import type { PeopleList } from '@phon/api-types'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   asMember,
   enterBirthdate,
@@ -13,8 +14,13 @@ import {
 } from './support/church.ts'
 import { runScheduled } from './support/deployed.ts'
 import { connectSyncAccount, pcoChurchId, signIn } from './support/flows.ts'
+import { network } from './support/network.ts'
 import { birthdateFor, fakePeople } from './support/people.ts'
-import { fakePlanningCenter, newOrganizationId } from './support/planning-center.ts'
+import {
+  fakePlanningCenter,
+  newOrganizationId,
+  PLANNING_CENTER,
+} from './support/planning-center.ts'
 import { type FakeTeam, fakeServices } from './support/services.ts'
 
 const ada = { id: 'ada', name: 'Ada Brandt', birthdate: birthdateFor(30) }
@@ -67,6 +73,16 @@ function anonymous(path: string) {
 
 function idsOf(people: Array<{ personId: string }>): string[] {
   return people.map((person) => person.personId)
+}
+
+/** Every birthdate the church's directory holds for a person: one at most. */
+function birthdatesOf(churchId: string, personId: string): Promise<string[]> {
+  return runInDurableObject(env.CHURCH_DIRECTORY.getByName(churchId), (_directory, state) =>
+    state.storage.sql
+      .exec<{ birthdate: string }>('SELECT birthdate FROM birthdates WHERE person_id = ?', personId)
+      .toArray()
+      .map((row) => row.birthdate),
+  )
 }
 
 describe('a person under 13 in Planning Center', () => {
@@ -124,6 +140,58 @@ describe('a person under 13 in Planning Center', () => {
       'nobi',
     ])
   })
+
+  it('has no birthdate kept in Phon once a sync takes them out', async () => {
+    const { services, churchId } = await connectedChurch()
+    await runScheduled()
+    expect(await birthdatesOf(churchId, 'tess')).toEqual([birthdateFor(15)])
+
+    services.setBirthdate('tess', birthdateFor(12))
+    await runScheduled()
+
+    expect(await birthdatesOf(churchId, 'tess')).toEqual([])
+  })
+
+  it.each([
+    { read: 'reads the church', refused: false },
+    { read: 'is refused by Planning Center', refused: true },
+  ])(
+    'has a birthdate kept from an earlier removal deleted by the next sync, on a team or on none, when it $read',
+    async ({ refused }) => {
+      const { churchId } = await connectedChurch()
+      await runScheduled()
+      await runInDurableObject(env.CHURCH_DIRECTORY.getByName(churchId), (_directory, state) => {
+        for (const personId of ['kit', 'zed']) {
+          state.storage.sql.exec(
+            "INSERT INTO people (church_id, person_id, name, left_at) VALUES (?, ?, 'Gone', '2026-01-01T00:00:00.000Z')",
+            churchId,
+            personId,
+          )
+          state.storage.sql.exec(
+            'INSERT INTO birthdates (church_id, person_id, birthdate) VALUES (?, ?, ?)',
+            churchId,
+            personId,
+            birthdateFor(12),
+          )
+        }
+      })
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      if (refused) {
+        network.stubPath('GET', `${PLANNING_CENTER}/services/v2/teams`, () =>
+          Response.json({ errors: [{ status: '401' }] }, { status: 401 }),
+        )
+      }
+
+      await runScheduled()
+
+      // Only the refused read is logged: the deletion itself did not fail.
+      expect(logged).toHaveBeenCalledTimes(refused ? 1 : 0)
+      logged.mockRestore()
+      expect(await birthdatesOf(churchId, 'kit')).toEqual([])
+      expect(await birthdatesOf(churchId, 'zed')).toEqual([])
+      expect(await birthdatesOf(churchId, 'ada')).toEqual([ada.birthdate])
+    },
+  )
 
   it('is synced on their 13th birthday, and not the day before', async () => {
     const { churchId } = await connectedChurch([

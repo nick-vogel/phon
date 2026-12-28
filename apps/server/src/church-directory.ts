@@ -23,7 +23,14 @@ import type {
   Report,
   Role,
 } from '@phon/api-types'
-import { adultCutoff, ageGroup, EARLIEST_BIRTHDATE, isBirthdate, isMinor } from './age.ts'
+import {
+  adultCutoff,
+  ageGroup,
+  EARLIEST_BIRTHDATE,
+  isBirthdate,
+  isMinor,
+  isUnderAdultAge,
+} from './age.ts'
 import {
   alertChoices,
   decideAlert,
@@ -114,6 +121,13 @@ export class ChurchDirectory extends DurableObject<Env> {
 
   /** The sync token refresh in flight, which every `syncAccessToken` call during it waits on. */
   private refreshing: Promise<string> | undefined
+
+  /**
+   * The mark `pendingEvictions` gave out for each `<channelId>\n<personId>` pair. Recording an
+   * eviction drops the pair's mark, so a close that began before it cannot clear it (`evicted`).
+   * Kept in memory only: after a restart no mark matches, and the next close is made again.
+   */
+  private readonly evictionMarks = new Map<string, string>()
 
   /** Writes a church's people and channels, replacing any with the same IDs. */
   seed(seed: ChurchSeed): void {
@@ -269,12 +283,13 @@ export class ChurchDirectory extends DurableObject<Env> {
   /**
    * Stores a birthdate Planning Center holds or has accepted for a person of the church, and clears
    * their pending request. Any stored photo is deleted when the birthdate does not make them an
-   * adult. A birthdate under 13 takes the person out of Phon in the same transaction: they are
-   * marked as left, and each channel anyone of the church can no longer open the same way, theirs
-   * and any left with too few members, is recorded as a pending eviction. The write takes the
-   * church's next number (`latestBirthdateWrite`), so a roster sync that read the person before it
-   * does not put its older read back. That holds for someone another sync has just taken out too:
-   * they get the number and stay as they left.
+   * adult. In the same transaction, one under 18 makes an admin or chat admin a member, and one
+   * under 13 takes the person out of Phon: they are marked as left and their birthdate is deleted
+   * (`forgetUnder13`). Each channel anyone of the church can no longer open the same way, theirs and
+   * any left with too few members, is recorded as a pending eviction. The write takes the church's
+   * next number (`latestBirthdateWrite`), so a roster sync that read the person before it does not
+   * put its older read back. That holds for someone another sync has just taken out too: they get
+   * the number and stay as they left, and theirs is deleted too when it is under 13.
    */
   recordBirthdate(churchId: string, personId: string, birthdate: string): void {
     if (!this.tablesExist()) return
@@ -289,6 +304,9 @@ export class ChurchDirectory extends DurableObject<Env> {
     if (person === undefined) return
     const group = ageGroup(birthdate)
     this.ctx.storage.transactionSync(() => {
+      // Read before the birthdate is written: an adult one may have been stored meanwhile, and it
+      // opened channels this one closes. An adult birthdate closes none.
+      const before = group === 'adult' ? null : this.openable(churchId)
       sql.exec(
         `INSERT INTO birthdates (church_id, person_id, birthdate) VALUES (?, ?, ?)
          ON CONFLICT (church_id, person_id) DO UPDATE SET birthdate = excluded.birthdate`,
@@ -310,17 +328,21 @@ export class ChurchDirectory extends DurableObject<Env> {
         churchId,
         personId,
       )
-      if (group !== 'adult' && this.tableExists('avatars')) {
+      if (before === null) return
+      if (this.tableExists('avatars')) {
         sql.exec('DELETE FROM avatars WHERE church_id = ? AND person_id = ?', churchId, personId)
       }
-      if (group !== 'under-13' || person.left_at !== null) return
-      const before = this.openable(churchId)
+      if (person.left_at !== null) {
+        this.forgetUnder13(churchId)
+        return
+      }
       sql.exec(
         "UPDATE people SET left_at = ?, role = 'member' WHERE church_id = ? AND person_id = ?",
-        new Date().toISOString(),
+        group === 'under-13' ? new Date().toISOString() : null,
         churchId,
         personId,
       )
+      this.forgetUnder13(churchId)
       const after = this.openable(churchId)
       for (const [pair, access] of before) {
         const now = after.get(pair)
@@ -444,7 +466,9 @@ export class ChurchDirectory extends DurableObject<Env> {
 
   /**
    * Sets a person's role, as an admin. The church's last admin cannot be demoted, so a church
-   * always has someone who can assign roles. Each channel the person could open before and cannot
+   * always has someone who can assign roles. No one under 18, and no one with no birthdate on file,
+   * becomes a chat admin or an admin; one who already holds the role asked for is left as they
+   * are. Each channel the person could open before and cannot
    * now, such as a private channel a demoted admin read by oversight, is recorded as a pending
    * eviction in the same transaction.
    */
@@ -457,6 +481,7 @@ export class ChurchDirectory extends DurableObject<Env> {
     if (target.role === 'admin' && role !== 'admin' && this.adminCount(identity.churchId) <= 1) {
       return 'conflict'
     }
+    if (role !== 'member' && role !== target.role && target.minor) return 'invalid'
     const sql = this.ctx.storage.sql
     this.ctx.storage.transactionSync(() => {
       const before = this.openableBy(
@@ -649,13 +674,7 @@ export class ChurchDirectory extends DurableObject<Env> {
       }
       for (const personId of before) {
         if (kept.has(personId)) continue
-        sql.exec(
-          `INSERT OR IGNORE INTO pending_evictions (church_id, channel_id, person_id)
-           VALUES (?, ?, ?)`,
-          identity.churchId,
-          channelId,
-          personId,
-        )
+        this.recordPendingEviction(identity.churchId, channelId, personId, 'member')
       }
       sql.exec(
         'DELETE FROM memberships WHERE church_id = ? AND channel_id = ?',
@@ -677,7 +696,8 @@ export class ChurchDirectory extends DurableObject<Env> {
   /**
    * Whether a person may post in a channel right now: they may open it as a member and their role
    * may post in its kind. An admin who reads it only by oversight is `overseeing`: oversight is
-   * read only. Asked on every send, so a role change takes effect on the next message.
+   * read only. Asked on every send, so a role change takes effect on the next message, and a session
+   * that has ended posts no more (`denied`).
    *
    * A granted post also answers the @mentions it keeps from the ones sent: distinct current people
    * who may open the channel as members, other than the author, at most 50, in the order sent.
@@ -699,7 +719,7 @@ export class ChurchDirectory extends DurableObject<Env> {
   ): PostAccess {
     const person = this.currentPerson(identity)
     const kind = this.kindOf(identity.churchId, channelId)
-    if (person === null || kind === null) return { access: 'denied' }
+    if (person === null || kind === null || this.sessionEnded(identity)) return { access: 'denied' }
     const standing = this.standing(identity, channelId, person)
     if (!mayOpen(person.role, kind, standing)) return { access: 'denied' }
     if (!mayOpenAsMember(kind, standing)) return { access: 'overseeing' }
@@ -735,13 +755,7 @@ export class ChurchDirectory extends DurableObject<Env> {
    * dropped are answered, for the registry.
    */
   registerDevice(identity: Identity, token: string): { dropped: string[] } | Refusal {
-    if (this.currentPerson(identity) === null) return 'not-known'
-    if (
-      identity.sessionHash !== undefined &&
-      this.liveSession(identity.churchId, identity.sessionHash) !== identity.personId
-    ) {
-      return 'not-known'
-    }
+    if (this.currentPerson(identity) === null || this.sessionEnded(identity)) return 'not-known'
     const sql = this.ctx.storage.sql
     return this.ctx.storage.transactionSync(() => {
       // Deleted first, so the token's row gets the newest rowid, which breaks a tie between rows
@@ -987,13 +1001,15 @@ export class ChurchDirectory extends DurableObject<Env> {
    * The people among these who may open a channel right now, each with whether they open it as a
    * member or only by oversight: whom the channel's live frames may reach. Anyone else holding a
    * socket there lost the channel and is still waiting for their eviction. An unknown channel has
-   * no one.
+   * no one. Each also answers which of their given sessions have ended, or are past their lifetime:
+   * a socket opened with one of those is no longer theirs.
    */
   openersOf(
     churchId: string,
     channelId: string,
     personIds: string[],
-  ): Array<{ personId: string; asMember: boolean }> {
+    sessions: Array<{ personId: string; sessionHash: string }> = [],
+  ): ChannelOpener[] {
     const kind = this.kindOf(churchId, channelId)
     if (kind === null) return []
     const memberCount = this.memberCountOf(churchId, channelId)
@@ -1010,7 +1026,11 @@ export class ChurchDirectory extends DurableObject<Env> {
         peopleCount,
       }
       if (!mayOpen(person.role, kind, standing)) return []
-      return [{ personId, asMember: mayOpenAsMember(kind, standing) }]
+      const endedSessions = sessions
+        .filter((session) => session.personId === personId)
+        .map(({ sessionHash }) => sessionHash)
+        .filter((sessionHash) => this.sessionEnded({ ...identity, sessionHash }))
+      return [{ personId, asMember: mayOpenAsMember(kind, standing), endedSessions }]
     })
   }
 
@@ -1239,7 +1259,8 @@ export class ChurchDirectory extends DurableObject<Env> {
 
   /**
    * The open or the closed reports of every channel a caller may open, newest first: the open ones
-   * by when they were filed, and the closed ones by when they were closed.
+   * by when they were filed, and the closed ones by when they were closed. A report of the caller's
+   * own message does not say who filed it.
    */
   private reportsFor(
     identity: Identity,
@@ -1308,8 +1329,12 @@ export class ChurchDirectory extends DurableObject<Env> {
         channelId: row.channel_id,
         channelName: row.channel_name,
         messageId: row.message_id,
-        reporterId: row.reporter_id,
-        reporterName: row.reporter_name ?? row.reporter_id,
+        ...(row.author_id === identity.personId
+          ? HIDDEN_REPORTER
+          : {
+              reporterId: row.reporter_id,
+              reporterName: row.reporter_name ?? row.reporter_id,
+            }),
         reportedAt: row.reported_at,
         authorId: row.author_id,
         authorName: row.author_name ?? row.author_id,
@@ -1350,7 +1375,7 @@ export class ChurchDirectory extends DurableObject<Env> {
 
   /**
    * The read gate without its record: whether a person may open a channel, and whether they see
-   * its deleted messages. The image route asks this, because an image ID is only learned from a
+   * its deleted messages. A session that has ended opens none. The image route asks this, because an image ID is only learned from a
    * history, a socket or the reports list, whose opening `openChannel` has already recorded.
    */
   readAccess(
@@ -1359,7 +1384,7 @@ export class ChurchDirectory extends DurableObject<Env> {
   ): { seesDeleted: boolean; kind: string; overseeing: boolean } | 'denied' {
     const person = this.currentPerson(identity)
     const kind = this.kindOf(identity.churchId, channelId)
-    if (person === null || kind === null) return 'denied'
+    if (person === null || kind === null || this.sessionEnded(identity)) return 'denied'
     const standing = this.standing(identity, channelId, person)
     if (!mayOpen(person.role, kind, standing)) return 'denied'
     return {
@@ -1786,25 +1811,45 @@ export class ChurchDirectory extends DurableObject<Env> {
   /**
    * Connects a church: makes the person an admin and starts their session, in one transaction. The
    * caller has already checked that they are a Planning Center organization administrator whom
-   * Planning Center does not mark as under 13 or a child. A person whose birthdate on file here is
-   * under 13 is refused (`not-eligible`) and nothing changes. A current admin is only signed in
+   * Planning Center does not mark as under 13 or a child, and gives the birthdate it holds for
+   * them, or null. A person who is under 18 by that one or by the one on file here, or who left
+   * Phon under 13 (`forgetUnder13`), is refused (`not-eligible`) and nothing changes. One of 13 to
+   * 17 from before they left does not count against the one Planning Center holds now, since no sync
+   * corrects it. Refused too is one with neither, or with only the one from before they left the
+   * church, unless they become its first admin or are an admin already. A current admin is only signed in
    * (`already-admin`). Anyone else becomes an admin: the church's first (`first-admin`), or one
    * more beside the admins it has (`added`), which answers the person's name and the devices of
    * every admin from before, to alert. No one loses their role. A person the directory does not
    * know yet is added under the name given; one it knows keeps their name.
    */
-  connectChurch(identity: Identity, name: string, tokenHash: string): ChurchConnect {
+  connectChurch(
+    identity: Identity,
+    name: string,
+    heldBirthdate: string | null,
+    tokenHash: string,
+  ): ChurchConnect {
     const sql = this.ctx.storage.sql
     return this.ctx.storage.transactionSync((): ChurchConnect => {
       this.createTables()
       const birthdate = this.birthdateOf(identity)
-      if (birthdate !== null && ageGroup(birthdate) === 'under-13') {
+      const known = this.knows(identity)
+      const outdated = !known && heldBirthdate !== null && ageGroup(birthdate) !== 'under-13'
+      if (
+        this.leftUnder13(identity) ||
+        isUnderAdultAge(heldBirthdate) ||
+        (!outdated && isUnderAdultAge(birthdate))
+      ) {
         return { outcome: 'not-eligible' }
       }
       const admins = this.adminIds(identity.churchId)
       if (admins.includes(identity.personId)) {
         this.insertSession(identity, tokenHash)
         return { outcome: 'already-admin' }
+      }
+      // `clearReturning` deletes the birthdate of a person who left, so theirs counts as none here.
+      const onFile = known ? birthdate : null
+      if (admins.length > 0 && onFile === null && heldBirthdate === null) {
+        return { outcome: 'not-eligible' }
       }
       this.clearReturning(identity.churchId, [identity.personId])
       sql.exec(
@@ -1840,6 +1885,18 @@ export class ChurchDirectory extends DurableObject<Env> {
       .map((row) => row.person_id)
   }
 
+  /** Everyone who left Phon under 13 and whom no sync has found old enough since. */
+  leftUnder13Ids(churchId: string): string[] {
+    if (!this.tableExists('left_under_13')) return []
+    return this.ctx.storage.sql
+      .exec<{ person_id: string }>(
+        'SELECT person_id FROM left_under_13 WHERE church_id = ?',
+        churchId,
+      )
+      .toArray()
+      .map((row) => row.person_id)
+  }
+
   /**
    * The person a session belongs to, or null when there is no such session, it is past its
    * lifetime, or this directory no longer knows the person. A session past its lifetime is deleted.
@@ -1851,8 +1908,16 @@ export class ChurchDirectory extends DurableObject<Env> {
   }
 
   /**
+   * Whether the session an identity was authenticated by has ended since, or is past its lifetime.
+   * Never for an identity with none, such as a test identity.
+   */
+  private sessionEnded({ churchId, personId, sessionHash }: Identity): boolean {
+    return sessionHash !== undefined && this.liveSession(churchId, sessionHash) !== personId
+  }
+
+  /**
    * The person of a session within its lifetime, whether or not the directory still knows them,
-   * or null. A session past its lifetime is deleted on the way, and a directory without tables
+   * or null. A session past its lifetime is deleted on the way, its sockets left to be closed, and a directory without tables
    * writes nothing.
    */
   private liveSession(churchId: string, tokenHash: string): string | null {
@@ -1870,6 +1935,7 @@ export class ChurchDirectory extends DurableObject<Env> {
       this.ctx.storage.transactionSync(() => {
         sql.exec('DELETE FROM sessions WHERE church_id = ? AND token_hash = ?', churchId, tokenHash)
         this.deleteDevicesWithoutSession(churchId, [row.person_id])
+        this.recordEndedSessions(churchId, [row.person_id])
       })
       return null
     }
@@ -1902,12 +1968,12 @@ export class ChurchDirectory extends DurableObject<Env> {
 
   /**
    * Ends every session of a current person of the caller's church, as an admin, and deletes every
-   * device of theirs, so no phone of theirs reads or alerts until they sign in again. Answers the
-   * channels the person may open, as a member or by oversight, whose sockets the caller closes
-   * next. It works on any current person, another admin and the caller included, and a person
+   * device of theirs, so no phone of theirs reads or alerts until they sign in again. Their sockets
+   * on every channel they may open, as a member or by oversight, are recorded as pending evictions
+   * in the same transaction, for the caller to close next. It works on any current person, another admin and the caller included, and a person
    * with no session answers the same.
    */
-  endPersonSessions(identity: Identity, personId: string): { channelIds: string[] } | Refusal {
+  endPersonSessions(identity: Identity, personId: string): 'ended' | Refusal {
     const caller = this.currentPerson(identity)
     if (caller === null) return 'not-known'
     if (!mayEndSessions(caller.role)) return 'forbidden'
@@ -1924,18 +1990,38 @@ export class ChurchDirectory extends DurableObject<Env> {
         identity.churchId,
         personId,
       )
-      const channelIds: string[] = []
-      for (const pair of this.openable(identity.churchId).keys()) {
-        const [channelId, holder] = pair.split('\n') as [string, string]
-        if (holder === personId) channelIds.push(channelId)
-      }
-      return { channelIds: channelIds.sort() }
+      this.recordEndedSessions(identity.churchId, [personId])
+      return 'ended'
     })
   }
 
   /**
-   * Deletes the church's sessions past their lifetime. The roster sync runs it on every tick, so
-   * a session never presented again leaves nothing behind. Writes nothing, and creates no table,
+   * Records the sockets of these people on every channel they may open as pending evictions, once
+   * sessions of theirs have ended. A socket they opened with a session that is still live stays.
+   */
+  private recordEndedSessions(churchId: string, personIds: string[]): void {
+    if (personIds.length === 0) return
+    const sql = this.ctx.storage.sql
+    sql.exec(PENDING_SESSION_EVICTIONS_TABLE)
+    const ended = new Set(personIds)
+    for (const pair of this.openable(churchId).keys()) {
+      const [channelId, personId] = pair.split('\n') as [string, string]
+      if (!ended.has(personId)) continue
+      this.evictionMarks.delete(pair)
+      sql.exec(
+        `INSERT OR IGNORE INTO pending_session_evictions (church_id, channel_id, person_id)
+         VALUES (?, ?, ?)`,
+        churchId,
+        channelId,
+        personId,
+      )
+    }
+  }
+
+  /**
+   * Deletes the church's sessions past their lifetime, and records their sockets as pending
+   * evictions. The roster sync runs it on every tick, so a session never presented again leaves
+   * nothing behind. Writes nothing, and creates no table,
    * in a directory without them.
    */
   pruneSessions(churchId: string): void {
@@ -1954,7 +2040,18 @@ export class ChurchDirectory extends DurableObject<Env> {
         .map((expiredRow) => expiredRow.person_id)
       sql.exec('DELETE FROM sessions WHERE church_id = ? AND created_at <= ?', churchId, cutoff)
       this.deleteDevicesWithoutSession(churchId, expired)
+      this.recordEndedSessions(churchId, expired)
     })
+  }
+
+  /**
+   * Deletes every birthdate under 13 still on file for someone who left (`forgetUnder13`). The
+   * roster sync runs it on every tick, so one is deleted while Planning Center gives no answer too.
+   * Writes nothing, and creates no table, in a directory without them.
+   */
+  pruneUnder13Birthdates(churchId: string): void {
+    if (!this.tablesExist()) return
+    this.ctx.storage.transactionSync(() => this.forgetUnder13(churchId))
   }
 
   /**
@@ -1980,6 +2077,9 @@ export class ChurchDirectory extends DurableObject<Env> {
       // A socket still waiting for its eviction from before they left was opened on a session
       // this ends, so it closes even on a channel they open again.
       sql.exec(PENDING_SESSION_EVICTIONS_TABLE)
+      for (const pair of this.evictionMarks.keys()) {
+        if (pair.endsWith(`\n${personId}`)) this.evictionMarks.delete(pair)
+      }
       for (const table of ['pending_evictions', 'pending_oversight_evictions']) {
         if (!this.tableExists(table)) continue
         sql.exec(
@@ -2128,7 +2228,10 @@ export class ChurchDirectory extends DurableObject<Env> {
    * role. Every admin and chat admin counts as serving whether or not they are on a team or in a
    * Group (`countsAsServing`); the birthdate and photo of each roster person, and of each role
    * holder whose People profile the sync read (`roleHolders`), made exactly the roster's, any birthdate on file before 1900-01-01 cleared
-   * with that person's photo, and a dropped person's photo deleted; the Group types Planning Center
+   * with that person's photo, and a dropped person's photo and birthdate deleted; a birthdate under
+   * 13 of anyone who left deleted, with only that kept (`forgetUnder13`), and that dropped for
+   * everyone the roster carries and everyone in `noLongerUnder13`; an admin or chat admin whose
+   * birthdate on file is under 18 made a member, even the church's only admin; the Group types Planning Center
    * listed (when they were read); the synced channels created or renamed; and the memberships of
    * every synced channel made exactly the roster's.
    * A roster with no one on any team is held back for the people the last sync found on one
@@ -2174,6 +2277,15 @@ export class ChurchDirectory extends DurableObject<Env> {
       }
       for (const personId of roster.dropped) {
         sql.exec('DELETE FROM avatars WHERE church_id = ? AND person_id = ?', churchId, personId)
+      }
+      // Whoever the roster carries is 13 or older, or has no birthdate, by what it just read.
+      const carried = roster.people.map((person) => person.personId)
+      for (const personId of [...carried, ...(roster.noLongerUnder13 ?? [])]) {
+        sql.exec(
+          'DELETE FROM left_under_13 WHERE church_id = ? AND person_id = ?',
+          churchId,
+          personId,
+        )
       }
       // A birthdate before the earliest there is, stored by an earlier sync, is none on file: this
       // clears it for a person the roster does not carry too, such as an admin on no team, and
@@ -2223,6 +2335,28 @@ export class ChurchDirectory extends DurableObject<Env> {
         sql.exec(
           "UPDATE people SET left_at = ?, role = 'member' WHERE church_id = ? AND person_id = ?",
           now,
+          churchId,
+          person_id,
+        )
+      }
+      this.forgetUnder13(churchId)
+      // The birthdate on file for someone dropped can be an older one that made them 13 or more.
+      for (const personId of roster.dropped) {
+        sql.exec('DELETE FROM birthdates WHERE church_id = ? AND person_id = ?', churchId, personId)
+      }
+
+      // By the birthdate on file, so also for one whose profile this sync could not read.
+      for (const { person_id, birthdate } of sql
+        .exec<{ person_id: string; birthdate: string }>(
+          `SELECT p.person_id, b.birthdate FROM people p
+           JOIN birthdates b ON b.church_id = p.church_id AND b.person_id = p.person_id
+           WHERE p.church_id = ? AND p.left_at IS NULL AND p.role != 'member'`,
+          churchId,
+        )
+        .toArray()) {
+        if (!isUnderAdultAge(birthdate)) continue
+        sql.exec(
+          "UPDATE people SET role = 'member' WHERE church_id = ? AND person_id = ?",
           churchId,
           person_id,
         )
@@ -2347,7 +2481,8 @@ export class ChurchDirectory extends DurableObject<Env> {
    * The roster with every birthdate stored since the sync began to read (`birthdatesAsOf`) in place
    * of the older one it read. Someone with a newer birthdate who has left since is dropped, as the
    * age rule drops anyone, with their memberships and the teams they lead: whether they left
-   * decides it, not the birthdate on file. Anyone else keeps the birthdate on file, and the
+   * decides it, not the birthdate on file. An older profile does not clear the record that they
+   * left under 13 either (`noLongerUnder13`). Anyone else keeps the birthdate on file, and the
    * roster's photo only when that birthdate makes them an adult. Someone the roster already drops
    * stays dropped. The next sync reads after these writes, so it applies as it is.
    */
@@ -2384,6 +2519,7 @@ export class ChurchDirectory extends DurableObject<Env> {
       people: roster.people.filter(stays).map(current),
       dropped: [...roster.dropped, ...left],
       roleHolders: (roster.roleHolders ?? []).filter(stays).map(current),
+      noLongerUnder13: (roster.noLongerUnder13 ?? []).filter((personId) => !left.has(personId)),
       memberships: roster.memberships.filter(stays),
       leaders: roster.leaders.filter(stays),
     }
@@ -2498,13 +2634,11 @@ export class ChurchDirectory extends DurableObject<Env> {
   /**
    * Every person and channel whose live sockets are still to be closed. A pair the person may open
    * again as a member, because a later sync gave the channel back, is dropped instead, unless the
-   * person left the church in between: their sessions ended when they returned, so the socket
-   * still closes. Oversight alone never drops one, so an admin taken out of a channel still has the
+   * person left the church in between, or their sessions ended: the socket of an ended session still
+   * closes, and only that one (`endedOnly`). Oversight alone never drops one, so an admin taken out of a channel still has the
    * socket closed.
    */
-  pendingEvictions(
-    churchId: string,
-  ): Array<{ personId: string; channelId: string; takeMentions: boolean }> {
+  pendingEvictions(churchId: string): PendingEviction[] {
     if (!this.tablesExist()) return []
     const sql = this.ctx.storage.sql
     const openable = this.openable(churchId)
@@ -2513,8 +2647,15 @@ export class ChurchDirectory extends DurableObject<Env> {
       ['pending_session_evictions', 1],
     ].filter(([table]) => this.tableExists(String(table)))
     const rows = sql
-      .exec<{ channel_id: string; person_id: string; take_mentions: number; ended: number }>(
-        `SELECT channel_id, person_id, MAX(take_mentions) AS take_mentions, MAX(ended) AS ended
+      .exec<{
+        channel_id: string
+        person_id: string
+        take_mentions: number
+        ended: number
+        lost: number
+      }>(
+        `SELECT channel_id, person_id, MAX(take_mentions) AS take_mentions, MAX(ended) AS ended,
+                MAX(1 - ended) AS lost
          FROM (SELECT channel_id, person_id, 1 AS take_mentions, 0 AS ended FROM pending_evictions
                WHERE church_id = ?
                ${others
@@ -2529,16 +2670,25 @@ export class ChurchDirectory extends DurableObject<Env> {
         ...others.map(() => churchId),
       )
       .toArray()
-    const pending: Array<{ personId: string; channelId: string; takeMentions: boolean }> = []
+    const pending: PendingEviction[] = []
     for (const row of rows) {
       const eviction = { personId: row.person_id, channelId: row.channel_id }
-      const member = openable.get(`${row.channel_id}\n${row.person_id}`) === 'member'
+      const pair = `${row.channel_id}\n${row.person_id}`
+      const access = openable.get(pair)
+      const member = access === 'member'
       if (member && row.ended === 0) {
         this.evicted(churchId, eviction)
       } else {
         // A socket whose session ended closes even on a channel its person opens again, and then
         // takes none of the unread mentions they have there now.
-        pending.push({ ...eviction, takeMentions: row.take_mentions === 1 && !member })
+        const mark = this.evictionMarks.get(pair) ?? crypto.randomUUID()
+        this.evictionMarks.set(pair, mark)
+        pending.push({
+          ...eviction,
+          mark,
+          takeMentions: row.take_mentions === 1 && !member,
+          endedOnly: member || (access === 'oversight' && row.lost === 0),
+        })
       }
     }
     return pending
@@ -2547,15 +2697,20 @@ export class ChurchDirectory extends DurableObject<Env> {
   /**
    * Clears a pending eviction once the person's sockets on the channel are closed, and takes the
    * unread mentions they had there out of their total in the same transaction. Only a pending
-   * eviction still on file takes them, so a retried one takes nothing twice. An oversight-only
-   * eviction (`takeMentions: false`) clears only its own row, leaving a lost membership for the next
-   * tick to take with its mentions.
+   * eviction still on file takes them, so a retried one takes nothing twice. One that
+   * takes no mentions (`takeMentions: false`), for lost oversight or an ended session, leaves a
+   * lost membership for the next tick to take with its mentions. One whose `mark` no longer matches clears and takes nothing:
+   * another eviction of the pair was recorded while its sockets were being closed, and the close may
+   * have missed the sockets that one is for, so all of it is left for the next tick.
    */
   evicted(
     churchId: string,
-    eviction: { personId: string; channelId: string; takeMentions?: boolean },
+    eviction: { personId: string; channelId: string; takeMentions?: boolean; mark?: string },
     mentions = 0,
   ): void {
+    const pair = `${eviction.channelId}\n${eviction.personId}`
+    if (eviction.mark !== undefined && eviction.mark !== this.evictionMarks.get(pair)) return
+    this.evictionMarks.delete(pair)
     const sql = this.ctx.storage.sql
     this.ctx.storage.transactionSync(() => {
       const cleared =
@@ -2684,6 +2839,7 @@ export class ChurchDirectory extends DurableObject<Env> {
     personId: string,
     lost: 'member' | 'oversight',
   ): void {
+    this.evictionMarks.delete(`${channelId}\n${personId}`)
     const sql = this.ctx.storage.sql
     if (lost === 'member') {
       sql.exec(
@@ -2992,6 +3148,46 @@ export class ChurchDirectory extends DurableObject<Env> {
           channelId,
         )
         .toArray()[0]?.people_count ?? 0
+    )
+  }
+
+  /**
+   * Deletes the birthdate of everyone who left Phon under 13. What stays is only that it was under
+   * 13, so connecting the church does not bring them back (`leftUnder13`), until a sync finds them
+   * on the roster again, or finds them old enough by their People profile (`noLongerUnder13`).
+   */
+  private forgetUnder13(churchId: string): void {
+    const sql = this.ctx.storage.sql
+    sql.exec(LEFT_UNDER_13_TABLE)
+    const left = sql
+      .exec<{ person_id: string; birthdate: string }>(
+        `SELECT b.person_id, b.birthdate FROM birthdates b
+         JOIN people p ON p.church_id = b.church_id AND p.person_id = b.person_id
+         WHERE b.church_id = ? AND p.left_at IS NOT NULL`,
+        churchId,
+      )
+      .toArray()
+    for (const { person_id, birthdate } of left) {
+      if (ageGroup(birthdate) !== 'under-13') continue
+      sql.exec(
+        'INSERT OR IGNORE INTO left_under_13 (church_id, person_id) VALUES (?, ?)',
+        churchId,
+        person_id,
+      )
+      sql.exec('DELETE FROM birthdates WHERE church_id = ? AND person_id = ?', churchId, person_id)
+    }
+  }
+
+  /** Whether a person left Phon under 13 and no sync has found them old enough since. */
+  private leftUnder13(identity: Identity): boolean {
+    return (
+      this.ctx.storage.sql
+        .exec(
+          'SELECT 1 FROM left_under_13 WHERE church_id = ? AND person_id = ?',
+          identity.churchId,
+          identity.personId,
+        )
+        .toArray().length > 0
     )
   }
 
@@ -3424,6 +3620,7 @@ export class ChurchDirectory extends DurableObject<Env> {
         connected_at TEXT NOT NULL
       );
       ${MENTION_TOTALS_TABLE}
+      ${LEFT_UNDER_13_TABLE}
       ${PENDING_OVERSIGHT_EVICTIONS_TABLE}
       ${BIRTHDATE_WRITES_TABLE}
     `)
@@ -3431,9 +3628,9 @@ export class ChurchDirectory extends DurableObject<Env> {
 }
 
 /**
- * A person's sockets on a channel from before they left the church, kept until they are closed:
- * their sessions ended when they returned, so the sockets close even on a channel they open again.
- * Created by the return that fills it.
+ * A person's sockets on a channel opened with a session that has ended, kept until they are closed:
+ * an admin ended it, it ran out, or the person left the church and returned. They close even on a
+ * channel the person may open, and a socket of a later sign-in stays. Created when first filled.
  */
 const PENDING_SESSION_EVICTIONS_TABLE = `
   CREATE TABLE IF NOT EXISTS pending_session_evictions (
@@ -3450,6 +3647,17 @@ const PENDING_OVERSIGHT_EVICTIONS_TABLE = `
     channel_id TEXT NOT NULL,
     person_id TEXT NOT NULL,
     PRIMARY KEY (church_id, channel_id, person_id)
+  );`
+
+/**
+ * Who left Phon under 13, without their birthdate. Created by every write to it as well as by
+ * `createTables`, so a directory made before it existed gets it on the first one.
+ */
+const LEFT_UNDER_13_TABLE = `
+  CREATE TABLE IF NOT EXISTS left_under_13 (
+    church_id TEXT NOT NULL,
+    person_id TEXT NOT NULL,
+    PRIMARY KEY (church_id, person_id)
   );`
 
 /**
@@ -3733,12 +3941,42 @@ export interface FiledReport {
 }
 
 /**
+ * Who a report says filed it, to the moderator whose own message it is about. The app shows the
+ * name after "Reported by".
+ */
+const HIDDEN_REPORTER = { reporterId: '', reporterName: 'a member' }
+
+/**
  * The open reports a moderator may see, as `openReports` answers them, without the reported
  * messages, which live in their channels.
  */
 export interface OpenReports {
   seesDeleted: boolean
   reports: Array<Omit<Report, 'message'> & { messageId: string }>
+}
+
+/** A person who may open a channel, as `openersOf` answers them. */
+export interface ChannelOpener {
+  personId: string
+  /** Whether they open it as a member, rather than only by oversight. */
+  asMember: boolean
+  /** Which of the sessions asked about have ended, or are past their lifetime. */
+  endedSessions: string[]
+}
+
+/** A person's sockets on a channel that are still to be closed, as `pendingEvictions` answers. */
+export interface PendingEviction {
+  personId: string
+  channelId: string
+  /** Whether their unread mentions there leave their total with the close. */
+  takeMentions: boolean
+  /**
+   * Whether they may open the channel, so that only the sockets of their ended sessions close, and
+   * not the one a new sign-in opened.
+   */
+  endedOnly: boolean
+  /** Handed back to `evicted`, which clears nothing recorded after this answer. */
+  mark: string
 }
 
 /**
@@ -3793,6 +4031,12 @@ export interface SyncedRoster {
    * gave no answer is not here and keeps what is on file. None when absent.
    */
   roleHolders?: Array<{ personId: string; birthdate: string | null; avatar: string | null }>
+  /**
+   * Those of `leftUnder13Ids` the roster does not list whose People profile is active, holds a
+   * birthdate that makes them 13 or older, and does not mark them a child. Connecting the church no
+   * longer refuses them for having left under 13. None of them is current by it. None when absent.
+   */
+  noLongerUnder13?: string[]
   /**
    * Every Group type Planning Center listed, whether or not its sync is on, or null when this sync
    * could not read them, which keeps the list the last sync saw.

@@ -674,6 +674,7 @@ describe('connecting a church that already has an admin', () => {
       personId: 'eve',
       administrator: true,
       claims: { name: 'Eve Lindqvist' },
+      birthdate: birthdateFor(30),
     })
 
     expect(eve.session.status).toBe(200)
@@ -814,51 +815,287 @@ describe('connecting a church and the age rule', () => {
     expect(await roleOf(planningCenter, organizationId, 'dot')).toBe(403)
   })
 
-  it('adds a 15-year-old administrator as an admin who still cannot read a private channel', async () => {
+  it('refuses a person the age rule took out while a sync was running, which had read them before', async () => {
     const planningCenter = fakePlanningCenter()
     const organizationId = newOrganizationId()
     const churchId = pcoChurchId(organizationId)
-    await seedChurch({
-      churchId,
-      people: [
-        { personId: 'ana', name: 'Ana Ortiz', role: 'admin' },
-        { personId: 'ben', name: 'Ben Okafor' },
-        { personId: 'cy', name: 'Cy Park' },
-        { personId: 'tia', name: 'Tia Brandt', birthdate: birthdateFor(15) },
-      ],
-      channels: [
-        { channelId: 'staff', name: 'Staff', kind: 'private', members: ['ana', 'ben', 'cy'] },
-      ],
+    const dot = { id: 'dot', name: 'Dot Mensah', birthdate: null }
+    const services = fakeServices(planningCenter, {
+      syncPersonId: 'sync',
+      teams: [{ id: '21', name: 'Welcome', members: [dot], leaders: [] }],
     })
-    fakeExpoPush()
+    fakePeople(planningCenter, {
+      syncPersonId: 'sync',
+      personIds: ['dot'],
+      onBirthdate: (personId, birthdate) => services.setBirthdate(personId, birthdate),
+    })
+    await connectSyncAccount(planningCenter, {
+      organizationId,
+      personId: 'sync',
+      administrator: true,
+    })
+    await runScheduled()
+
+    // The sync has read Services, with dot on a team, once it asks for the Group types.
+    const held = network.holdNextPath('GET', `${PLANNING_CENTER}/groups/v2/group_types`)
+    const sync = runScheduled()
+    await held.reached
+    try {
+      expect((await enterBirthdate(churchId, 'dot', birthdateFor(11))).status).toBe(200)
+    } finally {
+      held.release()
+      await sync
+    }
 
     const run = await connectChurch(planningCenter, {
       organizationId,
-      personId: 'tia',
+      personId: 'dot',
       administrator: true,
-      birthdate: birthdateFor(15),
+      birthdate: birthdateFor(30),
+    })
+    expect(run.session.status).toBe(403)
+    expect(await roleOf(planningCenter, organizationId, 'dot')).toBe(403)
+  })
+
+  it('takes back a person the age rule took out once a sync finds them on the roster with a corrected birthdate', async () => {
+    const planningCenter = fakePlanningCenter()
+    const organizationId = newOrganizationId()
+    const churchId = pcoChurchId(organizationId)
+    const dot = { id: 'dot', name: 'Dot Mensah', birthdate: birthdateFor(30) }
+    const services = fakeServices(planningCenter, {
+      syncPersonId: 'sync',
+      teams: [{ id: '21', name: 'Welcome', members: [dot], leaders: [] }],
+    })
+    await connectSyncAccount(planningCenter, {
+      organizationId,
+      personId: 'sync',
+      administrator: true,
+    })
+    await runScheduled()
+    await env.CHURCH_DIRECTORY.getByName(churchId).recordBirthdate(
+      churchId,
+      'dot',
+      birthdateFor(11),
+    )
+    expect(await roleOf(planningCenter, organizationId, 'dot')).toBe(403)
+
+    services.setBirthdate('dot', birthdateFor(30))
+    await runScheduled()
+    const run = await connectChurch(planningCenter, {
+      organizationId,
+      personId: 'dot',
+      administrator: true,
+      birthdate: birthdateFor(30),
     })
 
     expect(run.session.status).toBe(200)
-    const token = (JSON.parse(run.sessionBody) as SignInSession).token
-    expect(await meWith(token)).toMatchObject({ role: 'admin' })
-    expect((await asSession(token, '/channels/staff/messages')).status).toBe(404)
+    expect(await roleOf(planningCenter, organizationId, 'dot')).toBe('admin')
   })
 
   it.each([
+    ['an adult by', 'active', { birthdate: birthdateFor(40), child: false }, 200],
+    ['still under 13 by', 'active', { birthdate: birthdateFor(12), child: false }, 403],
+    ['marked a child by', 'active', { birthdate: birthdateFor(40), child: true }, 403],
+    ['of no birthdate in', 'active', { birthdate: null, child: false }, 403],
+    ['no longer active in', 'inactive', { birthdate: birthdateFor(40), child: false }, 403],
+  ] as const)(
+    'answers an administrator on no team whom the age rule took out, %s the People profile a sync reads',
+    async (_who, status, profile, expected) => {
+      const planningCenter = fakePlanningCenter()
+      const organizationId = newOrganizationId()
+      const churchId = pcoChurchId(organizationId)
+      fakeServices(planningCenter, {
+        syncPersonId: 'sync',
+        teams: [
+          {
+            id: '21',
+            name: 'Welcome',
+            members: [{ id: 'ana', name: 'Ana Ortiz', birthdate: birthdateFor(30) }],
+            leaders: [],
+          },
+        ],
+      })
+      await connectSyncAccount(planningCenter, {
+        organizationId,
+        personId: 'sync',
+        administrator: true,
+      })
+      const connectAsDot = (birthdate: string | null) =>
+        connectChurch(planningCenter, {
+          organizationId,
+          personId: 'dot',
+          administrator: true,
+          birthdate,
+        })
+      expect((await connectAsDot(null)).session.status).toBe(200)
+      // Planning Center holds a wrong birthdate for dot, which their own entry finds.
+      fakePeople(planningCenter, {
+        syncPersonId: 'sync',
+        personIds: ['dot'],
+        held: { dot: birthdateFor(10) },
+      })
+      expect((await enterBirthdate(churchId, 'dot', birthdateFor(40))).status).toBe(409)
+
+      planningCenter.holdProfile('dot', status, profile)
+      await runScheduled()
+
+      // The sync lets no one back in by itself, only by connecting the church.
+      expect(await roleOf(planningCenter, organizationId, 'dot')).toBe(403)
+      expect((await connectAsDot(birthdateFor(40))).session.status).toBe(expected)
+    },
+  )
+
+  it.each([
+    ['holds a birthdate under 18 for', birthdateFor(15), undefined],
+    ['holds an adult birthdate for, while Phon has one under 18', birthdateFor(30), 'on file'],
+    ['holds no birthdate for, nor does Phon', null, undefined],
+  ])(
+    'refuses to add a person Planning Center People %s, and changes nothing',
+    async (_who, birthdate, onFile) => {
+      const expo = fakeExpoPush()
+      const { planningCenter, organizationId } = await churchWithAdmin()
+      await seedChurch({
+        churchId: pcoChurchId(organizationId),
+        people: [
+          {
+            personId: 'tia',
+            name: 'Tia Brandt',
+            birthdate: onFile === undefined ? null : birthdateFor(15),
+          },
+        ],
+        channels: [],
+      })
+
+      const run = await connectChurch(planningCenter, {
+        organizationId,
+        personId: 'tia',
+        administrator: true,
+        birthdate,
+      })
+
+      expect(run.session.status).toBe(403)
+      expect(JSON.parse(run.sessionBody)).toEqual({ problem: 'not-eligible' })
+      expect(await roleOf(planningCenter, organizationId, 'tia')).toBe('member')
+      expect(expo.pushes()).toEqual([])
+    },
+  )
+
+  it('makes a person of no birthdate the first admin of a church, and refuses one of 17', async () => {
+    const planningCenter = fakePlanningCenter()
+    const organizationId = newOrganizationId()
+
+    const young = await connectChurch(planningCenter, {
+      organizationId,
+      personId: 'tia',
+      administrator: true,
+      birthdate: birthdateFor(17),
+    })
+    const first = await connectChurch(planningCenter, {
+      organizationId,
+      personId: 'ana',
+      administrator: true,
+      birthdate: null,
+    })
+
+    expect(young.session.status).toBe(403)
+    expect(JSON.parse(young.sessionBody)).toEqual({ problem: 'not-eligible' })
+    expect(first.session.status).toBe(200)
+    const { token } = JSON.parse(first.sessionBody) as SignInSession
+    expect(await meWith(token)).toMatchObject({ role: 'admin' })
+  })
+
+  it('refuses an administrator who comes back with no birthdate beside an admin, whatever was on file before they left', async () => {
+    const planningCenter = fakePlanningCenter()
+    const organizationId = newOrganizationId()
+    const churchId = pcoChurchId(organizationId)
+    const birthdate = birthdateFor(30)
+    const ivy = { organizationId, personId: 'ivy', administrator: true, birthdate }
+    fakeServices(planningCenter, {
+      syncPersonId: 'sync',
+      teams: [
+        {
+          id: '11',
+          name: 'Worship',
+          members: [
+            { id: 'ana', name: 'Ana Ortiz', birthdate },
+            { id: 'bo', name: 'Bo Kim', birthdate },
+          ],
+          leaders: [],
+        },
+      ],
+    })
+    await connectSyncAccount(planningCenter, {
+      organizationId,
+      personId: 'sync',
+      administrator: true,
+    })
+    await connectChurch(planningCenter, { ...ivy, personId: 'ana' })
+    await connectChurch(planningCenter, ivy)
+    planningCenter.holdProfile('ivy', 'active', { birthdate })
+    await runScheduled()
+    expect((await readBirthdate(churchId, 'ivy')).birthdate).toBe(birthdate)
+    planningCenter.holdProfile('ivy', 'inactive', { birthdate })
+    await runScheduled()
+
+    planningCenter.holdProfile('ivy', 'active', { birthdate: null })
+    const back = await connectChurch(planningCenter, { ...ivy, birthdate: null })
+
+    expect(back.session.status).toBe(403)
+    expect(JSON.parse(back.sessionBody)).toEqual({ problem: 'not-eligible' })
+  })
+
+  it.each([
+    { now: 'an adult birthdate', held: birthdateFor(40), beside: false, status: 200 },
+    { now: 'an adult birthdate', held: birthdateFor(40), beside: true, status: 200 },
+    { now: 'one under 18', held: birthdateFor(17), beside: false, status: 403 },
+    { now: 'none', held: null, beside: false, status: 403 },
+  ])(
+    'answers $status to an administrator who left with a birthdate of 15 on file, once Planning Center holds $now (beside an admin: $beside)',
+    async ({ held, beside, status }) => {
+      const planningCenter = fakePlanningCenter()
+      const organizationId = newOrganizationId()
+      const churchId = pcoChurchId(organizationId)
+      const ana = { id: 'ana', name: 'Ana Ortiz', birthdate: birthdateFor(30) }
+      fakeServices(planningCenter, {
+        syncPersonId: 'sync',
+        teams: [{ id: '21', name: 'Welcome', members: [ana], leaders: [] }],
+      })
+      await connectSyncAccount(planningCenter, {
+        organizationId,
+        personId: 'sync',
+        administrator: true,
+      })
+      const connect = (personId: string, birthdate: string | null) =>
+        connectChurch(planningCenter, { organizationId, personId, administrator: true, birthdate })
+      if (beside) expect((await connect('ana', birthdateFor(30))).session.status).toBe(200)
+      expect((await connect('dot', birthdateFor(40))).session.status).toBe(200)
+      // A wrong birthdate in Planning Center makes dot a member on one sync, and the next one takes
+      // out a member on no team.
+      planningCenter.holdProfile('dot', 'active', { birthdate: birthdateFor(15) })
+      await runScheduled()
+      expect((await readBirthdate(churchId, 'dot')).birthdate).toBe(birthdateFor(15))
+      await runScheduled()
+      expect(await roleOf(planningCenter, organizationId, 'dot')).toBe(403)
+
+      planningCenter.holdProfile('dot', 'active', { birthdate: held })
+      await runScheduled()
+
+      expect((await connect('dot', held)).session.status).toBe(status)
+    },
+  )
+
+  it.each([
     {
-      returning: 'at 15, once People no longer marks them a child',
+      returning: 'with no birthdate, once People no longer marks them a child',
       left: { status: 'active', child: true },
-      birthdate: birthdateFor(15),
     },
     {
       returning: 'with no birthdate, once their People profile is active again',
       left: { status: 'inactive', child: false },
-      birthdate: null,
     },
   ] as const)(
     'gives an admin who comes back $returning neither the birthdate nor the photo from before they left',
-    async ({ left, birthdate }) => {
+    async ({ left }) => {
       const planningCenter = fakePlanningCenter()
       const organizationId = newOrganizationId()
       const churchId = pcoChurchId(organizationId)
@@ -893,8 +1130,8 @@ describe('connecting a church and the age rule', () => {
       await runScheduled()
       expect((await asSession(before, '/me')).status).toBe(401)
 
-      planningCenter.holdProfile('ivy', 'active', { birthdate, avatar })
-      const back = await connectChurch(planningCenter, { ...ivy, birthdate })
+      planningCenter.holdProfile('ivy', 'active', { birthdate: null, avatar })
+      const back = await connectChurch(planningCenter, { ...ivy, birthdate: null })
 
       expect(back.session.status).toBe(200)
       const token = (JSON.parse(back.sessionBody) as SignInSession).token

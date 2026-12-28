@@ -169,7 +169,8 @@ async function session(request: Request, url: URL, env: Env): Promise<Response> 
  * and becomes an admin of their church, its first or one more beside the admins it has, and gets a
  * session. Every admin from before is alerted by name. No one loses their role. A current admin is
  * only signed in, and no one is alerted. The administrator check runs before anything changes:
- * anyone else is refused and granted nothing, and so is anyone the age rule keeps out of Phon. The
+ * anyone else is refused and granted nothing, and so is anyone the age rule keeps out of Phon or
+ * bars from the admin role. The
  * Planning Center tokens are dropped here, once the administrator check has read with the access
  * token. A failed alert keeps the new admin, and is logged without who anyone is.
  */
@@ -199,6 +200,7 @@ async function connectChurch(
   const connected = await env.CHURCH_DIRECTORY.getByName(churchId).connectChurch(
     { churchId, personId: person.personId },
     person.name ?? person.personId,
+    administrator.birthdate,
     tokenHash,
   )
   if (connected.outcome === 'not-eligible') return refuseConnect('not-eligible', 403)

@@ -151,6 +151,32 @@ describe('an admin assigning roles', () => {
     expect(await readMe(churchId, 'cy')).toMatchObject({ role: 'member' })
   })
 
+  it.each([
+    ['17 years old', birthdateFor(17)],
+    ['of no birthdate on file', null],
+  ])('refuses to make a person %s a chat admin or an admin', async (_age, birthdate) => {
+    const { churchId } = await seedChurch({ people: [ana, { ...cy, birthdate }], channels: [] })
+
+    for (const role of ['chat-admin', 'admin'] as const) {
+      expect((await setRole(churchId, 'ana', 'cy', role)).status, role).toBe(400)
+    }
+
+    expect(await readMe(churchId, 'cy')).toMatchObject({ role: 'member' })
+  })
+
+  it('lets a chat admin of no birthdate on file keep that role or step down, and never step up', async () => {
+    const { churchId } = await seedChurch({
+      people: [ana, { ...ben, birthdate: null }],
+      channels: [],
+    })
+
+    expect((await setRole(churchId, 'ana', 'ben', 'chat-admin')).status).toBe(204)
+    expect((await setRole(churchId, 'ana', 'ben', 'admin')).status).toBe(400)
+    expect(await readMe(churchId, 'ben')).toMatchObject({ role: 'chat-admin' })
+    expect((await setRole(churchId, 'ana', 'ben', 'member')).status).toBe(204)
+    expect(await readMe(churchId, 'ben')).toMatchObject({ role: 'member' })
+  })
+
   it("refuses to demote the church's last admin, so a church always keeps one", async () => {
     const { churchId } = await seedChurch({ people: [ana, ben], channels: [] })
 

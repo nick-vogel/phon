@@ -13,6 +13,7 @@ import {
   postMessage,
   readBirthdate,
   readBirthdateRequests,
+  readMe,
   readPeopleWithoutBirthdate,
   registerDevice,
   seedChurch,
@@ -257,6 +258,57 @@ describe('a birthdate a person enters that makes them 13 to 17', () => {
   })
 })
 
+describe('a birthdate a person enters that makes them 13 to 17 while they hold a role', () => {
+  it('makes them a member at once, live socket included', async () => {
+    const { services, churchId } = await syncedChurch()
+    await seedChurch({
+      churchId,
+      people: [{ personId: 'ned', name: 'Ned Achebe', role: 'chat-admin', birthdate: null }],
+      channels: [],
+    })
+    // On no team, only the role opens announcements to them.
+    services.removeMember('31', 'ned')
+    await runScheduled()
+    const socket = await openSocket(churchId, 'ned', 'announcements')
+
+    expect((await enterBirthdate(churchId, 'ned', birthdateFor(16))).status).toBe(200)
+
+    expect(await socket.closed()).toEqual({ code: 4403, reason: 'No longer a member' })
+    expect(await readMe(churchId, 'ned')).toMatchObject({ role: 'member' })
+  })
+
+  it('closes every channel it takes away, when an 18 or older one was stored while it was checked', async () => {
+    const { churchId } = await syncedChurch()
+    await seedChurch({
+      churchId,
+      people: [],
+      channels: [
+        { channelId: 'trio', name: 'Trio', kind: 'private', members: ['ned', 'pia', 'lou'] },
+      ],
+    })
+    const sockets: Awaited<ReturnType<typeof openSocket>>[] = []
+    network.stubPath('GET', `${PLANNING_CENTER}/people/v2/people/ned`, async () => {
+      // An admin approves Ned's earlier entry, and the channels only adults open are opened.
+      const directory = env.CHURCH_DIRECTORY.getByName(churchId)
+      await directory.recordBirthdate(churchId, 'ned', birthdateFor(30))
+      sockets.push(
+        await openSocket(churchId, 'ned', 'general'),
+        await openSocket(churchId, 'ned', 'trio'),
+        await openSocket(churchId, 'pia', 'trio'),
+      )
+      const attributes = { birthdate: birthdateFor(15), status: 'active', inactivated_at: null }
+      return Response.json({ data: { type: 'Person', id: 'ned', attributes } })
+    })
+
+    expect((await enterBirthdate(churchId, 'ned', birthdateFor(15))).status).toBe(409)
+
+    expect(sockets).toHaveLength(3)
+    expect(await Promise.all(sockets.map((socket) => socket.closed()))).toEqual(
+      sockets.map(() => ({ code: 4403, reason: 'No longer a member' })),
+    )
+  })
+})
+
 describe('a birthdate a person enters that makes them under 13', () => {
   it('is written to Planning Center and takes the person out of Phon, live socket included', async () => {
     const { people, churchId } = await syncedChurch()
@@ -281,9 +333,27 @@ describe('a birthdate a person enters that makes them under 13', () => {
     expect((await asMember(churchId, 'ned', '/me')).status).toBe(404)
   })
 
+  it('is not kept in Phon, before the next sync or after it', async () => {
+    const { churchId } = await syncedChurch()
+    const held = () =>
+      runInDurableObject(env.CHURCH_DIRECTORY.getByName(churchId), (_directory, state) =>
+        state.storage.sql.exec("SELECT * FROM birthdates WHERE person_id = 'ned'").toArray(),
+      )
+
+    expect((await enterBirthdate(churchId, 'ned', birthdateFor(10))).status).toBe(200)
+
+    expect(await held()).toEqual([])
+    await runScheduled()
+    expect(await held()).toEqual([])
+  })
+
   it('takes away a chat admin role with the person, so a corrected adult birthdate brings them back as a member', async () => {
     const { services, churchId } = await syncedChurch()
-    expect((await setRole(churchId, 'ada', 'ned', 'chat-admin')).status).toBe(204)
+    await seedChurch({
+      churchId,
+      people: [{ personId: 'ned', name: 'Ned Achebe', role: 'chat-admin', birthdate: null }],
+      channels: [],
+    })
     expect((await enterBirthdate(churchId, 'ned', birthdateFor(10))).status).toBe(200)
     expect((await asMember(churchId, 'ned', '/me')).status).toBe(404)
 
@@ -998,7 +1068,7 @@ describe('a birthdate stored while a roster sync is between its read and its app
     expect((await asMember(churchId, 'ned', '/me')).status).toBe(404)
     expect(await socket.closed()).toEqual({ code: 4403, reason: 'No longer a member' })
     expect(await stored(churchId, 'ned')).toEqual({
-      birthdates: [birthdate],
+      birthdates: [],
       photos: [],
       memberships: [],
       leads: [],
@@ -1086,7 +1156,28 @@ describe('a birthdate stored while a roster sync is between its read and its app
     })
   })
 
-  it('stays on file for a chat admin on no team, whose People profile the sync had read', async () => {
+  it.each([
+    { age: 10, kept: [] },
+    { age: 15, kept: [birthdateFor(15)] },
+  ])(
+    'brings no one back who was taken out before it is stored, and is kept only from 13 (age $age)',
+    async ({ age, kept }) => {
+      const { services, churchId } = await syncedChurch()
+      const written = network.holdNextPath('PATCH', `${PLANNING_CENTER}/people/v2/people/ned`)
+      // Not through the route, as above.
+      const entry = storeEntry(env, { churchId, personId: 'ned' }, birthdateFor(age))
+      await written.reached
+      services.removeMember('31', 'ned')
+      await runScheduled()
+      written.release()
+      await entry
+
+      expect((await asMember(churchId, 'ned', '/me')).status).toBe(404)
+      expect((await stored(churchId, 'ned')).birthdates).toEqual(kept)
+    },
+  )
+
+  it('takes the role of a chat admin on no team, whose People profile the sync had read, and so takes them out', async () => {
     const { churchId } = await syncedChurch({
       extra: [{ personId: 'oli', name: 'Oli Reyes', role: 'chat-admin' }],
     })
@@ -1095,6 +1186,40 @@ describe('a birthdate stored while a roster sync is between its read and its app
       expect((await enterBirthdate(churchId, 'oli', birthdateFor(16))).status).toBe(200)
     }, '/people/v2/people/oli')
 
-    expect((await readBirthdate(churchId, 'oli')).birthdate).toBe(birthdateFor(16))
+    expect((await asMember(churchId, 'oli', '/me')).status).toBe(404)
+  })
+
+  it('stays on file for a chat admin on no team, approved after the sync read their People profile', async () => {
+    fakeExpoPush()
+    const { churchId } = await syncedChurch({
+      extra: [{ personId: 'oli', name: 'Oli Reyes', role: 'chat-admin' }],
+    })
+    expect((await enterBirthdate(churchId, 'oli', birthdateFor(30))).status).toBe(200)
+
+    await whileSyncing(async () => {
+      expect((await approveBirthdate(churchId, 'ada', 'oli')).status).toBe(204)
+    }, '/people/v2/people/oli')
+
+    expect(await readBirthdate(churchId, 'oli')).toMatchObject({
+      birthdate: birthdateFor(30),
+      ageGroup: 'adult',
+    })
+  })
+
+  it('keeps the record that a person left under 13 when the sync had read an older profile that says otherwise', async () => {
+    const { services, people, churchId } = await syncedChurch()
+    const directory = env.CHURCH_DIRECTORY.getByName(churchId)
+    expect((await enterBirthdate(churchId, 'ned', birthdateFor(10))).status).toBe(200)
+    services.removeMember('31', 'ned')
+    people.setBirthdate('ned', birthdateFor(14))
+
+    await whileSyncing(async () => {
+      await directory.recordBirthdate(churchId, 'ned', birthdateFor(11))
+    }, '/people/v2/people/ned')
+    expect(await directory.leftUnder13Ids(churchId)).toEqual(['ned'])
+
+    // The next sync reads after it, so it applies what the profile says.
+    await runScheduled()
+    expect(await directory.leftUnder13Ids(churchId)).toEqual([])
   })
 })

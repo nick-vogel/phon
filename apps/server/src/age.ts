@@ -82,6 +82,14 @@ export function isMinor(birthdate: string | null, today = utcToday()): boolean {
 }
 
 /**
+ * Whether a birthdate on file makes a person under 18. None on file does not, though it makes them
+ * a minor (`isMinor`): Phon takes a role away only for an age it knows.
+ */
+export function isUnderAdultAge(birthdate: string | null, today = utcToday()): boolean {
+  return birthdate !== null && isMinor(birthdate, today)
+}
+
+/**
  * Which age group a birthdate puts a person in: `under-13` is never synced, a person with no
  * birthdate is a `minor`, and so is anyone 13 to 17.
  */

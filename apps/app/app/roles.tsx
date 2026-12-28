@@ -14,6 +14,9 @@ const ROLE_LABELS: Record<Role, string> = {
   'chat-admin': 'Chat admin',
   admin: 'Admin',
 }
+/** One line for both reasons, since the server does not say which of the two it is. */
+const CANNOT_HOLD_ROLE_TEXT =
+  "Under 18 or no birthdate on file, so they can't be an admin or chat admin."
 const ROLES: Role[] = ['member', 'chat-admin', 'admin']
 
 type Load =
@@ -161,6 +164,9 @@ function describeChange(error: unknown, person: Person): string {
   }
   if (error instanceof ServerError && error.problem === 'not-allowed') {
     return 'Only admins can change roles.'
+  }
+  if (error instanceof ServerError && error.problem === 'invalid') {
+    return CANNOT_HOLD_ROLE_TEXT
   }
   return `${person.name}'s role could not be changed. Please try again.`
 }
