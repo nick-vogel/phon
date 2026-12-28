@@ -130,6 +130,13 @@ export class ChurchDirectory extends DurableObject<Env> {
    */
   private readonly evictionMarks = new Map<string, string>()
 
+  /**
+   * The approvals now writing a birthdate to Planning Center (`startApproval`), by their ID, with
+   * whose it is, as `<churchId>\n<personId>`, and when the approval stops counting. Kept in memory
+   * only: a restart during the write forgets it.
+   */
+  private readonly approvalWrites = new Map<string, { person: string; until: number }>()
+
   /** Writes a church's people and channels, replacing any with the same IDs. */
   seed(seed: ChurchSeed): void {
     const sql = this.ctx.storage.sql
@@ -225,16 +232,25 @@ export class ChurchDirectory extends DurableObject<Env> {
    * (`conflict`), and it must be a birthdate `isBirthdate` takes (`invalid`). One that makes them
    * under 18 is to be written to Planning Center at once (`write`), and the caller then records it
    * with `recordBirthdate`. It drops a waiting request here, before Planning Center is asked, so an
-   * approval under way cannot write the adult date over it. One that makes them 18 or older is stored here as a request waiting for
+   * approval that has not started its write stops. While an approval is writing, every entry is
+   * refused as `write-failed` and changes nothing: Planning Center could take the approval's write
+   * after the entry's, and so keep the older date. One that makes them 18 or older is stored here as a request waiting for
    * an admin (`pending`), replacing any other, and answers the devices to alert: every current
    * admin's and those of the leaders of each team channel the person is on, never the person's
    * own, nor anyone's inside their quiet hours. The same birthdate again alerts no one.
    */
-  birthdateEntry(identity: Identity, birthdate: unknown): BirthdateEntry | Refusal {
+  birthdateEntry(
+    identity: Identity,
+    birthdate: unknown,
+  ): BirthdateEntry | Refusal | 'write-failed' {
     const person = this.currentPerson(identity)
     if (person === null) return 'not-known'
     if (!isBirthdate(birthdate)) return 'invalid'
     if (this.birthdateOf(identity) !== null) return 'conflict'
+    for (const { person: written, until } of this.approvalWrites.values()) {
+      const theirs = written === `${identity.churchId}\n${identity.personId}`
+      if (theirs && until > Date.now()) return 'write-failed'
+    }
     const group = ageGroup(birthdate)
     const sql = this.ctx.storage.sql
     if (group !== 'adult') {
@@ -416,6 +432,30 @@ export class ChurchDirectory extends DurableObject<Env> {
     if (refusal !== null) return refusal
     const birthdate = this.pendingBirthdateOf({ churchId: identity.churchId, personId }) ?? ''
     return seen !== undefined && seen !== birthdate ? 'changed' : { birthdate }
+  }
+
+  /**
+   * `approvalOf` right before the approval's write, which holds off the person's own entries until
+   * `endApproval`, or for `APPROVAL_WRITE_MS` when that never comes. `write` is what ends it.
+   */
+  startApproval(
+    identity: Identity,
+    personId: string,
+    seen?: string,
+  ): { birthdate: string; write: string } | Refusal | 'changed' {
+    const waiting = this.approvalOf(identity, personId, seen)
+    if (typeof waiting === 'string') return waiting
+    const write = crypto.randomUUID()
+    this.approvalWrites.set(write, {
+      person: `${identity.churchId}\n${personId}`,
+      until: Date.now() + APPROVAL_WRITE_MS,
+    })
+    return { ...waiting, write }
+  }
+
+  /** Lets the person's own entries through again once an approval's write is over. */
+  endApproval(write: string): void {
+    this.approvalWrites.delete(write)
   }
 
   /** Declines a pending birthdate, with `approvalOf`'s checks. Nothing is written anywhere else. */
@@ -3801,6 +3841,8 @@ const DAY_MS = 24 * HOUR_MS
  * person's sessions is left.
  */
 const SESSION_LIFETIME_MS = 90 * DAY_MS
+/** How long an approval that never says its write is over holds off the person's own entries. */
+const APPROVAL_WRITE_MS = MINUTE_MS
 /** How long an email sign-in code works. */
 const EMAIL_CODE_LIFETIME_MS = CODE_MINUTES * MINUTE_MS
 /** How long a name choice works after the right code for a shared address. */

@@ -1,11 +1,12 @@
 import { runInDurableObject } from 'cloudflare:test'
 import { env, exports } from 'cloudflare:workers'
 import type { Member } from '@phon/api-types'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   approveBirthdate as approveStored,
   enterBirthdate as storeEntry,
 } from '../src/birthdates.ts'
+import { ChurchDirectory } from '../src/church-directory.ts'
 import {
   approveBirthdate,
   asMember,
@@ -812,6 +813,84 @@ describe('a birthdate entered while an approval waits on Planning Center', () =>
       writes: [entered],
       status: { birthdate: entered, pendingBirthdate: null, ageGroup: 'minor' },
     })
+  })
+
+  /** Approves Ned's waiting date, held while Planning Center answers the write. */
+  async function approvalBeingWritten(churchId: string, seen: string) {
+    const write = network.holdNextPath('PATCH', `${PLANNING_CENTER}/people/v2/people/ned`)
+    const approval = approveStored(env, { churchId, personId: 'ada' }, 'ned', seen)
+    await write.reached
+    return { approval, release: write.release }
+  }
+
+  it('is not saved while the approval is being written, so a person told it is saved keeps it', async () => {
+    const [seen, entered] = [birthdateFor(30), birthdateFor(15)]
+    const { churchId, people } = await churchWithRequest(seen)
+    const { approval, release } = await approvalBeingWritten(churchId, seen)
+    const during = await enterBirthdate(churchId, 'ned', entered)
+    const waiting = (await readBirthdateRequests(churchId, 'ada')).requests.length
+    release()
+    const approved = await approval
+    await runScheduled()
+    expect({
+      during: during.status,
+      waiting,
+      approved,
+      after: (await enterBirthdate(churchId, 'ned', entered)).status,
+      writes: people.writes().map((made) => made.birthdate),
+      birthdate: (await readBirthdate(churchId, 'ned')).birthdate,
+    }).toEqual({
+      during: 502,
+      waiting: 1,
+      approved: 'approved',
+      after: 409,
+      writes: [seen],
+      birthdate: seen,
+    })
+  })
+
+  it('is taken again once the approval has failed, unless another one is still being written', async () => {
+    const [seen, entered] = [birthdateFor(30), birthdateFor(15)]
+    const { churchId, people } = await churchWithRequest(seen)
+    people.refuseNext()
+    const first = await approvalBeingWritten(churchId, seen)
+    people.refuseNext()
+    const second = await approveStored(env, { churchId, personId: 'gil' }, 'ned', seen)
+    const during = (await enterBirthdate(churchId, 'ned', entered)).status
+    first.release()
+    expect({
+      second,
+      during,
+      first: await first.approval,
+      after: (await enterBirthdate(churchId, 'ned', entered)).status,
+      writes: people.writes().map((made) => made.birthdate),
+    }).toEqual({
+      second: 'write-failed',
+      during: 502,
+      first: 'write-failed',
+      after: 200,
+      writes: [entered],
+    })
+  })
+
+  it('is taken a minute later when the approval could not say its write was over', async () => {
+    const [seen, entered] = [birthdateFor(30), birthdateFor(15)]
+    const { churchId, people } = await churchWithRequest(seen)
+    people.refuseNext()
+    const ending = vi.spyOn(ChurchDirectory.prototype, 'endApproval').mockImplementation(() => {
+      throw new Error('The directory is gone')
+    })
+    try {
+      expect(await approveStored(env, { churchId, personId: 'ada' }, 'ned', seen)).toBe(
+        'write-failed',
+      )
+      expect((await enterBirthdate(churchId, 'ned', entered)).status).toBe(502)
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 60_001 })
+      expect((await enterBirthdate(churchId, 'ned', entered)).status).toBe(200)
+    } finally {
+      vi.useRealTimers()
+      ending.mockRestore()
+    }
   })
 })
 

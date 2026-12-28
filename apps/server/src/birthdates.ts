@@ -16,8 +16,9 @@ import { closeLostSockets, type Directory } from './roster-sync.ts'
 /**
  * Why a birthdate could not be written to Planning Center: the church has no sync connection
  * (`unavailable`, 503), or Planning Center refused the read, the write or the token refresh
- * before them (`write-failed`, 502). No birthdate changes in either case. A person's own under-18
- * entry has dropped their waiting request by then.
+ * before them (`write-failed`, 502). A person's own entry gets `write-failed` too while an approval
+ * of theirs is being written. No birthdate changes in any of these. A person's own under-18 entry
+ * has dropped their waiting request by the time Planning Center is asked.
  */
 export type WriteRefusal = 'unavailable' | 'write-failed'
 
@@ -72,8 +73,10 @@ export async function enterBirthdate(
  * (`seen`, left out by an older app), or gets `changed` when the person entered another one since.
  * The birthdate is written to Planning Center (after checking that Planning Center holds none) and
  * then stored. The request is checked again after that read, right before the write, so one the
- * person replaced or an admin declined meanwhile is not written. A birthdate entered during the
- * write itself is not noticed. A failed read or write keeps the request. When Planning Center
+ * person replaced or an admin declined meanwhile is not written. A birthdate the person enters
+ * during the write itself is refused, and they are told to try again. That hold is in the
+ * directory's memory for at most a minute, so a restart of the directory or a slower write lets an
+ * entry through, and Planning Center then keeps whichever it takes last. A failed read or write keeps the request. When Planning Center
  * already holds a birthdate, that one is stored, the request is dropped, the age rule is applied,
  * and this answers `conflict`.
  */
@@ -88,11 +91,19 @@ export async function approveBirthdate(
   if (typeof approval === 'string') return approval
   const held = await heldBirthdate(env, directory, identity, personId)
   if (typeof held === 'string') return held
-  const waiting = await directory.approvalOf(identity, personId, seen)
+  const waiting = await directory.startApproval(identity, personId, seen)
   if (typeof waiting === 'string') return waiting
-  const { birthdate } = waiting
-  const stored = await storeBirthdate(directory, identity, personId, birthdate, held.accessToken)
-  return stored === 'written' ? 'approved' : stored
+  const { birthdate, write } = waiting
+  try {
+    const stored = await storeBirthdate(directory, identity, personId, birthdate, held.accessToken)
+    return stored === 'written' ? 'approved' : stored
+  } finally {
+    try {
+      await directory.endApproval(write)
+    } catch (error) {
+      console.error(`Ending ${personId}'s approval in ${identity.churchId} failed`, error)
+    }
+  }
 }
 
 async function heldBirthdate(
