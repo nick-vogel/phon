@@ -6,6 +6,24 @@
 export const NOTICE_LIMIT_MS = 10_000
 
 /**
+ * How long a sign out waits, from the confirm to the signed-out screen: as long as the notice's
+ * button, since the person watches a spinner here too. A slow connection has time to answer.
+ */
+export const SIGN_OUT_LIMIT_MS = 10_000
+
+/**
+ * How much of `SIGN_OUT_LIMIT_MS` the phone's push token may take. It is read from the phone's own
+ * storage, so a read this late is stuck, and the rest of the limit is left for the server.
+ */
+export const PUSH_TOKEN_LIMIT_MS = 2_000
+
+/**
+ * How long a read of the signed-in member may take. The launch gives the oversight notice as long,
+ * and both answers are a few short fields.
+ */
+export const MEMBER_LIMIT_MS = 10_000
+
+/**
  * Runs a request and fails when it has not finished within `ms`, its answer's body included. The
  * request's signal is aborted then, so the phone drops it, and the wait ends whether or not the
  * platform heeds the signal.
