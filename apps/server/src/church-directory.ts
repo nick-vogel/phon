@@ -133,9 +133,13 @@ export class ChurchDirectory extends DurableObject<Env> {
   /**
    * The approvals now writing a birthdate to Planning Center (`startApproval`), by their ID, with
    * whose it is, as `<churchId>\n<personId>`, and when the approval stops counting. Kept in memory
-   * only: a restart during the write forgets it.
+   * only: a restart during the write forgets it. The timer keeps the directory in memory until
+   * then, since a quiet one is otherwise dropped after about 10 seconds.
    */
-  private readonly approvalWrites = new Map<string, { person: string; until: number }>()
+  private readonly approvalWrites = new Map<
+    string,
+    { person: string; until: number; timer: ReturnType<typeof setTimeout> }
+  >()
 
   /** Writes a church's people and channels, replacing any with the same IDs. */
   seed(seed: ChurchSeed): void {
@@ -449,12 +453,15 @@ export class ChurchDirectory extends DurableObject<Env> {
     this.approvalWrites.set(write, {
       person: `${identity.churchId}\n${personId}`,
       until: Date.now() + APPROVAL_WRITE_MS,
+      timer: setTimeout(() => this.approvalWrites.delete(write), APPROVAL_WRITE_MS),
     })
     return { ...waiting, write }
   }
 
   /** Lets the person's own entries through again once an approval's write is over. */
   endApproval(write: string): void {
+    const held = this.approvalWrites.get(write)
+    if (held !== undefined) clearTimeout(held.timer)
     this.approvalWrites.delete(write)
   }
 

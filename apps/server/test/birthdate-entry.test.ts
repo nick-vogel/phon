@@ -1,4 +1,4 @@
-import { runInDurableObject } from 'cloudflare:test'
+import { evictDurableObject, runInDurableObject } from 'cloudflare:test'
 import { env, exports } from 'cloudflare:workers'
 import type { Member } from '@phon/api-types'
 import { describe, expect, it, vi } from 'vitest'
@@ -847,6 +847,20 @@ describe('a birthdate entered while an approval waits on Planning Center', () =>
       writes: [seen],
       birthdate: seen,
     })
+  })
+
+  it('is not saved while the approval is being written, though the directory could have left memory', async () => {
+    const [seen, entered] = [birthdateFor(30), birthdateFor(15)]
+    const { churchId } = await churchWithRequest(seen)
+    const { approval, release } = await approvalBeingWritten(churchId, seen)
+    // Not awaited before the entry: an eviction waits for whatever keeps the directory in memory.
+    const evicted = evictDurableObject(env.CHURCH_DIRECTORY.getByName(churchId))
+    await Promise.race([evicted, new Promise((resolve) => setTimeout(resolve, 1_000))])
+    const during = (await enterBirthdate(churchId, 'ned', entered)).status
+    release()
+    const approved = await approval
+    await evicted
+    expect({ during, approved }).toEqual({ during: 502, approved: 'approved' })
   })
 
   it('is taken again once the approval has failed, unless another one is still being written', async () => {
