@@ -139,5 +139,3 @@ export class ChurchRegistry extends DurableObject<Env> {
     return tokens.filter((token) => owned.has(token))
   }
 }
-
-export { REGISTRY_NAME } from './registry-name.ts'

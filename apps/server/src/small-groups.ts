@@ -1,4 +1,4 @@
-import { planningCenterGet, type Resource } from './planning-center.ts'
+import { personName, planningCenterGet } from './planning-center.ts'
 
 /**
  * Reading Planning Center Groups for the roster sync. Only the Group types an admin turned on are
@@ -84,9 +84,3 @@ export async function readGroups(
 
 /** The Groups Person attributes the memberships read asks for. */
 const PERSON_FIELDS = 'first_name,last_name,child'
-
-function personName(person: Resource): string {
-  const { first_name, last_name } = person.attributes ?? {}
-  const parts = [first_name, last_name].filter((part) => typeof part === 'string' && part !== '')
-  return parts.length > 0 ? parts.join(' ') : person.id
-}

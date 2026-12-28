@@ -10,9 +10,9 @@ export const bindingMailer: Mailer = async (message, env) => {
 }
 
 /** The sender of every sign-in code. */
-export const SIGN_IN_SENDER = { email: 'sign-in@phon.chat', name: 'Phon' } as const
+const SIGN_IN_SENDER = { email: 'sign-in@phon.chat', name: 'Phon' } as const
 
-/** How long a sign-in code works, in minutes, as the email says it. */
+/** How long a sign-in code works, in minutes: the email says it and the directory holds it. */
 export const CODE_MINUTES = 10
 
 /**

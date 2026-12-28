@@ -4,8 +4,8 @@ import type { ChannelList, ChannelSummary, Member, Role, SignInSession } from '@
 import { describe, expect, it, vi } from 'vitest'
 import { channelObjectName, HOLDER_HEADERS } from '../src/channel.ts'
 import type { ChurchDirectory } from '../src/church-directory.ts'
-import { syncAllChurches } from '../src/roster-sync.ts'
-import { envWithFailingEvict } from './support/bindings.ts'
+import { syncAllChurches, syncChurch } from '../src/roster-sync.ts'
+import { envWithDirectory, envWithFailingEvict, passThrough } from './support/bindings.ts'
 import {
   acceptSocket,
   asMember,
@@ -315,6 +315,37 @@ describe('the roster sync', () => {
     await runScheduled()
 
     expect(await bosSocket.closed()).toEqual({ code: 4403, reason: 'No longer a member' })
+  })
+
+  it('still runs the later sweeps and the closes when an earlier sweep fails, and logs each failure', async () => {
+    const { churchId, services } = await connectedChurch()
+    await runScheduled()
+    const bosSocket = await openSocket(churchId, 'bo', 'team-11')
+    services.removeMember('11', 'bo')
+    const ran: string[] = []
+    const failing = (sweep: string) => async (swept: string) => {
+      ran.push(`${sweep} ${swept}`)
+      throw new Error(`${sweep} is down`)
+    }
+    const directory = passThrough(env.CHURCH_DIRECTORY.getByName(churchId), {
+      pruneSessions: failing('sessions'),
+      pruneEmailSignIn: failing('email sign-in'),
+      pruneUnder13Birthdates: failing('birthdates'),
+    })
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    await syncChurch(envWithDirectory(churchId, directory), churchId)
+
+    const lines = logged.mock.calls.map(([line]) => String(line))
+    logged.mockRestore()
+    expect(ran).toEqual([
+      `sessions ${churchId}`,
+      `email sign-in ${churchId}`,
+      `birthdates ${churchId}`,
+    ])
+    expect(await bosSocket.closed()).toEqual({ code: 4403, reason: 'No longer a member' })
+    expect(lines).toHaveLength(3)
+    expect(lines.every((line) => line.includes(churchId))).toBe(true)
   })
 
   it("keeps a failed eviction's socket open once the person is back on the team by the next sync", async () => {

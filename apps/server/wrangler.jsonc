@@ -31,12 +31,11 @@
   ],
   // Posted images, keyed `<churchId>/<channelId>/<imageId>`. No `remote` key: `wrangler dev` and the
   // Vitest integration use a local simulation of the bucket, and vitest.config.ts pins it local too.
-  // The bucket must exist on the account before the first deploy.
+  // The bucket must exist on the account.
   "r2_buckets": [{ "binding": "IMAGES", "bucket_name": "phon-images" }],
   // Email code sign-in sends from `sign-in@phon.chat`. No `remote` key: `wrangler dev` and the
   // Vitest integration simulate the binding and send nothing (`wrangler dev` logs the sender, the
-  // recipient, the subject and the path of a saved .eml file, which holds the code). phon#152 turns
-  // on Email Sending for phon.chat before the first deploy.
+  // recipient, the subject and the path of a saved .eml file, which holds the code).
   "send_email": [{ "name": "EMAIL" }],
   // Limits for each caller on the routes answered before sign-in (phon#176, src/caller-limits.ts),
   // a caller being one IPv4 address or one IPv6 /64. Cloudflare counts each limit approximately
@@ -53,8 +52,7 @@
   //   caller alone cannot keep a church's email code sign-in refused. The cost: a person who
   //   mistypes a code waits up to a minute to check it again, and people behind one address check
   //   their codes one a minute.
-  // A namespace_id is an integer that must be unique in the Cloudflare account: confirm that none
-  // of these is used there before the first deploy.
+  // A namespace_id is an integer that must be unique in the Cloudflare account.
   "ratelimits": [
     {
       "name": "ANONYMOUS_REQUESTS",

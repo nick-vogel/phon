@@ -1,5 +1,5 @@
 import type { CallerLimitRefusal } from '@phon/api-types'
-import { NO_STORE } from './sign-in.ts'
+import { NO_STORE } from './http.ts'
 
 /**
  * Limits for each caller on the routes the Worker answers before it knows who is asking

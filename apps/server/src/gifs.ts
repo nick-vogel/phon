@@ -1,7 +1,9 @@
 import type { Gif, GifRendition, GifSearchRefusal, GifSearchResults } from '@phon/api-types'
 import { readFlag } from './flags.ts'
+import { badRequest, methodNotAllowed, notFound } from './http.ts'
 import type { Identity } from './identity.ts'
 import { MAX_IMAGE_BYTES } from './images.ts'
+import { sha256 } from './session.ts'
 
 /**
  * GIF search, proxied through KLIPY (phon#15) so the KLIPY key never leaves the Worker.
@@ -31,26 +33,19 @@ const PER_PAGE = 24
 
 const PAGE = /^[1-9]\d*$/
 
-/** Answers `GET /gifs` for an authenticated caller. */
-export function searchGifs(request: Request, env: Env, identity: Identity): Promise<Response> {
-  return answerGifs('search', request, env, identity)
-}
-
-/** Answers `GET /gifs/trending` for an authenticated caller. */
-export function trendingGifs(request: Request, env: Env, identity: Identity): Promise<Response> {
-  return answerGifs('trending', request, env, identity)
-}
-
-/** One page of the KLIPY list `from`. A search text belongs to a search only. */
-async function answerGifs(
+/**
+ * Answers `GET /gifs` (`search`) and `GET /gifs/trending` (`trending`) for an authenticated caller,
+ * with one page of that KLIPY list. A search text belongs to a search only.
+ */
+export async function answerGifs(
   from: 'search' | 'trending',
   request: Request,
   env: Env,
   identity: Identity,
 ): Promise<Response> {
-  if (request.method !== 'GET') return new Response('Method not allowed', { status: 405 })
+  if (request.method !== 'GET') return methodNotAllowed()
   if (!(await env.CHURCH_DIRECTORY.getByName(identity.churchId).knows(identity))) {
-    return new Response('Not found', { status: 404 })
+    return notFound()
   }
   if (!readFlag(env, 'ops_gif_search')) return turnedOff()
 
@@ -88,12 +83,8 @@ async function answerGifs(
  * The stable, anonymous ID KLIPY asks for: the hex SHA-256 of `<churchId>:<personId>`, so KLIPY
  * gets no name, no email and no Planning Center ID.
  */
-async function customerId(identity: Identity): Promise<string> {
-  const digest = await crypto.subtle.digest(
-    'SHA-256',
-    new TextEncoder().encode(`${identity.churchId}:${identity.personId}`),
-  )
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+function customerId(identity: Identity): Promise<string> {
+  return sha256(`${identity.churchId}:${identity.personId}`)
 }
 
 /** Phon's answer from KLIPY's, or null when KLIPY's is not the documented shape. */
@@ -155,10 +146,6 @@ function isHttps(url: string): boolean {
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function badRequest(): Response {
-  return new Response('Bad request', { status: 400 })
 }
 
 function turnedOff(): Response {

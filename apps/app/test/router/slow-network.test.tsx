@@ -273,7 +273,6 @@ describe('phon#118: the Reports screen', () => {
       reportId,
       channelId: `channel-${reportId}`,
       channelName,
-      reporterId: 'person-2',
       reporterName: 'Bea Example',
       reportedAt: '2026-12-01T09:01:00.000Z',
       authorId: 'person-3',

@@ -4,6 +4,7 @@ import {
   deleteMessage,
   type MemberSocket,
   openSocket,
+  pinMessage,
   readHistory,
   seedChurch,
 } from './support/church.ts'
@@ -134,6 +135,33 @@ describe('reacting to a message', () => {
       first,
       { ...second, reactions: [{ emoji: '🎸', personIds: ['ben'] }] },
     ])
+  })
+
+  it("keeps a message's own reactions on its live copies, when it is pinned and when it is deleted", async () => {
+    const { churchId } = await seedChurch({ people: [ana, ben, cy], channels: [general] })
+    const benSocket = await openSocket(churchId, 'ben', 'general')
+    const reacted = async (body: string, emoji: string) => {
+      const message = await post(benSocket, body)
+      benSocket.send({ type: 'react', messageId: message.id, emoji })
+      await benSocket.nextFrame()
+      return message
+    }
+    const message = await reacted('Rehearsal at 6', '👍')
+    await reacted('Bring water', '🙏')
+    const anaSocket = await openSocket(churchId, 'ana', 'general')
+    const reactions = [{ emoji: '👍', personIds: ['ben'] }]
+
+    expect((await pinMessage(churchId, 'ana', 'general', message.id)).status).toBe(204)
+    expect(await anaSocket.nextFrame()).toMatchObject({
+      type: 'updated',
+      message: { id: message.id, reactions, pinned: { by: 'ana' } },
+    })
+
+    expect((await deleteMessage(churchId, 'ben', 'general', message.id)).status).toBe(204)
+    expect(await anaSocket.nextFrame()).toMatchObject({
+      type: 'updated',
+      message: { id: message.id, reactions, deleted: { by: 'ben' } },
+    })
   })
 
   it('names a reactor who never posted among the history authors, so the app does not call them a former member', async () => {

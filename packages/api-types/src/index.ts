@@ -356,8 +356,6 @@ export interface BirthdateRequest {
   name: string
   /** `YYYY-MM-DD`. */
   birthdate: string
-  /** ISO 8601. */
-  requestedAt: string
 }
 
 /** Every birthdate waiting for approval, oldest first (`GET /birthdate-requests`, admins only). */
@@ -450,7 +448,6 @@ export interface ChannelPeople {
  */
 export interface OversightView {
   viewId: string
-  adminId: string
   adminName: string
   channelId: string
   channelName: string
@@ -699,8 +696,6 @@ export interface Report {
   reportId: string
   channelId: string
   channelName: string
-  /** Who reported it, or empty when the reader wrote the reported message. */
-  reporterId: string
   /** The reporter's name, or "a member" when the reader wrote the reported message. */
   reporterName: string
   /** ISO 8601. */

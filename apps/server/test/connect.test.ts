@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers'
 import type { ChurchList, Member, SignInSession } from '@phon/api-types'
 import { describe, expect, it, vi } from 'vitest'
-import { REGISTRY_NAME } from '../src/church-registry.ts'
+import { REGISTRY_NAME } from '../src/registry-name.ts'
 import { enterBirthdate, readBirthdate, registerDevice, seedChurch } from './support/church.ts'
 import { fetchDeployed, runScheduled } from './support/deployed.ts'
 import { EXPO_PUSH_ENDPOINT, fakeExpoPush, tokenOf } from './support/expo-push.ts'
@@ -656,7 +656,11 @@ describe('connecting a church that already has an admin', () => {
     const pushes = expo.pushes()
     expect(pushes.map((push) => push.to)).toEqual([tokenOf('ana')])
     expect(pushes[0]?.body).toContain('Ben Okafor')
-    expect(pushes[0]?.data).toEqual({ type: 'new-admin', personId: 'ben' })
+    expect(pushes[0]).toMatchObject({
+      data: { type: 'new-admin', personId: 'ben' },
+      interruptionLevel: 'active',
+      channelId: 'messages',
+    })
   })
 
   it('alerts every admin from before the connect, and no one else, when there are several', async () => {

@@ -6,10 +6,10 @@ import type {
   EmailSignInRefusal,
   SignInSession,
 } from '@phon/api-types'
+import { methodNotAllowed, NO_STORE, readJsonObject } from './http.ts'
 import { type Mailer, signInCodeEmail } from './mailer.ts'
 import { findEmailOwners } from './planning-center.ts'
-import { CHOICE_TOKEN, CHURCH_ID, hashToken, newChoiceToken, newSession } from './session.ts'
-import { methodNotAllowed, NO_STORE } from './sign-in.ts'
+import { CHOICE_TOKEN, CHURCH_ID, hex, newChoiceToken, newSession, sha256 } from './session.ts'
 
 /**
  * Email code sign-in, for a person whose only Planning Center login is Church Center, which
@@ -49,7 +49,7 @@ const CODE = /^\d{6}$/
 /** The longest person ID a name choice takes. */
 const MAX_PERSON_ID = 64
 
-/** Answers an email sign-in route, or null when the request is for neither. */
+/** Answers an email sign-in route, or null when the request is for none of them. */
 export async function emailSignInRoute(
   request: Request,
   env: Env,
@@ -180,7 +180,7 @@ async function choosePerson(request: Request, env: Env): Promise<Response> {
   const { token, tokenHash } = await newSession(churchId)
   const chosen = await env.CHURCH_DIRECTORY.getByName(churchId).chooseEmailPerson(
     churchId,
-    await hashToken(choiceToken),
+    await sha256(choiceToken),
     personId,
     tokenHash,
   )
@@ -226,17 +226,6 @@ function churchAndAddress(body: Record<string, unknown>): EmailCodeRequest | nul
   return { churchId, address: trimmed }
 }
 
-async function readJsonObject(request: Request): Promise<Record<string, unknown> | null> {
-  try {
-    const body: unknown = await request.json()
-    return typeof body === 'object' && body !== null && !Array.isArray(body)
-      ? (body as Record<string, unknown>)
-      : null
-  } catch {
-    return null
-  }
-}
-
 /** The hash an address is stored by: one church's, ignoring case. */
 function hashAddress(env: Env, churchId: string, address: string): Promise<string> {
   return keyedHash(env, `${churchId}:${address.toLowerCase()}`)
@@ -252,8 +241,7 @@ async function keyedHash(env: Env, text: string): Promise<string> {
     false,
     ['sign'],
   )
-  const signature = await crypto.subtle.sign('HMAC', key, encoder.encode(text))
-  return [...new Uint8Array(signature)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+  return hex(await crypto.subtle.sign('HMAC', key, encoder.encode(text)))
 }
 
 /**

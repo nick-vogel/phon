@@ -1,7 +1,7 @@
-import { methodNotAllowed, NO_STORE } from './sign-in.ts'
+import { methodNotAllowed, NO_STORE } from './http.ts'
 
 /** What `GET /health` answers: the commit the release workflow tagged this version with. */
-export interface Health {
+interface Health {
   commit: string | null
 }
 

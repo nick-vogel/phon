@@ -158,8 +158,8 @@ describe('a removal the server refuses', () => {
     expect((await act(churchId, message.id)).status).toBe(204)
 
     expect(
-      (await readOversightLog(churchId, 'ana')).views.map((v) => [v.adminId, v.channelId]),
-    ).toEqual([['ana', 'staff']])
+      (await readOversightLog(churchId, 'ana')).views.map((v) => [v.adminName, v.channelId]),
+    ).toEqual([['Ana Ortiz', 'staff']])
   })
 
   it('records an admin who removes in a private channel they are one of the last two members of', async () => {
@@ -189,8 +189,8 @@ describe('a removal the server refuses', () => {
     expect((await removeMessage(churchId, 'ana', 'staff', message.id)).status).toBe(204)
 
     expect(
-      (await readOversightLog(churchId, 'ana')).views.map((v) => [v.adminId, v.channelId]),
-    ).toEqual([['ana', 'staff']])
+      (await readOversightLog(churchId, 'ana')).views.map((v) => [v.adminName, v.channelId]),
+    ).toEqual([['Ana Ortiz', 'staff']])
   })
 
   it('records nothing when a moderator removes or pins in a channel they are a member of', async () => {
