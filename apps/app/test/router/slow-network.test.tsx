@@ -1,7 +1,7 @@
 import { ReadableStream, type ReadableStreamDefaultController } from 'node:stream/web'
 import { TextEncoder } from 'node:util'
 import type { Member, Report } from '@phon/api-types'
-import { fireEvent, screen, testRouter } from 'expo-router/testing-library'
+import { fireEvent, renderHook, screen, testRouter } from 'expo-router/testing-library'
 import { act } from 'react'
 import {
   AccessibilityInfo,
@@ -13,6 +13,7 @@ import {
 import { channelsChanged, forgetMe, getMe } from '../../src/api/client'
 import { bearerToken, saveSession } from '../../src/api/session'
 import type * as Push from '../../src/push'
+import { signOutOnThisPhone, useSigningOut } from '../../src/sign-out'
 import { markUrgentSetupSeen } from '../../src/urgent-setup'
 import { installChannelSocket } from './channel-socket'
 import {
@@ -516,6 +517,21 @@ describe('phon#160: sign out', () => {
 
     expect(await findSignInButton()).toBeOnTheScreen()
     expect(sentBodies()).toStrictEqual([undefined])
+  })
+
+  // phon#10: the root layout takes Settings down when the session changes, so only the hook shows it.
+  test('stops showing as running once a newer session takes the place of the one signing out', async () => {
+    const request = holdServer('POST', SIGN_OUT_PATH)
+    await saveSession('test-session')
+    const { result } = await renderHook(useSigningOut)
+    await act(async () => void signOutOnThisPhone())
+    const before = result.current
+    await act(async () => saveSession('newer-session'))
+    const after = result.current
+    // Ends the sign-out before a failure can leave it running into the next test.
+    await request.answer(0, { status: 204 })
+
+    expect({ before, after }).toEqual({ before: true, after: false })
   })
 
   test('leaves a sign-in made while it waited, and that session can sign out', async () => {
