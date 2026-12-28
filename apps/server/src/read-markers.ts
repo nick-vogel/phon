@@ -47,7 +47,7 @@ export async function channelList(env: Env, identity: Identity): Promise<Channel
     await setMentionTotal(
       directory,
       identity,
-      summaries.reduce((total, { summary }) => total + (summary.mentions ?? 0), 0),
+      summaries.map(({ summary }) => ({ channelId: summary.id, mentions: summary.mentions ?? 0 })),
     )
   }
   const authorIds = summaries.flatMap(({ lastPost }) => (lastPost ? [lastPost.authorId] : []))
@@ -69,16 +69,16 @@ export async function channelList(env: Env, identity: Identity): Promise<Channel
 }
 
 /**
- * Sets the person's unread mention total, the app icon's badge, to the sum the list computed. A
- * failed call is logged and the list still answers; the next load tries again.
+ * Sets the person's unread mention total, the app icon's badge, to the sum of what the list
+ * counted in each channel. A failed call is logged and the list still answers; the next load tries again.
  */
 async function setMentionTotal(
   directory: ReturnType<Env['CHURCH_DIRECTORY']['getByName']>,
   identity: Identity,
-  total: number,
+  counted: Array<{ channelId: string; mentions: number }>,
 ): Promise<void> {
   try {
-    await directory.setMentionTotal(identity, total)
+    await directory.setMentionTotal(identity, counted)
   } catch (error) {
     console.error(`Setting ${identity.personId}'s unread mention total failed`, error)
   }

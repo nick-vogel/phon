@@ -4,9 +4,16 @@ import { describe, expect, it, vi } from 'vitest'
 import { type Channel, channelObjectName } from '../src/channel.ts'
 import type { ChurchDirectory } from '../src/church-directory.ts'
 import {
+  envWithDirectory,
+  envWithFailingEvict,
+  passThrough,
+  requestWith,
+} from './support/bindings.ts'
+import {
   breakSummaries,
   deleteMessage,
   enterBirthdate,
+  json,
   listChannels,
   markRead,
   postFrame,
@@ -229,6 +236,88 @@ describe('a channel list load', () => {
     logged.mockRestore()
     const next = await postMessage(churchId, 'ana', 'general', 'Cy, the keys?', ['cy'])
     expect(await badgeFor(expo, 'cy', next.id)).toBe(2)
+  })
+})
+
+describe('a channel list load beside the eviction from a channel the person lost', () => {
+  /** Cy with one unread mention in Staff and one in general, both counted. */
+  async function churchWithTwoMentions() {
+    const { expo, churchId } = await church()
+    await postMessage(churchId, 'ana', 'staff', 'Cy, the budget?', ['cy'])
+    const kept = await postMessage(churchId, 'ana', 'general', 'Cy, the keys?', ['cy'])
+    expect(await badgeFor(expo, 'cy', kept.id)).toBe(2)
+    return { expo, churchId, directory: env.CHURCH_DIRECTORY.getByName(churchId) }
+  }
+
+  const WITHOUT_CY = json('PUT', { personIds: ['ana', 'ben', 'dee'] })
+
+  /** The badge after one more mention in general: one above the total before it. */
+  async function nextBadge(expo: ReturnType<typeof fakeExpoPush>, churchId: string) {
+    const next = await postMessage(churchId, 'ana', 'general', 'Cy, the van?', ['cy'])
+    return badgeFor(expo, 'cy', next.id)
+  }
+
+  it('takes nothing twice when the load comes before an eviction that failed and is tried again', async () => {
+    const { expo, churchId } = await churchWithTwoMentions()
+    const failing = envWithFailingEvict(channelObjectName(churchId, 'staff'))
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const removed = await requestWith(
+      failing,
+      churchId,
+      'ana',
+      '/channels/staff/members',
+      WITHOUT_CY,
+    )
+    logged.mockRestore()
+    expect(removed.status).toBe(204)
+
+    await listChannels(churchId, 'cy')
+    // Setting the same members again tries the pending eviction again.
+    expect((await setChannelMembers(churchId, 'ana', 'staff', ['ana', 'ben', 'dee'])).status).toBe(
+      204,
+    )
+
+    expect(await nextBadge(expo, churchId)).toBe(2)
+  })
+
+  it('takes nothing twice when the load comes while the eviction runs', async () => {
+    const { expo, churchId, directory } = await churchWithTwoMentions()
+    const loadsFirst = passThrough(directory, {
+      evicted: async (...args: Parameters<ChurchDirectory['evicted']>) => {
+        await listChannels(churchId, 'cy')
+        return directory.evicted(...args)
+      },
+    })
+    const removed = await requestWith(
+      envWithDirectory(churchId, loadsFirst),
+      churchId,
+      'ana',
+      '/channels/staff/members',
+      WITHOUT_CY,
+    )
+    expect(removed.status).toBe(204)
+
+    expect(await nextBadge(expo, churchId)).toBe(2)
+  })
+
+  it('leaves the lost channel out when the eviction ends before a load that still counted it', async () => {
+    const { expo, churchId, directory } = await churchWithTwoMentions()
+    const losesFirst = passThrough(directory, {
+      setMentionTotal: async (...args: Parameters<ChurchDirectory['setMentionTotal']>) => {
+        const removed = await setChannelMembers(churchId, 'ana', 'staff', ['ana', 'ben', 'dee'])
+        expect(removed.status).toBe(204)
+        return directory.setMentionTotal(...args)
+      },
+    })
+    const listed = await requestWith(
+      envWithDirectory(churchId, losesFirst),
+      churchId,
+      'cy',
+      '/channels',
+    )
+    expect(listed.status).toBe(200)
+
+    expect(await nextBadge(expo, churchId)).toBe(2)
   })
 })
 

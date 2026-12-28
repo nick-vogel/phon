@@ -951,20 +951,47 @@ export class ChurchDirectory extends DurableObject<Env> {
   }
 
   /**
-   * Sets a current person's unread mention total to the sum their channel list just computed,
-   * which corrects any drift. A person the directory does not know is left alone.
+   * Sets a current person's unread mention total to the sum of what their channel list just counted
+   * in each channel, which corrects any drift. A channel they lost since the list was read is left
+   * out. The total then holds nothing of a channel they lost, so each of their pending evictions
+   * still closes its sockets but takes no mentions any more, whether it is yet to run, running now
+   * or tried again later. A person the directory does not know is left alone.
    */
-  setMentionTotal(identity: Identity, total: number): void {
-    if (this.currentPerson(identity) === null) return
+  setMentionTotal(
+    identity: Identity,
+    counted: Array<{ channelId: string; mentions: number }>,
+  ): void {
+    const { churchId, personId } = identity
+    const person = this.currentPerson(identity)
+    if (person === null) return
+    const openable = this.openableBy(churchId, personId, person.role, person.serves, person.minor)
+    const total = counted
+      .filter(({ channelId }) => openable.get(channelId) === 'member')
+      .reduce((sum, { mentions }) => sum + mentions, 0)
     const sql = this.ctx.storage.sql
-    sql.exec(MENTION_TOTALS_TABLE)
-    sql.exec(
-      `INSERT INTO mention_totals (church_id, person_id, total) VALUES (?, ?, MAX(?, 0))
-       ON CONFLICT (church_id, person_id) DO UPDATE SET total = excluded.total`,
-      identity.churchId,
-      identity.personId,
-      total,
-    )
+    this.ctx.storage.transactionSync(() => {
+      sql.exec(MENTION_TOTALS_TABLE)
+      sql.exec(
+        `INSERT INTO mention_totals (church_id, person_id, total) VALUES (?, ?, MAX(?, 0))
+         ON CONFLICT (church_id, person_id) DO UPDATE SET total = excluded.total`,
+        churchId,
+        personId,
+        total,
+      )
+      sql.exec(PENDING_OVERSIGHT_EVICTIONS_TABLE)
+      sql.exec(
+        `INSERT OR IGNORE INTO pending_oversight_evictions (church_id, channel_id, person_id)
+         SELECT church_id, channel_id, person_id FROM pending_evictions
+         WHERE church_id = ? AND person_id = ?`,
+        churchId,
+        personId,
+      )
+      sql.exec(
+        'DELETE FROM pending_evictions WHERE church_id = ? AND person_id = ?',
+        churchId,
+        personId,
+      )
+    })
   }
 
   /**
@@ -2683,7 +2710,8 @@ export class ChurchDirectory extends DurableObject<Env> {
   /**
    * Clears a pending eviction once the person's sockets on the channel are closed, and takes the
    * unread mentions they had there out of their total in the same transaction. Only a pending
-   * eviction still on file takes them, so a retried one takes nothing twice. One that
+   * eviction still on file takes them, so a retried one takes nothing twice, and neither does one
+   * whose person loaded their channel list in the meantime (`setMentionTotal`). One that
    * takes no mentions (`takeMentions: false`), for lost oversight or an ended session, leaves a
    * lost membership for the next tick to take with its mentions. One whose `mark` no longer matches clears and takes nothing:
    * another eviction of the pair was recorded while its sockets were being closed, and the close may
@@ -3587,7 +3615,11 @@ const PENDING_SESSION_EVICTIONS_TABLE = `
     PRIMARY KEY (church_id, channel_id, person_id)
   );`
 
-/** A person's sockets on a channel they could open only by oversight, kept until they are closed. */
+/**
+ * A person's sockets on a channel they lost whose unread mentions are not in their total, kept
+ * until they are closed: they could open it only by oversight, or their channel list set the total
+ * after they lost it (`setMentionTotal`).
+ */
 const PENDING_OVERSIGHT_EVICTIONS_TABLE = `
   CREATE TABLE IF NOT EXISTS pending_oversight_evictions (
     church_id TEXT NOT NULL,
