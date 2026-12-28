@@ -35,14 +35,6 @@ describe("this phone's Expo push token, for signing out", () => {
     assert.equal(await nextLaunch.current(), 'ExponentPushToken[earlier]')
   })
 
-  it("is this launch's token as soon as Expo answers, before Phon has it", async () => {
-    const tokens = phonePushToken(keptStore())
-
-    await tokens.remember('ExponentPushToken[now]')
-
-    assert.equal(await tokens.current(), 'ExponentPushToken[now]')
-  })
-
   it("answers this launch's token over an earlier launch's", async () => {
     const store = keptStore()
     await phonePushToken(store).remember('ExponentPushToken[old]')

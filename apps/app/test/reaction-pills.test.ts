@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { Member } from '@phon/api-types'
 import { reactionPills, reactorNames } from '../src/reaction-pills.ts'
+import { member } from './fixtures.ts'
 
 describe('the reaction pills under a message', () => {
   it('shows one pill per emoji, in the order the server sent, with the number of people under it', () => {
@@ -79,17 +79,7 @@ describe('the reaction pills under a message', () => {
   })
 })
 
-const ME: Member = {
-  personId: 'person-1',
-  name: 'Ada Example',
-  role: 'member',
-  canCreate: [],
-  canAssignRoles: false,
-  canReadOversight: false,
-  canMarkUrgent: false,
-  canManageBirthdates: false,
-  canModerate: false,
-}
+const ME = member()
 
 describe('who reacted to a message', () => {
   // The channel's names: the people list's Bea, and Dee, whom only the history authors name.

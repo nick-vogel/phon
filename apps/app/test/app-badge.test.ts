@@ -1,15 +1,14 @@
 /**
  * The app icon badge's decisions, observed through a fake badge that keeps the last number set.
- * The wiring (`src/push.ts` calling `setBadgeCountAsync` and the permission prompt, and the home
- * screen calling `showMentionBadge` on each list load) imports Expo and React Native, which this
- * runner cannot load: the type check and the build cover it, and a hand check on the iOS Simulator
- * covers the real badge (after a list load, after a foreground push, and 0 after the mentions are
- * read).
+ * `test/router/auth-routing.test.tsx` covers the home screen's calls and
+ * `test/router/push-registration.test.tsx` the permission prompt's. The phone's real badge is for a
+ * hand check on the iOS Simulator (after a list load, after a foreground push, and 0 after the
+ * mentions are read).
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { ChannelSummary } from '@phon/api-types'
-import { mentionBadge, NOTIFICATION_PERMISSIONS, showMentionBadge } from '../src/app-badge.ts'
+import { mentionBadge, showMentionBadge } from '../src/app-badge.ts'
 
 function channel(id: string, extra: Partial<ChannelSummary> = {}): ChannelSummary {
   return { id, name: id, kind: 'open', canPost: true, ...extra }
@@ -110,13 +109,5 @@ describe('the app icon badge', () => {
     await showMentionBadge([channel('general', { mentions: 2 })], badge.set, 'android')
 
     assert.equal(badge.sets, 0)
-  })
-})
-
-describe('the notification permission prompt', () => {
-  it('asks iOS for the badge, with alerts and sounds', () => {
-    assert.deepEqual(NOTIFICATION_PERMISSIONS, {
-      ios: { allowAlert: true, allowBadge: true, allowSound: true },
-    })
   })
 })
