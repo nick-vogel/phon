@@ -3,18 +3,10 @@ import { env } from 'cloudflare:workers'
 import { describe, expect, it } from 'vitest'
 import { type Channel, channelObjectName } from '../src/channel.ts'
 import { listChannels, openSocket, readHistory, seedChurch, setRole } from './support/church.ts'
+import { ana, announcements, cy, general } from './support/fixtures.ts'
 
-const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
 const ben = { personId: 'ben', name: 'Ben Okafor', role: 'chat-admin' as const }
-const cy = { personId: 'cy', name: 'Cy Park' }
 const PEOPLE = [ana, ben, cy]
-
-const announcements = {
-  channelId: 'announcements',
-  name: 'announcements',
-  kind: 'announcements' as const,
-}
-const general = { channelId: 'general', name: 'general', kind: 'open' as const }
 
 describe('posting in announcements', () => {
   it("refuses a member's message with an error frame, and stores nothing", async () => {

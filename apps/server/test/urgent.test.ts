@@ -3,26 +3,22 @@ import {
   postFrame,
   postMessage,
   readHistory,
-  registerDevice,
   seedChurch,
   setAlertLevel,
   setQuietHours,
   setRole,
 } from './support/church.ts'
-import { fakeExpoPush, tokenOf } from './support/expo-push.ts'
+import { seedWithDevices, tokenOf } from './support/expo-push.ts'
+import { ana, cy, dee, general } from './support/fixtures.ts'
 import { quietWindowAround, zoneAhead } from './support/time-zones.ts'
 
-const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
 const ben = { personId: 'ben', name: 'Ben Okafor', role: 'chat-admin' as const }
-const cy = { personId: 'cy', name: 'Cy Park' }
-const dee = { personId: 'dee', name: 'Dee Mensah' }
 const fay = { personId: 'fay', name: 'Fay Lindqvist' }
 /** An admin on no private channel, who reads Staff only by oversight. */
 const gus = { personId: 'gus', name: 'Gus Ferreira', role: 'admin' as const }
 const PEOPLE = [ana, ben, cy, dee, fay, gus]
 const EVERYONE = PEOPLE.map((person) => person.personId)
 
-const general = { channelId: 'general', name: 'general', kind: 'open' as const }
 const staff = {
   channelId: 'staff',
   name: 'Staff',
@@ -41,13 +37,8 @@ const CHANNELS = [general, staff, worship]
 
 const NOT_URGENT_SENDER = 'Only admins and chat admins mark a message urgent.'
 
-async function churchWithDevices() {
-  const expo = fakeExpoPush()
-  const { churchId } = await seedChurch({ people: PEOPLE, channels: CHANNELS })
-  for (const personId of EVERYONE) {
-    expect((await registerDevice(churchId, personId, tokenOf(personId))).status).toBe(204)
-  }
-  return { expo, churchId }
+function churchWithDevices() {
+  return seedWithDevices({ people: PEOPLE, channels: CHANNELS })
 }
 
 /** Posts a frame as a person and fails unless it comes back stored. */

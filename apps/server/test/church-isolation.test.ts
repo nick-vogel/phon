@@ -1,6 +1,6 @@
 import { exports } from 'cloudflare:workers'
 import { describe, expect, it } from 'vitest'
-import { asMember, openSocket, readHistory, seedChurch } from './support/church.ts'
+import { asMember, openSocket, postMessage, readHistory, seedChurch } from './support/church.ts'
 
 /** Two churches that both have a channel called `sunday-team`, and one channel only B has. */
 async function seedTwoChurches() {
@@ -16,13 +16,6 @@ async function seedTwoChurches() {
     ],
   })
   return { a: a.churchId, b: b.churchId }
-}
-
-async function post(churchId: string, personId: string, channelId: string, body: string) {
-  const socket = await openSocket(churchId, personId, channelId)
-  socket.send({ type: 'send', body })
-  await socket.nextFrame()
-  socket.close()
 }
 
 describe('a member of one church and a channel of another', () => {
@@ -73,9 +66,9 @@ describe('a member of one church and a channel of another', () => {
 describe('two churches with a channel of the same ID', () => {
   it("keep separate histories: a post in one never reaches the other's", async () => {
     const { a, b } = await seedTwoChurches()
-    await post(b, 'bo', 'sunday-team', 'From church B')
+    await postMessage(b, 'bo', 'sunday-team', 'From church B')
 
-    await post(a, 'ana', 'sunday-team', 'From church A')
+    await postMessage(a, 'ana', 'sunday-team', 'From church A')
 
     expect((await readHistory(a, 'ana', 'sunday-team')).messages).toMatchObject([
       { churchId: a, authorId: 'ana', body: 'From church A' },
@@ -89,7 +82,7 @@ describe('two churches with a channel of the same ID', () => {
     const { a, b } = await seedTwoChurches()
     const boSocket = await openSocket(b, 'bo', 'sunday-team')
 
-    await post(a, 'ana', 'sunday-team', 'Only for church A')
+    await postMessage(a, 'ana', 'sunday-team', 'Only for church A')
     // A message in B's own channel, so the socket has something to receive before the check.
     boSocket.send({ type: 'send', body: 'Only for church B' })
 

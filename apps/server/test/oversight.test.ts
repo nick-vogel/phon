@@ -3,38 +3,25 @@ import type { OversightView } from '@phon/api-types'
 import { describe, expect, it } from 'vitest'
 import { syncChurch } from '../src/roster-sync.ts'
 import {
+  applyRoster,
   asMember,
   listChannels,
   openSocket,
+  postMessage,
   readHistory,
   readOversightLog,
   seedChurch,
+  setChannelMembers,
   setRole,
 } from './support/church.ts'
-import { ADULT_BIRTHDATE } from './support/people.ts'
+import { ana, ben, cy, dee, eli, fay, staff } from './support/fixtures.ts'
 
-const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
-const ben = { personId: 'ben', name: 'Ben Okafor' }
-const cy = { personId: 'cy', name: 'Cy Park' }
-const dee = { personId: 'dee', name: 'Dee Mensah' }
-const fay = { personId: 'fay', name: 'Fay Okafor', role: 'chat-admin' as const }
-const eli = { personId: 'eli', name: 'Eli Brandt' }
 const gus = { personId: 'gus', name: 'Gus Lindqvist', role: 'admin' as const }
-
-const staff = {
-  channelId: 'staff',
-  name: 'Staff',
-  kind: 'private' as const,
-  members: ['ben', 'cy', 'dee'],
-}
 
 describe('an admin reading a private channel they are not in', () => {
   it('lists it as oversight that they may not post in, and reads its history', async () => {
     const { churchId } = await seedChurch({ people: [ana, ben, cy, dee], channels: [staff] })
-    const benSocket = await openSocket(churchId, 'ben', 'staff')
-    benSocket.send({ type: 'send', body: 'Budget draft is in the drive' })
-    await benSocket.nextFrame()
-    benSocket.close()
+    await postMessage(churchId, 'ben', 'staff', 'Budget draft is in the drive')
 
     expect((await listChannels(churchId, 'ana')).channels).toEqual([
       { id: 'staff', name: 'Staff', kind: 'private', canPost: false, oversight: true },
@@ -73,29 +60,10 @@ describe('an admin reading a private channel they are not in', () => {
 describe("the author names on a private channel's history", () => {
   it('names each current author to an admin once the channel falls below three, and no one who left the church', async () => {
     const { churchId } = await seedChurch({ people: [ana, ben, cy, dee], channels: [staff] })
-    const benSocket = await openSocket(churchId, 'ben', 'staff')
-    benSocket.send({ type: 'send', body: 'Budget draft is in the drive' })
-    await benSocket.nextFrame()
-    benSocket.close()
-    const deeSocket = await openSocket(churchId, 'dee', 'staff')
-    deeSocket.send({ type: 'send', body: 'Thanks, reading it now' })
-    await deeSocket.nextFrame()
-    deeSocket.close()
+    await postMessage(churchId, 'ben', 'staff', 'Budget draft is in the drive')
+    await postMessage(churchId, 'dee', 'staff', 'Thanks, reading it now')
     // Dee leaves the church, so Ben and Cy are the channel's last two members, still current.
-    await env.CHURCH_DIRECTORY.getByName(churchId).applyRoster(churchId, {
-      people: [ana, ben, cy].map(({ personId, name }) => ({
-        personId,
-        name,
-        serves: true,
-        birthdate: ADULT_BIRTHDATE,
-        avatar: null,
-      })),
-      dropped: ['dee'],
-      groupTypes: null,
-      channels: [],
-      memberships: [],
-      leaders: [],
-    })
+    await applyRoster(churchId, [ana, ben, cy], { dropped: ['dee'] })
 
     const history = await readHistory(churchId, 'ana', 'staff')
 
@@ -239,13 +207,9 @@ describe('the oversight record', () => {
   })
 })
 
-/** Replaces Staff's members as the caller, through `PUT /channels/staff/members`. */
+/** Sets Staff's members as the caller. */
 function setStaff(churchId: string, callerId: string, personIds: string[]) {
-  return asMember(churchId, callerId, '/channels/staff/members', {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ personIds }),
-  })
+  return setChannelMembers(churchId, callerId, 'staff', personIds)
 }
 
 /** Who the oversight log says opened which channel, oldest first. */
@@ -306,32 +270,16 @@ describe('an admin who loses oversight', () => {
 
     // Planning Center turns out to hold a birthdate under 13 for Ana, so the roster sync drops her
     // and marks her as left, whatever her role.
-    const stayed = [gus, ben, cy, dee].map(({ personId, name }) => ({
-      personId,
-      name,
-      serves: true,
-      birthdate: ADULT_BIRTHDATE,
-      avatar: null,
-    }))
-    await env.CHURCH_DIRECTORY.getByName(churchId).applyRoster(churchId, {
-      people: stayed,
-      dropped: ['ana'],
-      groupTypes: null,
-      channels: [],
-      memberships: [],
-      leaders: [],
-    })
+    await applyRoster(churchId, [gus, ben, cy, dee], { dropped: ['ana'] })
     await syncChurch(env, churchId)
 
     expect((await socket.closed()).code).toBe(4403)
-    const bensSocket = await openSocket(churchId, 'ben', 'staff')
-    bensSocket.send({ type: 'send', body: 'After Ana left' })
-    await bensSocket.nextFrame()
+    await postMessage(churchId, 'ben', 'staff', 'After Ana left')
     expect(await gusSocket.nextFrame()).toMatchObject({
       type: 'message',
       message: { body: 'After Ana left' },
     })
-    for (const open of [gusSocket, bensSocket]) open.close()
+    gusSocket.close()
   })
 
   it('has their member socket closed when the roster sync takes them off a team', async () => {
@@ -342,19 +290,9 @@ describe('an admin who loses oversight', () => {
     })
     const socket = await openSocket(churchId, 'ana', 'team-11')
 
-    await env.CHURCH_DIRECTORY.getByName(churchId).applyRoster(churchId, {
-      people: [ana, ben, cy].map(({ personId, name }) => ({
-        personId,
-        name,
-        serves: true,
-        birthdate: ADULT_BIRTHDATE,
-        avatar: null,
-      })),
-      dropped: [],
-      groupTypes: null,
+    await applyRoster(churchId, [ana, ben, cy], {
       channels: [{ ...worship, keepName: false }],
       memberships: ['ben', 'cy'].map((personId) => ({ channelId: 'team-11', personId })),
-      leaders: [],
     })
     await syncChurch(env, churchId)
 
@@ -383,11 +321,7 @@ describe('an admin who loses oversight', () => {
     })
     const socket = await openSocket(churchId, 'ana', 'staff')
 
-    const set = await asMember(churchId, 'ana', '/channels/staff/members', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ personIds: ['ben', 'cy', 'dee'] }),
-    })
+    const set = await setChannelMembers(churchId, 'ana', 'staff', ['ben', 'cy', 'dee'])
     expect(set.status).toBe(204)
     expect((await socket.closed()).code).toBe(4403)
     expect(await readOversightLog(churchId, 'ana')).toEqual({ views: [] })

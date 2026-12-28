@@ -7,9 +7,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { envWithoutGitDiscovery } from './repo-root.mjs'
 
-// Git takes these before the repository's own settings, so a caller's export would name the author
-// and the committer.
-const IDENTITY = ['AUTHOR', 'COMMITTER'].flatMap((who) => [`GIT_${who}_NAME`, `GIT_${who}_EMAIL`])
+// Git takes these before the repository's own settings, so a caller's export or `git -c` would name
+// the author and the committer.
+const IDENTITY = [
+  ...['AUTHOR', 'COMMITTER'].flatMap((who) => [`GIT_${who}_NAME`, `GIT_${who}_EMAIL`]),
+  'GIT_CONFIG_COUNT',
+  'GIT_CONFIG_PARAMETERS',
+]
 
 /** What `git <args>` prints in `cwd`, under the repository's own identity. Throws when it fails. */
 export function gitIn(cwd, ...args) {

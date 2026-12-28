@@ -1,18 +1,21 @@
 import { runInDurableObject } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
-import type { ChannelList, ChannelSummary, Member, Role, SignInSession } from '@phon/api-types'
+import type { ChannelSummary, Member, Role, SignInSession } from '@phon/api-types'
 import { describe, expect, it, vi } from 'vitest'
 import { channelObjectName, HOLDER_HEADERS } from '../src/channel.ts'
 import type { ChurchDirectory } from '../src/church-directory.ts'
 import { syncAllChurches, syncChurch } from '../src/roster-sync.ts'
 import { envWithDirectory, envWithFailingEvict, passThrough } from './support/bindings.ts'
 import {
-  acceptSocket,
   asMember,
   enterBirthdate,
+  historyStatus,
+  json,
   listChannels,
+  listedOfKind,
   openSocket,
   postFrame,
+  postMessage,
   readBirthdate,
   readHistory,
   readMe,
@@ -23,21 +26,26 @@ import { runScheduled } from './support/deployed.ts'
 import { fakeExpoPush, tokenOf } from './support/expo-push.ts'
 import {
   asSession,
-  connectChurch,
-  connectSyncAccount,
-  pcoChurchId,
+  assignRole,
+  CHURCH_WIDE_POSTING,
+  churchWideOf,
+  connectAs,
+  connectedOrganization,
+  meWith,
+  openSessionSocket,
+  sendWith,
   signIn,
+  signInAs,
 } from './support/flows.ts'
+import { loggedWhile } from './support/logged.ts'
 import { network } from './support/network.ts'
 import { birthdateFor } from './support/people.ts'
 import {
-  type FakePlanningCenterOptions,
   fakePlanningCenter,
   fastForwardSecondWaits,
-  newOrganizationId,
   PLANNING_CENTER,
 } from './support/planning-center.ts'
-import { type FakeServicesOptions, type FakeTeam, fakeServices } from './support/services.ts'
+import type { FakeTeam, fakeServices } from './support/services.ts'
 
 const ana = { id: 'ana', name: 'Ana Ortiz' }
 const bo = { id: 'bo', name: 'Bo Lindqvist' }
@@ -67,53 +75,13 @@ const TEAMS: FakeTeam[] = [
 const SERVING = ['ana', 'bo', 'cy', 'dee', 'eli', 'fay', 'ivo', 'jun']
 
 /** A fresh Planning Center organization whose sync account an administrator has connected. */
-async function connectedChurch(
-  teams: FakeTeam[] = TEAMS,
-  options: {
-    planningCenter?: FakePlanningCenterOptions
-    rateLimit?: FakeServicesOptions['rateLimit']
-  } = {},
-) {
-  const planningCenter = fakePlanningCenter(options.planningCenter)
-  const organizationId = newOrganizationId()
-  const services = fakeServices(planningCenter, {
-    syncPersonId: 'sync',
-    teams,
-    ...(options.rateLimit === undefined ? {} : { rateLimit: options.rateLimit }),
-  })
-  const connect = await connectSyncAccount(planningCenter, {
-    organizationId,
-    personId: 'sync',
-    administrator: true,
-  })
-  expect(connect.session.status).toBe(204)
-  return { planningCenter, services, organizationId, churchId: pcoChurchId(organizationId) }
-}
-
-/** The status of a person's request for a channel's history. */
-async function historyStatus(churchId: string, personId: string, channelId: string) {
-  return (await asMember(churchId, personId, `/channels/${channelId}/messages`)).status
-}
-
-/** The IDs of the channels of one kind a person lists. */
-async function listedOfKind(churchId: string, personId: string, kind: string): Promise<string[]> {
-  const { channels } = await listChannels(churchId, personId)
-  return channels
-    .filter((channel) => channel.kind === kind)
-    .map((channel) => channel.id)
-    .sort()
+function connectedChurch(teams: FakeTeam[] = TEAMS) {
+  return connectedOrganization({ teams })
 }
 
 /** The Services calls made so far, with their bearer tokens and times. */
 function servicesCalls() {
   return network.calls().filter((call) => call.url.startsWith(`${PLANNING_CENTER}/services/`))
-}
-
-async function post(churchId: string, personId: string, channelId: string, body: string) {
-  const socket = await openSocket(churchId, personId, channelId)
-  socket.send({ type: 'send', body })
-  await socket.nextFrame()
-  socket.close()
 }
 
 describe('the roster sync', () => {
@@ -278,7 +246,7 @@ describe('the roster sync', () => {
   it('takes a team channel and its history from a person removed from the team, live socket included', async () => {
     const { churchId, services } = await connectedChurch()
     await runScheduled()
-    await post(churchId, 'ana', 'team-11', 'Rehearsal moved to 6')
+    await postMessage(churchId, 'ana', 'team-11', 'Rehearsal moved to 6')
     const bosSocket = await openSocket(churchId, 'bo', 'team-11')
 
     services.removeMember('11', 'bo')
@@ -332,12 +300,11 @@ describe('the roster sync', () => {
       pruneEmailSignIn: failing('email sign-in'),
       pruneUnder13Birthdates: failing('birthdates'),
     })
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
 
-    await syncChurch(envWithDirectory(churchId, directory), churchId)
+    const lines = await loggedWhile(() =>
+      syncChurch(envWithDirectory(churchId, directory), churchId),
+    )
 
-    const lines = logged.mock.calls.map(([line]) => String(line))
-    logged.mockRestore()
     expect(ran).toEqual([
       `sessions ${churchId}`,
       `email sign-in ${churchId}`,
@@ -358,7 +325,7 @@ describe('the roster sync', () => {
     services.addMember('11', bo)
     await runScheduled()
 
-    await post(churchId, 'ana', 'team-11', 'Welcome back')
+    await postMessage(churchId, 'ana', 'team-11', 'Welcome back')
     expect(await bosSocket.nextFrame()).toMatchObject({
       type: 'message',
       message: { body: 'Welcome back' },
@@ -386,12 +353,7 @@ describe('the roster sync', () => {
 
     services.removeMember('11', 'jun')
     await syncAllChurches(envWithFailingEvict(channelObjectName(churchId, 'team-11')))
-    const connect = await connectChurch(planningCenter, {
-      organizationId,
-      personId: 'jun',
-      administrator: true,
-    })
-    expect(connect.session.status).toBe(200)
+    await connectAs(planningCenter, organizationId, 'jun')
 
     expect(await junsSocket.closed()).toEqual({ code: 4403, reason: 'No longer a member' })
   })
@@ -422,9 +384,7 @@ describe('the roster sync', () => {
   it('takes away a person who left every team: no session works and no new sign-in starts', async () => {
     const { churchId, planningCenter, services, organizationId } = await connectedChurch()
     await runScheduled()
-    const first = await signIn(planningCenter, { organizationId, personId: 'eli' })
-    expect(first.session.status).toBe(200)
-    const { token } = JSON.parse(first.sessionBody) as SignInSession
+    const token = await signInAs(planningCenter, organizationId, 'eli')
     expect((await asSession(token, '/me')).status).toBe(200)
 
     services.removeMember('12', 'eli')
@@ -443,13 +403,8 @@ describe('the roster sync', () => {
     const expo = fakeExpoPush()
     const { churchId, planningCenter, services, organizationId } = await connectedChurch()
     await runScheduled()
-    const first = await signIn(planningCenter, { organizationId, personId: 'eli' })
-    const { token } = JSON.parse(first.sessionBody) as SignInSession
-    const registered = await asSession(token, '/devices', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ token: tokenOf('eli') }),
-    })
+    const token = await signInAs(planningCenter, organizationId, 'eli')
+    const registered = await asSession(token, '/devices', json('POST', { token: tokenOf('eli') }))
     expect(registered.status).toBe(204)
     expect((await registerDevice(churchId, 'dee', tokenOf('dee'))).status).toBe(204)
 
@@ -479,20 +434,13 @@ describe('the roster sync', () => {
   it('never brings back the session of a person who left and returns by connecting the church', async () => {
     const { planningCenter, services, organizationId } = await connectedChurch()
     await runScheduled()
-    const first = await signIn(planningCenter, { organizationId, personId: 'eli' })
-    const { token } = JSON.parse(first.sessionBody) as SignInSession
+    const token = await signInAs(planningCenter, organizationId, 'eli')
 
     services.removeMember('12', 'eli')
     await runScheduled()
-    const connect = await connectChurch(planningCenter, {
-      organizationId,
-      personId: 'eli',
-      administrator: true,
-    })
-    expect(connect.session.status).toBe(200)
+    const connected = await connectAs(planningCenter, organizationId, 'eli')
 
     expect((await asSession(token, '/me')).status).toBe(401)
-    const { token: connected } = JSON.parse(connect.sessionBody) as SignInSession
     expect((await asSession(connected, '/me')).status).toBe(200)
   })
 })
@@ -504,14 +452,9 @@ describe('the roster sync', () => {
  */
 async function churchWithOfficeAdmin() {
   const church = await connectedChurch()
-  const connect = await connectChurch(church.planningCenter, {
-    organizationId: church.organizationId,
-    personId: 'ivy',
-    administrator: true,
-    claims: { name: 'Ivy Chen' },
+  const token = await connectAs(church.planningCenter, church.organizationId, 'ivy', {
+    name: 'Ivy Chen',
   })
-  expect(connect.session.status).toBe(200)
-  const { token } = JSON.parse(connect.sessionBody) as SignInSession
   return { ...church, ivyToken: token }
 }
 
@@ -527,9 +470,7 @@ const IVY_PHOTO = 'https://avatars.planningcenteronline.com/uploads/person/ivy-1
 
 /** What a person's own `/me` shows of their age: the channels they may create, and their photo. */
 async function profileOf(token: string): Promise<Pick<Member, 'canCreate' | 'avatar'>> {
-  const response = await asSession(token, '/me')
-  expect(response.status).toBe(200)
-  const { canCreate, avatar } = (await response.json()) as Member
+  const { canCreate, avatar } = await meWith(token)
   return { canCreate, avatar }
 }
 
@@ -544,85 +485,12 @@ async function signInAndMe(
   return meOf((JSON.parse(run.sessionBody) as SignInSession).token)
 }
 
-/** The church-wide channels a person lists with a session: `open` and `announcements` kinds. */
-async function churchWideOf(token: string) {
-  const response = await asSession(token, '/channels')
-  expect(response.status).toBe(200)
-  const { channels } = (await response.json()) as ChannelList
-  return channels.filter((channel) => channel.kind === 'open' || channel.kind === 'announcements')
-}
-
-/** Opens a channel's WebSocket with a session, through the deployed entry. */
-async function sessionSocket(token: string, channelId: string) {
-  const response = await asSession(token, `/channels/${channelId}/socket`, {
-    headers: { upgrade: 'websocket' },
-  })
-  return acceptSocket(response, channelId)
-}
-
-/** Sends one message with a session on a fresh socket, and answers the first frame back. */
-async function sendWith(token: string, channelId: string, body: string) {
-  const socket = await sessionSocket(token, channelId)
-  try {
-    socket.send({ type: 'send', body })
-    return await socket.nextFrame()
-  } finally {
-    socket.close()
-  }
-}
-
-/** The church-wide channels, each as a person who may post in all four lists it. */
-const CHURCH_WIDE_POSTING = [
-  {
-    id: 'announcements',
-    name: 'announcements',
-    kind: 'announcements',
-    canPost: true,
-    unread: false,
-    mentions: 0,
-    lastMessage: null,
-    alertLevel: 'every-message',
-  },
-  {
-    id: 'general',
-    name: 'general',
-    kind: 'open',
-    canPost: true,
-    unread: false,
-    mentions: 0,
-    lastMessage: null,
-    alertLevel: 'mentions',
-  },
-  {
-    id: 'off-topic',
-    name: 'off-topic',
-    kind: 'open',
-    canPost: true,
-    unread: false,
-    mentions: 0,
-    lastMessage: null,
-    alertLevel: 'mentions',
-  },
-  {
-    id: 'prayer-requests',
-    name: 'prayer-requests',
-    kind: 'open',
-    canPost: true,
-    unread: false,
-    mentions: 0,
-    lastMessage: null,
-    alertLevel: 'mentions',
-  },
-]
-
-/** Sets a person's role as an admin, through the deployed entry. */
-async function assignRole(adminToken: string, personId: string, role: Role) {
-  const response = await asSession(adminToken, `/people/${personId}/role`, {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ role }),
-  })
-  expect(response.status).toBe(204)
+/** Makes a private channel with an admin's session, and answers its ID. */
+async function createPrivateAs(token: string, name: string, memberIds: string[]): Promise<string> {
+  const body = { name, kind: 'private', memberIds }
+  const response = await asSession(token, '/channels', json('POST', body))
+  expect(response.status).toBe(201)
+  return ((await response.json()) as ChannelSummary).id
 }
 
 describe('the roster sync and the people who hold a role', () => {
@@ -642,8 +510,7 @@ describe('the roster sync and the people who hold a role', () => {
   it('still marks a member on no team as left, beside an admin on no team who stays', async () => {
     const { planningCenter, services, organizationId, ivyToken } = await churchWithOfficeAdmin()
     await runScheduled()
-    const cy = await signIn(planningCenter, { organizationId, personId: 'cy' })
-    const { token: cyToken } = JSON.parse(cy.sessionBody) as SignInSession
+    const cyToken = await signInAs(planningCenter, organizationId, 'cy')
 
     services.removeMember('12', 'cy')
     await runScheduled()
@@ -663,9 +530,7 @@ describe('the roster sync and the people who hold a role', () => {
     services.removeMember('11', 'bo')
     services.removeMember('14', 'bo')
     await runScheduled()
-    const bo = await signIn(planningCenter, { organizationId, personId: 'bo' })
-    expect(bo.session.status).toBe(200)
-    const { token: boToken } = JSON.parse(bo.sessionBody) as SignInSession
+    const boToken = await signInAs(planningCenter, organizationId, 'bo')
 
     await assignRole(ivyToken, 'bo', 'member')
     expect(await meOf(boToken)).toEqual({ status: 200, role: 'member' })
@@ -693,7 +558,7 @@ describe('the roster sync and the people who hold a role', () => {
       type: 'message',
       message: { authorId: 'ivy', body: 'The office is closed Monday' },
     })
-    const me = (await (await asSession(ivyToken, '/me')).json()) as Member
+    const me = await meWith(ivyToken)
     expect(me.canCreate).toEqual(['open', 'private'])
   })
 
@@ -706,9 +571,7 @@ describe('the roster sync and the people who hold a role', () => {
     services.removeMember('14', 'bo')
     await runScheduled()
     await runScheduled()
-    const bo = await signIn(planningCenter, { organizationId, personId: 'bo' })
-    expect(bo.session.status).toBe(200)
-    const { token: boToken } = JSON.parse(bo.sessionBody) as SignInSession
+    const boToken = await signInAs(planningCenter, organizationId, 'bo')
 
     expect(await churchWideOf(boToken)).toEqual(CHURCH_WIDE_POSTING)
     for (const channelId of ['general', 'announcements']) {
@@ -717,7 +580,7 @@ describe('the roster sync and the people who hold a role', () => {
         message: { authorId: 'bo', body: `Hello ${channelId}` },
       })
     }
-    const me = (await (await asSession(boToken, '/me')).json()) as Member
+    const me = await meWith(boToken)
     expect(me.canCreate).toEqual(['open'])
   })
 
@@ -725,11 +588,11 @@ describe('the roster sync and the people who hold a role', () => {
     const { churchId, ivyToken } = await churchWithOfficeAdmin()
     // The sync that makes general, and reads that Ivy is an adult, who may open it.
     await runScheduled()
-    const ivysSocket = await sessionSocket(ivyToken, 'general')
+    const ivysSocket = await openSessionSocket(ivyToken, 'general')
 
     await runScheduled()
 
-    await post(churchId, 'ana', 'general', 'Coffee in the lobby')
+    await postMessage(churchId, 'ana', 'general', 'Coffee in the lobby')
     expect(await ivysSocket.nextFrame()).toMatchObject({
       type: 'message',
       message: { authorId: 'ana', body: 'Coffee in the lobby' },
@@ -741,8 +604,7 @@ describe('the roster sync and the people who hold a role', () => {
     const { planningCenter, services, organizationId, ivyToken } = await churchWithOfficeAdmin()
     await runScheduled()
     await assignRole(ivyToken, 'eli', 'admin')
-    const eli = await signIn(planningCenter, { organizationId, personId: 'eli' })
-    const { token: eliToken } = JSON.parse(eli.sessionBody) as SignInSession
+    const eliToken = await signInAs(planningCenter, organizationId, 'eli')
     expect(await meOf(eliToken)).toEqual({ status: 200, role: 'admin' })
 
     services.setBirthdate('eli', birthdateFor(12))
@@ -786,12 +648,7 @@ describe("the roster sync and a role holder's Planning Center profile", () => {
         status: 403,
         role: undefined,
       })
-      const ana = await connectChurch(planningCenter, {
-        organizationId,
-        personId: 'ana',
-        administrator: true,
-      })
-      expect(ana.session.status).toBe(200)
+      await connectAs(planningCenter, organizationId, 'ana')
       expect(await signInAndMe(planningCenter, organizationId, 'ana')).toEqual({
         status: 200,
         role: 'admin',
@@ -821,31 +678,18 @@ describe("the roster sync and a role holder's Planning Center profile", () => {
   it('brings back a departed admin who rejoins a team as a member, with no oversight of private channels', async () => {
     const { planningCenter, services, organizationId, ivyToken } = await churchWithOfficeAdmin()
     await runScheduled()
-    const created = await asSession(ivyToken, '/channels', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'Staff', kind: 'private', memberIds: ['ana', 'bo', 'cy'] }),
-    })
-    expect(created.status).toBe(201)
-    const staffId = ((await created.json()) as ChannelSummary).id
+    const staffId = await createPrivateAs(ivyToken, 'Staff', ['ana', 'bo', 'cy'])
     planningCenter.holdProfile('ivy', 'inactive')
     await runScheduled()
     expect(await meOf(ivyToken)).toEqual({ status: 401, role: undefined })
-    const ana = await connectChurch(planningCenter, {
-      organizationId,
-      personId: 'ana',
-      administrator: true,
-    })
-    expect(ana.session.status).toBe(200)
+    await connectAs(planningCenter, organizationId, 'ana')
 
     planningCenter.holdProfile('ivy', 'active')
     services.addMember('12', { id: 'ivy', name: 'Ivy Chen' })
     await runScheduled()
 
-    const ivy = await signIn(planningCenter, { organizationId, personId: 'ivy' })
-    expect(ivy.session.status).toBe(200)
-    const { token } = JSON.parse(ivy.sessionBody) as SignInSession
-    const me = (await (await asSession(token, '/me')).json()) as Member
+    const token = await signInAs(planningCenter, organizationId, 'ivy')
+    const me = await meWith(token)
     expect({ role: me.role, canReadOversight: me.canReadOversight }).toEqual({
       role: 'member',
       canReadOversight: false,
@@ -882,13 +726,7 @@ describe("the roster sync and a role holder's Planning Center profile", () => {
       const { planningCenter, services, organizationId, churchId, ivyToken } =
         await churchWithOfficeAdmin()
       await runScheduled()
-      const created = await asSession(ivyToken, '/channels', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name: 'Staff', kind: 'private', memberIds: ['ana', 'bo', 'cy'] }),
-      })
-      expect(created.status).toBe(201)
-      const staffId = ((await created.json()) as ChannelSummary).id
+      const staffId = await createPrivateAs(ivyToken, 'Staff', ['ana', 'bo', 'cy'])
       await runInDurableObject(env.CHURCH_DIRECTORY.getByName(churchId), (_directory, state) => {
         state.storage.sql.exec(
           `INSERT INTO people (church_id, person_id, name, role, serves, left_at)
@@ -901,10 +739,8 @@ describe("the roster sync and a role holder's Planning Center profile", () => {
       services.addMember('12', { id: 'kai', name: 'Kai Novak' })
       await runScheduled()
 
-      const kai = await signIn(planningCenter, { organizationId, personId: 'kai' })
-      expect(kai.session.status).toBe(200)
-      const { token } = JSON.parse(kai.sessionBody) as SignInSession
-      const me = (await (await asSession(token, '/me')).json()) as Member
+      const token = await signInAs(planningCenter, organizationId, 'kai')
+      const me = await meWith(token)
       expect({ role: me.role, canReadOversight: me.canReadOversight }).toEqual({
         role: 'member',
         canReadOversight: false,
@@ -994,7 +830,7 @@ describe('the roster sync and the birthdate and photo of a role holder on no tea
       const { planningCenter, churchId, ivyToken } = await churchWithOfficeAdmin()
       planningCenter.holdProfile('ivy', 'active', { avatar: IVY_PHOTO })
       await runScheduled()
-      const socket = await sessionSocket(ivyToken, 'general')
+      const socket = await openSessionSocket(ivyToken, 'general')
       planningCenter.holdProfile('ivy', 'active', { birthdate, avatar: IVY_PHOTO })
 
       await runScheduled()
@@ -1044,7 +880,7 @@ describe('the roster sync and the birthdate and photo of a role holder on no tea
   ])('takes out an admin whose profile %s, live socket included', async (_what, fields) => {
     const { planningCenter, organizationId, ivyToken } = await churchWithOfficeAdmin()
     await runScheduled()
-    const socket = await sessionSocket(ivyToken, 'announcements')
+    const socket = await openSessionSocket(ivyToken, 'announcements')
     planningCenter.holdProfile('ivy', 'active', { avatar: IVY_PHOTO, ...fields })
 
     await runScheduled()
@@ -1096,13 +932,7 @@ describe('the roster sync and a private channel', () => {
   it('closes a private channel to its last two members once the third leaves the church, live sockets included, and an admin still reads it', async () => {
     const { churchId, services, ivyToken } = await churchWithOfficeAdmin()
     await runScheduled()
-    const created = await asSession(ivyToken, '/channels', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'Core', kind: 'private', memberIds: ['bo', 'cy', 'eli'] }),
-    })
-    expect(created.status).toBe(201)
-    const channelId = ((await created.json()) as ChannelSummary).id
+    const channelId = await createPrivateAs(ivyToken, 'Core', ['bo', 'cy', 'eli'])
     const bosSocket = await openSocket(churchId, 'bo', channelId)
     const cysSocket = await openSocket(churchId, 'cy', channelId)
 
@@ -1153,7 +983,8 @@ describe("the roster sync and Planning Center's rate limit", () => {
     try {
       // Two people on one page of the fake, and a leader not listed among them: three in all.
       const worship = { id: '11', name: 'Worship', members: [ana, bo], leaders: [ivo] }
-      const { churchId } = await connectedChurch([worship], {
+      const { churchId } = await connectedOrganization({
+        teams: [worship],
         rateLimit: { limit: 2, periodSeconds: 1 },
       })
 
@@ -1219,9 +1050,10 @@ describe("the roster sync's token", () => {
 
   it('refreshes an access token about to expire before it reads, and reads with the new one', async () => {
     // Every token expires within the refresh margin, so every sync refreshes.
-    const { planningCenter, churchId, services } = await connectedChurch(TEAMS, {
-      planningCenter: { codeTokenLifetime: 60, refreshTokenLifetime: 60 },
-    })
+    const { planningCenter, churchId, services } = await connectedOrganization(
+      { teams: TEAMS },
+      fakePlanningCenter({ codeTokenLifetime: 60, refreshTokenLifetime: 60 }),
+    )
     let previous = planningCenter.accessTokenOf('sync')
 
     // The second sync can refresh only with the refresh token the first one stored, because
@@ -1248,17 +1080,6 @@ describe("the roster sync's token", () => {
 })
 
 describe('a sync that finds no one on any Services team', () => {
-  /** Runs a sync tick with `console.error` quiet, and answers every line it logged. */
-  async function loggedSync(): Promise<string[]> {
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
-    try {
-      await runScheduled()
-      return logged.mock.calls.map((call) => call.map(String).join(' '))
-    } finally {
-      logged.mockRestore()
-    }
-  }
-
   it.each([
     [
       'no teams',
@@ -1290,12 +1111,11 @@ describe('a sync that finds no one on any Services team', () => {
   ])('is held back and logged when the church had people on teams: %s', async (_name, empty) => {
     const { services, planningCenter, organizationId, churchId } = await connectedChurch()
     await runScheduled()
-    const run = await signIn(planningCenter, { organizationId, personId: 'bo' })
-    const { token } = JSON.parse(run.sessionBody) as SignInSession
+    const token = await signInAs(planningCenter, organizationId, 'bo')
     const socket = await openSocket(churchId, 'cy', 'team-12')
 
     empty(services)
-    const lines = await loggedSync()
+    const lines = await loggedWhile(runScheduled)
 
     expect(lines.filter((line) => line.includes(churchId) && line.includes('held'))).toHaveLength(1)
     expect((await asSession(token, '/me')).status).toBe(200)
@@ -1314,7 +1134,7 @@ describe('a sync that finds no one on any Services team', () => {
     for (const id of ['ana', 'ivo', 'jun']) services.removeMember('11', id)
     for (const id of ['cy', 'dee', 'eli', 'fay']) services.removeMember('12', id)
     for (const id of ['ana', 'ivo']) services.removeMember('14', id)
-    await loggedSync()
+    await loggedWhile(runScheduled)
 
     expect(await socket.closed()).toEqual({ code: 4403, reason: 'No longer a member' })
     expect((await asMember(churchId, 'bo', '/me')).status).toBe(404)
@@ -1329,20 +1149,15 @@ describe('a sync that finds no one on any Services team', () => {
     await runScheduled()
     services.setBirthdate('bo', birthdateFor(12))
 
-    expect((await loggedSync()).filter((line) => line.includes('held'))).toEqual([])
+    expect((await loggedWhile(runScheduled)).filter((line) => line.includes('held'))).toEqual([])
     expect((await asMember(churchId, 'bo', '/me')).status).toBe(404)
   })
 
   it('is applied, and logs nothing, at a church that never had people on a team', async () => {
     const { planningCenter, organizationId, churchId } = await connectedChurch([])
-    const admin = await connectChurch(planningCenter, {
-      organizationId,
-      personId: 'ana',
-      administrator: true,
-    })
-    expect(admin.session.status).toBe(200)
+    await connectAs(planningCenter, organizationId, 'ana')
 
-    const lines = await loggedSync()
+    const lines = await loggedWhile(runScheduled)
 
     expect(lines).toEqual([])
     expect(await historyStatus(churchId, 'ana', 'announcements')).toBe(200)
@@ -1353,14 +1168,15 @@ describe('a sync that finds no one on any Services team', () => {
       { id: '11', name: 'Worship', members: [ana, bo, cy], leaders: [] },
     ])
     await runScheduled()
-    const run = await signIn(planningCenter, { organizationId, personId: 'ana' })
-    const { token } = JSON.parse(run.sessionBody) as SignInSession
+    const token = await signInAs(planningCenter, organizationId, 'ana')
     for (const { id } of [ana, bo, cy]) services.removeMember('11', id)
-    expect((await loggedSync()).filter((line) => line.includes('held'))).toHaveLength(1)
+    expect((await loggedWhile(runScheduled)).filter((line) => line.includes('held'))).toHaveLength(
+      1,
+    )
 
     services.addMember('11', ana)
     services.addMember('11', bo)
-    const lines = await loggedSync()
+    const lines = await loggedWhile(runScheduled)
 
     expect(lines).toEqual([])
     // The session from before the held sync: leaving and coming back would have ended it.
@@ -1388,10 +1204,7 @@ describe('a sync account connected again while its old tokens are being refreshe
     ['refuses the old refresh', () => Response.json({}, { status: 401 })],
   ])('keeps its new tokens when Planning Center %s', async (_name, refresh) => {
     const churchId = `church-${crypto.randomUUID()}`
-    let answer = () => {}
-    const held = new Promise<void>((resolve) => {
-      answer = resolve
-    })
+    const { promise: held, resolve: answer } = Promise.withResolvers<void>()
     network.stub('POST', `${PLANNING_CENTER}/oauth/token`, async () => {
       await held
       return refresh()
@@ -1418,10 +1231,7 @@ describe('a token refresh Planning Center never answers', () => {
     const churchId = `church-${crypto.randomUUID()}`
     const deadline = new AbortController()
     const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal)
-    let asked = () => {}
-    const reached = new Promise<void>((resolve) => {
-      asked = resolve
-    })
+    const { promise: reached, resolve: asked } = Promise.withResolvers<void>()
     network.stub(
       'POST',
       `${PLANNING_CENTER}/oauth/token`,

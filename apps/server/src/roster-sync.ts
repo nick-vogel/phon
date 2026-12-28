@@ -29,7 +29,7 @@ import {
  */
 
 /** A team's channel, keyed on its Planning Center team ID so it survives a rename. */
-export function teamChannelId(teamId: string): string {
+function teamChannelId(teamId: string): string {
   return `team-${teamId}`
 }
 
@@ -47,7 +47,7 @@ const CHURCH_WIDE = [
  * (`YYYY-MM-DD`) or null for none on file and their `photo_url` as Services sent it (null for
  * none), and its live teams.
  */
-export interface ServicesRoster {
+interface ServicesRoster {
   people: Array<{
     personId: string
     name: string
@@ -315,7 +315,7 @@ export async function closeLostSockets(env: Env, directory: Directory, churchId:
  * Reads every live Services team, its people and its leaders. Archived or deleted teams and
  * archived people are skipped, and a leader counts as a member of their own team.
  */
-export async function readRoster(accessToken: string): Promise<ServicesRoster> {
+async function readRoster(accessToken: string): Promise<ServicesRoster> {
   const people = new Map<
     string,
     { name: string; birthdate: string | null; photoUrl: string | null }
@@ -493,7 +493,7 @@ function groupOnlyPeople(roster: ServicesRoster, groups: SyncedGroup[]): string[
  * birthdate on file or null for none, their `avatar` as People sent it or null for none, and whether
  * People marks them a child.
  */
-export interface PeopleProfile {
+interface PeopleProfile {
   birthdate: string | null
   avatar: string | null
   child: boolean
@@ -503,7 +503,7 @@ export interface PeopleProfile {
  * Reads each person's birthdate, photo and child mark from Planning Center People
  * (`GET /people/v2/people/:id`), with the sync account's token.
  */
-export async function readProfiles(
+async function readProfiles(
   accessToken: string,
   personIds: string[],
 ): Promise<Map<string, PeopleProfile>> {
@@ -526,7 +526,7 @@ export async function readProfiles(
  * What one read of a People profile found: an active or an inactive one (its `status`), with the
  * birthdate, photo and child mark it holds; none at all (`missing`, a 404); or nothing to go on (`unknown`).
  */
-export type ProfileRead =
+type ProfileRead =
   | { found: 'active' | 'inactive'; profile: PeopleProfile }
   | { found: 'missing' }
   | { found: 'unknown' }
@@ -537,7 +537,7 @@ export type ProfileRead =
  * a refusal, 429 after the retries, a server error, a call that throws, a body that is no JSON, a
  * record for anyone else, and a `status` other than `active` or `inactive`. Never throws.
  */
-export async function readProfile(accessToken: string, personId: string): Promise<ProfileRead> {
+async function readProfile(accessToken: string, personId: string): Promise<ProfileRead> {
   let read: Collection
   try {
     read = await planningCenterGet(`/people/v2/people/${encodeURIComponent(personId)}`, accessToken)
