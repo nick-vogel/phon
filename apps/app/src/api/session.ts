@@ -59,6 +59,18 @@ export async function clearSession(token?: string): Promise<void> {
   await SecureStore.deleteItemAsync(SESSION_STORAGE_KEY)
 }
 
+/**
+ * Deletes a session the phone still stores after its sign-out, and no other: a start that could not
+ * read the store shows no one signed in, though a good session may be in it. Answers whether it is
+ * gone. While someone is signed in the store is theirs to write, so nothing is deleted.
+ */
+export async function forgetStoredSession(token: string): Promise<boolean> {
+  if ((await SecureStore.getItemAsync(SESSION_STORAGE_KEY)) !== token) return true
+  if (state.get().token !== null) return false
+  await SecureStore.deleteItemAsync(SESSION_STORAGE_KEY)
+  return true
+}
+
 /** Calls `listener` whenever the session changes. Returns the unsubscribe. */
 export const subscribeSession = state.subscribe
 

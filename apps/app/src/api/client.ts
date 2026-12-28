@@ -40,6 +40,7 @@ import {
   bearerToken,
   churchOf,
   clearSession,
+  forgetStoredSession,
   signOutsToFinish,
   subscribeSession,
 } from './session'
@@ -517,9 +518,8 @@ export async function finishSignOuts(readDeviceToken: () => Promise<string | nul
       const current = bearerToken()
       return current !== null && churchOf(current) === churchOf(token) ? null : deviceToken
     })
-    // With nobody signed in, a stored session is one the phone failed to delete.
-    if (bearerToken() === null) await clearSession()
-    if (over) await signOutsToFinish.remove(token)
+    const gone = await forgetStoredSession(token)
+    if (over && gone) await signOutsToFinish.remove(token)
   }
 }
 

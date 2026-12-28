@@ -25,9 +25,16 @@ const sentSignOuts = () =>
 
 /**
  * Starts the app's session and sign-out modules afresh, as a new launch does. The modules take the
- * secure store's functions as they load, so `failing` names the ones that fail in this launch alone.
+ * secure store's functions as they load, so `failing` names the ones that fail in this launch alone,
+ * and `failingRead` the key whose first read does.
  */
-async function launch({ failing = [] }: { failing?: ('setItemAsync' | 'deleteItemAsync')[] } = {}) {
+async function launch({
+  failing = [],
+  failingRead,
+}: {
+  failing?: ('setItemAsync' | 'deleteItemAsync')[]
+  failingRead?: string
+} = {}) {
   let app!: typeof import('../../src/sign-out') & typeof import('../../src/api/session')
   jest.isolateModules(() => {
     const secureStore = require('expo-secure-store')
@@ -36,6 +43,11 @@ async function launch({ failing = [] }: { failing?: ('setItemAsync' | 'deleteIte
       secureStore[call] = async () => {
         throw new Error('keychain locked')
       }
+    }
+    let reads = 0
+    secureStore.getItemAsync = async (key: string) => {
+      if (key === failingRead && reads++ === 0) throw new Error('keychain locked')
+      return working.getItemAsync(key)
     }
     app = { ...require('../../src/sign-out'), ...require('../../src/api/session') }
     Object.assign(secureStore, working)
@@ -164,6 +176,17 @@ test('someone who signs in while the phone looks up its push token keeps their a
   await app.finishSignOuts()
 
   expect(sentSignOuts()).toEqual([['Bearer church-1.left', undefined]])
+})
+
+test('a start that cannot read the newer session leaves it for the next one', async () => {
+  await signOutOffline()
+  await (await launch()).saveSession('church-1.newer')
+  const app = await launch({ failingRead: SESSION_STORAGE_KEY })
+  expect(app.bearerToken()).toBeNull()
+
+  await app.finishSignOuts()
+
+  expect((await launch()).bearerToken()).toBe('church-1.newer')
 })
 
 test('a sign-out still under way is not sent a second time', async () => {
