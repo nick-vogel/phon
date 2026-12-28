@@ -71,8 +71,9 @@ export interface Reaction {
 
 /**
  * The answer to `POST /channels/:channelId/images` (201): the message it posted. The upload is a
- * `multipart/form-data` body with one `image` file part, an optional `body` caption part, and an
- * optional `teamAnnouncement` or `urgent` part, which asks for that option only when it is `true`.
+ * `multipart/form-data` body with one `image` file part, an optional `body` caption part of at most
+ * `MAX_MESSAGE_LENGTH` characters (400 for a longer one), and an optional `teamAnnouncement` or
+ * `urgent` part, which asks for that option only when it is `true`.
  */
 export interface ImagePosted {
   message: Message
