@@ -180,7 +180,7 @@ const channelListeners = new Set<() => void>()
 
 /**
  * Listens for a change to the signed-in member's channels that the app learned of, such as a
- * channel they created or read, so the channel bar can load them again. Answers the unsubscribe.
+ * channel they created or read, so the channel list can load them again. Answers the unsubscribe.
  */
 export function subscribeChannelsChanged(listener: () => void): () => void {
   channelListeners.add(listener)
@@ -190,7 +190,7 @@ export function subscribeChannelsChanged(listener: () => void): () => void {
 }
 
 /**
- * Tells the channel bar of a change to the signed-in member's channels that the app learned of,
+ * Tells the channel list of a change to the signed-in member's channels that the app learned of,
  * such as a channel created here, a read marker the server took, or a channel the server took
  * them out of.
  */
@@ -236,7 +236,7 @@ export async function setGroupTypeSync(groupTypeId: string, enabled: boolean): P
   })
 }
 
-/** Creates a channel, and tells the channel bar. Answers the new channel as the server made it. */
+/** Creates a channel, and tells the channel list. Answers the new channel as the server made it. */
 export async function createChannel(request: CreateChannelRequest): Promise<ChannelSummary> {
   const response = await call('/channels', { method: 'POST', body: request })
   const created = (await response.json()) as ChannelSummary

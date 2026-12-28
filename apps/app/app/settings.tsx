@@ -14,19 +14,18 @@ import { ListRow } from '../src/ui/list-row'
 import { SectionHeader } from '../src/ui/section-header'
 import { useAnnounced } from '../src/use-announced'
 
-/**
- * Settings, pushed from the channel list's header: everything the drawer held but the channels.
- * The member rows, Appearance and Sign out show for everyone, and each Admin row by the server's
- * permission (`src/settings-sections.ts`). The member loads each time the screen gains focus, and
- * no Admin row shows while it loads or when it fails. The Appearance group's control picks System,
- * Light or Dark; the device keeps the choice, and every open screen follows it at once. Once the
- * member loads, a header above the groups shows their avatar, their photo or their initials, and
- * their name; nothing shows there while it loads or when it fails. Sign out shows a spinner and
- * takes no tap while it runs.
- */
 /** The Settings header's avatar diameter, in points. */
 const HEADER_AVATAR_SIZE = 64
 
+/**
+ * Settings, pushed from the channel list's header. The member rows, Appearance and Sign out show
+ * for everyone, and each Admin row by the server's permission (`src/settings-sections.ts`). The
+ * member loads each time the screen gains focus, and no Admin row shows while it loads or when it
+ * fails. The Appearance group's control picks System, Light or Dark; the device keeps the choice,
+ * and every open screen follows it at once. Once the member loads, a header above the groups shows
+ * their avatar, their photo or their initials, and their name; nothing shows there while it loads
+ * or when it fails. Sign out shows a spinner and takes no tap while it runs.
+ */
 export default function Settings() {
   const router = useRouter()
   const { tokens, mode } = useTheme()
