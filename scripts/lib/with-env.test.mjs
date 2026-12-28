@@ -254,11 +254,13 @@ describe('package.json', () => {
     )
   })
 
-  // Anti-vacuity: every profile has its script, and each wrapped script names a known profile.
-  it('runs every profile, and only a known profile, through the wrapper', () => {
-    const wrapped = Object.values(scripts)
-      .map((line) => /^node scripts\/with-env\.mjs (\S+)$/.exec(line)?.[1])
-      .filter(Boolean)
-    expect(wrapped.sort()).toEqual(Object.keys(PROFILES).sort())
+  // By name and whole command, so a wrapped build, or a profile with an argument after it, fails.
+  it('runs each profile, and nothing else, through the wrapper', () => {
+    const wrapped = Object.entries(scripts).filter(([, line]) => line.includes('with-env.mjs'))
+    const expected = Object.keys(PROFILES).map((name) => [
+      name,
+      `node scripts/with-env.mjs ${name}`,
+    ])
+    expect(wrapped.sort()).toEqual(expected.sort())
   })
 })

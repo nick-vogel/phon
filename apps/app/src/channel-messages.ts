@@ -235,7 +235,7 @@ export function memberReads<T>({
  * How long a channel screen waits to read its people list again after `failures` reads in a row
  * have failed: two seconds after the first, doubling up to a minute.
  */
-export function peopleRetryMs(failures: number): number {
+function peopleRetryMs(failures: number): number {
   return Math.min(2000 * 2 ** (failures - 1), 60_000)
 }
 

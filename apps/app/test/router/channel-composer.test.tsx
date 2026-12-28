@@ -1,8 +1,9 @@
 import type { ChannelPeople, Flags, Gif, GifSearchResults } from '@phon/api-types'
-import { act, fireEvent, screen, testRouter, waitFor } from 'expo-router/testing-library'
+import { fireEvent, screen, testRouter, waitFor } from 'expo-router/testing-library'
+import { tapSend } from './bubble-gestures'
 import { installChannelSocket } from './channel-socket'
 import { layOutChat } from './chat-layout'
-import { answerServer, holdServer, openLink } from './fakes'
+import { answerServer, holdServer, openLink, serverRequests } from './fakes'
 import { CHANNELS, MEMBER, signIn } from './signed-in'
 import { startApp } from './start-app'
 
@@ -11,10 +12,6 @@ import { startApp } from './start-app'
 // whether a tap on the disabled Send circle reaches nothing on a phone are for the Simulator walk
 // too. They observe the button's state as the accessibility tree reports it to VoiceOver and
 // TalkBack.
-
-const { fireGestureHandler, getByGestureTestId } = jest.requireActual<
-  typeof import('react-native-gesture-handler/jest-utils')
->('react-native-gesture-handler/lib/module/jestUtils')
 
 beforeEach(() => {
   installChannelSocket().hold()
@@ -99,6 +96,9 @@ describe('the trending GIFs', () => {
     return screen.findByPlaceholderText('Search KLIPY')
   }
 
+  /** What the app's latest request to a route asked for. */
+  const asked = (route: string) => serverRequests.findLast((sent) => sent.route === route)?.search
+
   test('show before the member types, a page at a time, and again once the field is cleared', async () => {
     await openChannel({ ops_gif_search: true })
     answerServer('GET', '/gifs/trending', page(['wave', 'clap'], { hasNext: true }))
@@ -110,9 +110,11 @@ describe('the trending GIFs', () => {
     answerServer('GET', '/gifs/trending', page(['bow'], { page: 2 }))
     await fireEvent(screen.getByRole('imagebutton', { name: 'A wave GIF' }), 'onEndReached')
     await waitFor(() => expect(shown()).toEqual(['A wave GIF', 'A clap GIF', 'A bow GIF']))
+    expect(asked('GET /gifs/trending')).toBe('?page=2')
 
     await fireEvent.changeText(field, 'cheer')
     await waitFor(() => expect(shown()).toEqual(['A cheer GIF']))
+    expect(asked('GET /gifs')).toBe('?q=cheer&page=1')
 
     answerServer('GET', '/gifs/trending', page(['wave']))
     await fireEvent.changeText(field, '')
@@ -194,12 +196,7 @@ describe('the @mention list', () => {
 
     expect(field()).toHaveDisplayValue('Thanks @Bea Stone ')
     expect(offered()).toEqual([])
-    await act(async () => {
-      fireGestureHandler(getByGestureTestId('GC_SEND_TOUCHABLE'), [
-        { pointerInside: true },
-        { pointerInside: true },
-      ])
-    })
+    await tapSend()
     expect(socket.sent).toMatchObject([
       { type: 'send', body: 'Thanks @Bea Stone', mentions: ['person-3'] },
     ])
@@ -262,13 +259,6 @@ describe('a message not sent yet', () => {
   const field = () => screen.getByPlaceholderText('Type a message...')
   const choices = () => ['Team announcement', 'Urgent'].map((name) => choice(name))
   const choice = (name: string) => screen.getByRole('switch', { name })
-  const tapSend = () =>
-    act(async () => {
-      fireGestureHandler(getByGestureTestId('GC_SEND_TOUCHABLE'), [
-        { pointerInside: true },
-        { pointerInside: true },
-      ])
-    })
 
   /** Opens the channel as a team leader who may mark a message urgent, and writes `TEXT`. */
   async function writeMessage() {

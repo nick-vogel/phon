@@ -15,8 +15,8 @@ import { SESSION_STORAGE_KEY } from '../../src/api/session'
  *   urgent setup answer: an in-memory store that starts empty, so the app starts signed out;
  * - the app's push module, whose import already reaches the native notifications module;
  * - the native application version, which expo-application reads from the build: `1.4.2`;
- * - the server: the global `fetch`, answering only the routes a test gave it, and recording the
- *   headers of every request. Three paths to the server do not go through it: photo uploads,
+ * - the server: the global `fetch`, answering only the routes a test gave it, and recording what
+ *   every request asked for. Three paths to the server do not go through it: photo uploads,
  *   which use `expo/fetch`, image downloads, which use expo-file-system, and the channel's
  *   WebSocket. A test that reaches one fakes it first;
  * - Planning Center's auth session: `WebBrowser.openAuthSessionAsync`, answering as a test said;
@@ -67,7 +67,7 @@ export const APP_VERSION = '1.4.2'
 
 jest.mock('expo-application', () => ({ nativeApplicationVersion: '1.4.2' }))
 
-/** The origin the fake server answers on: a reserved name (RFC 2606), as in the node tests. */
+/** The origin the fake server answers on: a reserved name (RFC 2606). */
 const SERVER_ORIGIN = 'https://phon.example'
 process.env.EXPO_PUBLIC_PHON_API_URL = SERVER_ORIGIN
 
@@ -112,9 +112,11 @@ export function holdServer(method: string, path: string): HeldRoute {
   return route
 }
 
-/** A request the app sent the fake server: what it asked for, and its headers. */
+/** A request the app sent the fake server. `search` is its query, `body` what its JSON body holds. */
 export interface ServerRequest {
   route: string
+  search: string
+  body: unknown
   headers: Headers
 }
 
@@ -139,7 +141,12 @@ globalThis.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) 
   const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url)
   const method = init?.method ?? (input instanceof Request ? input.method : 'GET')
   if (url.origin === SERVER_ORIGIN) {
-    serverRequests.push({ route: `${method} ${url.pathname}`, headers: new Headers(init?.headers) })
+    serverRequests.push({
+      route: `${method} ${url.pathname}`,
+      search: url.search,
+      body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
+      headers: new Headers(init?.headers),
+    })
   }
   const found =
     url.origin === SERVER_ORIGIN ? serverAnswers.get(`${method} ${url.pathname}`) : undefined

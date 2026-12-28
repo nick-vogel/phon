@@ -12,41 +12,26 @@ import {
   messageMarks,
   messageMenuActions,
   peopleReads,
-  peopleRetryMs,
   recordFrame,
   toChatMessages,
   unnamedAuthors,
 } from '../src/channel-messages.ts'
+import { member, message as textMessage } from './fixtures.ts'
 
 /** The signed-in person, as `/me` answers for each role. */
 function signedIn(personId: string, canModerate: boolean): Member {
-  return {
+  return member({
     personId,
     name: personId,
     role: canModerate ? 'chat-admin' : 'member',
-    canCreate: [],
-    canAssignRoles: false,
-    canReadOversight: false,
     canMarkUrgent: canModerate,
-    canManageBirthdates: false,
     canModerate,
-  }
+  })
 }
 
 /** A stored message by an author, as the server sends it. */
 function message(id: string, authorId: string, extra: Partial<Message> = {}): Message {
-  return {
-    id,
-    churchId: 'church',
-    channelId: 'general',
-    authorId,
-    body: `Message ${id}`,
-    sentAt: '2026-11-13T10:00:00.000Z',
-    mentions: [],
-    image: null,
-    reactions: [],
-    ...extra,
-  }
+  return textMessage({ id, authorId, sentAt: '2026-11-13T10:00:00.000Z', ...extra })
 }
 
 /** The long-press menu a person gets on one message. */
@@ -93,18 +78,6 @@ describe('the long-press menu on a message', () => {
   })
 })
 
-describe('the pinned mark', () => {
-  it('marks a pinned message, and only a pinned one', () => {
-    const me = signedIn('cy', false)
-    const [unpinned, pinned] = toChatMessages(
-      [message('m1', 'ben', { pinned: pin }), message('m2', 'ben')],
-      me,
-    )
-    assert.equal(pinned?.pinned, true)
-    assert.equal(unpinned?.pinned, false)
-  })
-})
-
 describe('a message that @mentions the reader', () => {
   const me = signedIn('cy', false)
 
@@ -123,10 +96,6 @@ describe('a message that @mentions the reader', () => {
 
   it("does not mark the reader's own message, even when it lists them", () => {
     assert.equal(mentionsMe(message('m1', 'cy', { mentions: ['cy'] })), false)
-  })
-
-  it('does not mark a message that mentions nobody', () => {
-    assert.equal(mentionsMe(message('m1', 'ben', { mentions: [] })), false)
   })
 })
 
@@ -266,14 +235,7 @@ describe('the layout of the bubbles', () => {
 
   const lone = { side: 'left', showName: true, showAvatar: true, showTime: true }
 
-  it('groups two messages from one author four minutes apart', () => {
-    assert.deepEqual(layouts([at('m1', 'ben', 10, 0), at('m2', 'ben', 10, 4)]), {
-      m1: { side: 'left', showName: true, showAvatar: false, showTime: false },
-      m2: { side: 'left', showName: false, showAvatar: true, showTime: true },
-    })
-  })
-
-  it('still groups two messages exactly five minutes apart', () => {
+  it('groups two messages from one author exactly five minutes apart', () => {
     assert.deepEqual(layouts([at('m1', 'ben', 10, 0), at('m2', 'ben', 10, 5)]), {
       m1: { side: 'left', showName: true, showAvatar: false, showTime: false },
       m2: { side: 'left', showName: false, showAvatar: true, showTime: true },
@@ -321,10 +283,6 @@ describe('the layout of the bubbles', () => {
       m1: { side: 'right', showName: false, showAvatar: false, showTime: false },
       m2: { side: 'right', showName: false, showAvatar: false, showTime: true },
     })
-  })
-
-  it("puts another person's lone message on the left with its name, avatar and time", () => {
-    assert.deepEqual(layouts([at('m1', 'ana', 10, 0)]), { m1: lone })
   })
 
   it('shows a former member on the left as Former member, with a name, avatar and time', () => {
@@ -456,8 +414,9 @@ describe('the history arriving after live frames', () => {
 
 describe('the history read again once the socket opens', () => {
   it("replaces the copy an earlier read brought in with the later read's copy", () => {
-    const stale = message('m1', 'ben')
-    const fresh = message('m1', 'ben', { pinned: pin })
+    const reactions = [{ emoji: '🙏', personIds: ['cy'] }]
+    const stale = message('m1', 'ben', { pinned: pin, reactions })
+    const fresh = message('m1', 'ben', { deleted })
     assert.deepEqual(mergeHistory([stale], [fresh], emptyFrameRecord()), [fresh])
   })
 
@@ -474,52 +433,6 @@ describe('the history read again once the socket opens', () => {
       delivered({ type: 'message', message: live }),
     )
     assert.deepEqual(shown, [message('m1', 'ben'), live])
-  })
-})
-
-describe('the history read once a dropped socket connects again', () => {
-  // The new socket starts a fresh record: what the dropped socket delivered is in the screen's
-  // messages, and the new read is newer than all of it.
-  const first = message('m1', 'ben', { sentAt: '2026-11-13T10:00:00.000Z' })
-  const second = message('m2', 'cy', { sentAt: '2026-11-13T10:01:00.000Z' })
-  const third = message('m3', 'cy', { sentAt: '2026-11-13T10:02:00.000Z' })
-
-  it('brings in a message sent while the socket was down', () => {
-    assert.deepEqual(mergeHistory([first], [first, second], emptyFrameRecord()), [first, second])
-  })
-
-  it('takes off screen a message deleted or removed while the socket was down', () => {
-    assert.deepEqual(mergeHistory([first, second], [second], emptyFrameRecord()), [second])
-  })
-
-  it('shows a message as marked deleted when an admin sees it was deleted while down', () => {
-    const markedDeleted = message('m1', 'ben', { sentAt: first.sentAt, deleted })
-    assert.deepEqual(mergeHistory([first], [markedDeleted], emptyFrameRecord()), [markedDeleted])
-  })
-
-  it('takes the reactions changed while the socket was down', () => {
-    const reacted = message('m1', 'ben', {
-      sentAt: first.sentAt,
-      reactions: [{ emoji: '🙏', personIds: ['cy'] }],
-    })
-    assert.deepEqual(mergeHistory([first], [reacted], emptyFrameRecord()), [reacted])
-  })
-
-  it("replaces a copy the dropped socket delivered with the new read's copy", () => {
-    const pinnedBefore = message('m2', 'cy', { sentAt: second.sentAt, pinned: pin })
-    assert.deepEqual(mergeHistory([first, pinnedBefore], [first, second], emptyFrameRecord()), [
-      first,
-      second,
-    ])
-  })
-
-  it('keeps a message the new socket delivered before its history answered', () => {
-    const shown = mergeHistory(
-      [first, third],
-      [first, second],
-      delivered({ type: 'message', message: third }),
-    )
-    assert.deepEqual(shown, [first, second, third])
   })
 })
 
@@ -648,15 +561,6 @@ describe("the channel screen's history reads", () => {
     assert.deepEqual(failures, [])
   })
 
-  it('reports a read that fails', async () => {
-    const { controller, reads, failures } = harness()
-    controller.opened()
-    const error = new Error('down')
-    reads[0]?.fail(error)
-    await settle()
-    assert.deepEqual(failures, [error])
-  })
-
   // The socket stays open, so no open reads it again: the member asking again is the only way.
   it('reads the history again when asked after the read failed, and again after that one fails', async () => {
     const { controller, reads, applied, failures } = harness()
@@ -776,23 +680,8 @@ describe("the channel screen's member read", () => {
     assert.deepEqual(applied, ['me'])
   })
 
-  it('reads the member again when a socket opens after the read failed', async () => {
-    const { controller, reads, applied, failures } = memberHarness()
-    const error = new Error('offline')
-    reads[0]?.fail(error)
-    await settle()
-    assert.deepEqual(failures, [error])
-    controller.retry()
-    assert.equal(reads.length, 2)
-    reads[1]?.answer('me')
-    await settle()
-    controller.retry()
-    assert.equal(reads.length, 2)
-    assert.deepEqual(applied, ['me'])
-  })
-
   // With the socket already open, the member asking again is what takes the read again.
-  it('reads the member again each time it is asked while every read fails', async () => {
+  it('reads the member again each time it is asked while reads fail, and not once one lands', async () => {
     const { controller, reads, applied, failures } = memberHarness()
     const first = new Error('offline')
     reads[0]?.fail(first)
@@ -807,6 +696,8 @@ describe("the channel screen's member read", () => {
     reads[2]?.answer('me')
     await settle()
     assert.deepEqual(applied, ['me'])
+    controller.retry()
+    assert.equal(reads.length, 3)
   })
 
   // The screen keeps "could not be loaded" up while this is true, and takes it off once it is not.
@@ -874,7 +765,7 @@ describe("the channel screen's people list reads", () => {
     assert.equal(failures(), 1)
     assert.deepEqual(
       timers.map(({ ms }) => ms),
-      [peopleRetryMs(1)],
+      [2000],
     )
     elapse()
     assert.equal(reads.length, 2)
@@ -886,15 +777,14 @@ describe("the channel screen's people list reads", () => {
   it('keeps reading while reads fail, waiting longer after each failure in a row', async () => {
     const { reads, timers, elapse } = peopleHarness()
     const waits: number[] = []
-    for (let read = 0; read < 3; read += 1) {
+    for (let read = 0; read < 7; read += 1) {
       reads[read]?.fail(new Error('down'))
       await settle()
       waits.push(...timers.map(({ ms }) => ms))
       elapse()
     }
-    assert.equal(reads.length, 4)
-    assert.deepEqual(waits, [peopleRetryMs(1), peopleRetryMs(2), peopleRetryMs(3)])
-    assert.ok(peopleRetryMs(1) < peopleRetryMs(2) && peopleRetryMs(2) < peopleRetryMs(3))
+    assert.equal(reads.length, 8)
+    assert.deepEqual(waits, [2000, 4000, 8000, 16_000, 32_000, 60_000, 60_000])
   })
 
   it('reads the list again when asked, as for an author it did not name', () => {

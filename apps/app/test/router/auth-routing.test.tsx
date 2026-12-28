@@ -2,10 +2,9 @@ import { router } from 'expo-router'
 import { fireEvent, screen } from 'expo-router/testing-library'
 import { act } from 'react'
 import { channelsChanged } from '../../src/api/client'
-import { saveSession } from '../../src/api/session'
 import type * as Push from '../../src/push'
-import { markUrgentSetupSeen } from '../../src/urgent-setup'
 import { alertAnswers, answerServer, holdServer, openLink, planningCenterAnswers } from './fakes'
+import { signIn } from './signed-in'
 import { startApp } from './start-app'
 import { findSignInButton, openSyncAccountScreen } from './steps'
 
@@ -106,9 +105,7 @@ describe("the app icon's number", () => {
 
   /** Opens the app signed in, with three unread mentions. */
   async function openSignedIn() {
-    await saveSession('test-session')
-    await markUrgentSetupSeen()
-    answerServer('GET', '/me/oversight-notice', { status: 200, body: { seen: true } })
+    await signIn()
     answerServer('GET', '/channels', list(3))
     await startApp({ initialUrl: '/' })
     await screen.findByRole('button', { name: /^Welcome/ })
