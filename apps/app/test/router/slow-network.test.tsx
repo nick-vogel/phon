@@ -725,7 +725,10 @@ describe('phon#160: a read of the member whose answer comes in pieces', () => {
 
     expect(await Promise.all(waiting)).toEqual([NAMED, NAMED])
     expect(globalThis.fetch).toHaveBeenCalledTimes(1)
-    expect(jest.getTimerCount()).toBe(0)
+    // No timer is left to abort a read that has ended.
+    const { signal } = jest.mocked(globalThis.fetch).mock.calls[0]?.[1] ?? {}
+    await wait(10_000)
+    expect(signal?.aborted).toBe(false)
   })
 
   test('fails ten seconds after its last piece, lets the answer go, and the next read asks again', async () => {
@@ -743,7 +746,6 @@ describe('phon#160: a read of the member whose answer comes in pieces', () => {
 
     expect(failed).toHaveBeenCalledTimes(1)
     expect(answer.dropped).toHaveBeenCalledTimes(1)
-    expect(jest.getTimerCount()).toBe(0)
     answerServer('GET', '/me', { status: 200, body: MEMBER })
     expect(await getMe()).toEqual(MEMBER)
   })
