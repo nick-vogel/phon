@@ -138,20 +138,33 @@ describe('a removed message', () => {
 
 describe('a removal the server refuses', () => {
   it.each([
-    ['removes', (churchId: string, id: string) => removeMessage(churchId, 'ana', 'staff', id)],
-    ['pins', (churchId: string, id: string) => pinMessage(churchId, 'ana', 'staff', id)],
-    ['unpins', (churchId: string, id: string) => unpinMessage(churchId, 'ana', 'staff', id)],
-  ])('records an admin who %s in a private channel they read by oversight', async (_l, act) => {
-    const { churchId } = await seedChurch({ people: [ana, ben, cy, dee], channels: [staff] })
-    const message = await postAs(churchId, 'ben', 'staff', 'Staff only')
-    expect((await readOversightLog(churchId, 'ana')).views).toEqual([])
+    ['removes', (churchId: string, id: string) => removeMessage(churchId, 'ana', 'staff', id), []],
+    [
+      'pins',
+      (churchId: string, id: string) => pinMessage(churchId, 'ana', 'staff', id),
+      ['Staff only'],
+    ],
+    [
+      'unpins',
+      (churchId: string, id: string) => unpinMessage(churchId, 'ana', 'staff', id),
+      ['Staff only'],
+    ],
+  ])(
+    'records an admin who %s in a private channel they read by oversight',
+    async (_l, act, left) => {
+      const { churchId } = await seedChurch({ people: [ana, ben, cy, dee], channels: [staff] })
+      const message = await postAs(churchId, 'ben', 'staff', 'Staff only')
+      expect((await readOversightLog(churchId, 'ana')).views).toEqual([])
 
-    expect((await act(churchId, message.id)).status).toBe(204)
+      expect((await act(churchId, message.id)).status).toBe(204)
 
-    expect(
-      (await readOversightLog(churchId, 'ana')).views.map((v) => [v.adminId, v.channelId]),
-    ).toEqual([['ana', 'staff']])
-  })
+      expect(
+        (await readOversightLog(churchId, 'ana')).views.map((v) => [v.adminId, v.channelId]),
+      ).toEqual([['ana', 'staff']])
+      const { messages } = await readHistory(churchId, 'cy', 'staff')
+      expect(messages.map((held) => held.body)).toEqual(left)
+    },
+  )
 
   it('records an admin who removes in a private channel they are one of the last two members of', async () => {
     const { churchId } = await seedChurch({
