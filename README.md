@@ -99,7 +99,7 @@ The app sends a message as a `send` frame on the channel's socket: the text, the
 
 A second send with a `clientId` its sender already used in the channel stores nothing and counts no @mention again: that socket gets the stored message again, or a `removed` frame with the `clientId` when the message has been deleted since. An ID is matched only against its own sender's messages in the channel, so one person's ID never matches another's message. A `clientId` of any other shape refuses the send. An app from before client IDs sends none, and every such send is stored.
 
-The app shows a message as sending until its echo arrives, and as not sent, with its text, when an `error` frame names it, when the socket drops first, or when no answer comes within 15 seconds. The history read on the reconnect settles each one the server stored after all, by its `clientId`. Hold a not-sent message to send it again with the same `clientId`, or to discard it.
+The app shows a message as sending until its echo arrives, and as not sent, with its text, when an `error` frame names it, when the socket drops first, or when no answer comes within 15 seconds. The history read on the reconnect settles each one the server stored after all, by its `clientId`. Hold a not-sent message to send it again with the same `clientId`, or to discard it. A text over the limit is never cut and never sent: it stays in the composer, a banner says it is too long, and Send is off until it is shortened.
 
 ### Read markers
 
