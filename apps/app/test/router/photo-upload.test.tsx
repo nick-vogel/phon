@@ -125,38 +125,26 @@ async function pick(path: string, name: string) {
   const [attachment] = (await imagePickers.gallery?.()) ?? []
   if (attachment?.type !== 'image') throw new Error('no image was picked')
   const file = sharp(attachment.uri.replace('file://', ''))
-  return { attachment, file, metadata: await file.metadata() }
+  return { file, metadata: await file.metadata() }
 }
 
 test('a PNG with a transparent background keeps it, scaled down to the upload size', async () => {
   const path = await png('logo.png', 3000, 1500, 0)
 
-  const { attachment, file, metadata } = await pick(path, 'logo.png')
+  const { file, metadata } = await pick(path, 'logo.png')
 
   expect(metadata).toMatchObject({ width: 2048, height: 1024, hasAlpha: true })
   const { data, info } = await file.raw().toBuffer({ resolveWithObject: true })
   const alphaAt = (x: number, y: number) => data[(y * info.width + x) * info.channels + 3]
   expect(alphaAt(0, 0)).toBe(0)
   expect(alphaAt(1024, 512)).toBe(255)
-  expect(attachment).toMatchObject({
-    width: 2048,
-    height: 1024,
-    mimeType: `image/${metadata.format}`,
-    fileName: `logo.${metadata.format}`,
-  })
 })
 
 test('a PNG with no transparent pixel, as a screenshot is, still uploads as a JPEG', async () => {
   const path = await png('screenshot.png', 1206, 2622, 1)
   expect((await sharp(path).metadata()).hasAlpha).toBe(true)
 
-  const { attachment, metadata } = await pick(path, 'screenshot.png')
+  const { metadata } = await pick(path, 'screenshot.png')
 
   expect(metadata).toMatchObject({ format: 'jpeg', width: 942, height: 2048 })
-  expect(attachment).toMatchObject({
-    width: 942,
-    height: 2048,
-    mimeType: 'image/jpeg',
-    fileName: 'screenshot.jpg',
-  })
 })

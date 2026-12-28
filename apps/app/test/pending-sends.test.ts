@@ -26,7 +26,7 @@ describe("a send's wait for its answer", () => {
   })
 })
 
-function updated(fields: Partial<Message>): Message {
+function stored(fields: Partial<Message>): Message {
   return {
     id: 'message-1',
     churchId: 'church-1',
@@ -42,16 +42,18 @@ function updated(fields: Partial<Message>): Message {
   }
 }
 
-describe("an updated frame for the member's own message", () => {
+describe("a frame with the member's own message", () => {
   it('settles the send with its client ID', () => {
-    const frame = { type: 'updated', message: updated({ clientId: SENT.clientId }) } as const
+    const frame = { type: 'updated', message: stored({ clientId: SENT.clientId }) } as const
 
     assert.deepEqual(settleByFrame([SENT], frame, 'person-1'), [])
   })
 
   it('with no client ID settles no send, even one with the same text', () => {
-    const frame = { type: 'updated', message: updated({}) } as const
+    for (const type of ['message', 'updated'] as const) {
+      const frame = { type, message: stored({}) }
 
-    assert.deepEqual(settleByFrame([SENT], frame, 'person-1'), [SENT])
+      assert.deepEqual(settleByFrame([SENT], frame, 'person-1'), [SENT], type)
+    }
   })
 })

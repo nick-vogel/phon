@@ -1,9 +1,9 @@
 import type { ColourTokens } from '../theme/theme.ts'
 
 /**
- * Which tokens the inset grouped list draws, as token names, so a Node test can hold each pair to
- * the theme module's contrast report. `ListRow` and `SectionHeader` import `react-native`, which
- * the Node runner cannot load, so their colours live here.
+ * Which tokens the inset grouped list draws, as token names, so `test/theme.test.ts` can check
+ * the contrast of each pair. `ListRow` and `SectionHeader` import `react-native`, which the Node
+ * runner cannot load, so their colours live here.
  */
 
 /**

@@ -5,7 +5,8 @@ import { type ChannelChatMessage, messageMarks } from './channel-messages'
 import { PillRowHeight } from './chat-reactions'
 import type { ThemeTokens } from './theme/theme'
 import { useTheme } from './theme/use-theme'
-import { AVATAR_SIZE, Avatar } from './ui/avatar'
+import { Avatar } from './ui/avatar'
+import { AVATAR_SIZE } from './ui/avatar-face'
 
 /**
  * The chat screen's render props. They draw the layout `toChatMessages` decided for each message
