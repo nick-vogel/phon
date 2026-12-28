@@ -54,6 +54,10 @@ interface MessageRow extends Record<string, SqlStorageValue> {
   client_id: string | null
 }
 
+/** The columns a `MessageRow` reads. */
+const MESSAGE_COLUMNS = `seq, id, church_id, channel_id, author_id, body, sent_at, mentions, deleted_at,
+  deleted_by, image_id, image_type, team_announcement, urgent, client_id`
+
 /** The headers the Worker uses to hand a verified socket holder to the channel. */
 export const HOLDER_HEADERS = {
   churchId: 'x-phon-church-id',
@@ -218,7 +222,7 @@ export class Channel extends DurableObject<Env> {
       holder.channelId,
     )
     if (access === 'denied') {
-      server.close(NO_LONGER_A_MEMBER, 'No longer a member')
+      closeLost(server)
       return new Response('Not found', { status: 404 })
     }
     if (access.overseeing && holder.overseeing !== true) {
@@ -233,23 +237,26 @@ export class Channel extends DurableObject<Env> {
    * The channel's messages, oldest first. A deleted message is left out, unless the reader sees
    * deleted messages, who gets it marked as deleted. The reader's own messages carry the client ID
    * their app sent, and no one else's does. The Worker adds the authors' names, which the church
-   * directory holds.
+   * directory holds. With `ids`, only those messages are read.
    */
   history(
     churchId: string,
     channelId: string,
-    { withDeleted = false, readerId }: { withDeleted?: boolean; readerId?: string } = {},
+    {
+      withDeleted = false,
+      readerId,
+      ids,
+    }: { withDeleted?: boolean; readerId?: string; ids?: string[] } = {},
   ): Pick<ChannelHistory, 'messages'> {
     const rows = this.ctx.storage.sql
       .exec<MessageRow>(
-        `SELECT seq, id, church_id, channel_id, author_id, body, sent_at, mentions, deleted_at,
-                deleted_by,
-                image_id, image_type, team_announcement, urgent, client_id
-         FROM messages
+        `SELECT ${MESSAGE_COLUMNS} FROM messages
          WHERE church_id = ? AND channel_id = ? ${withDeleted ? '' : 'AND deleted_at IS NULL'}
+           ${ids === undefined ? '' : 'AND id IN (SELECT value FROM json_each(?))'}
          ORDER BY seq`,
         churchId,
         channelId,
+        ...(ids === undefined ? [] : [JSON.stringify(ids)]),
       )
       .toArray()
     const reactions = this.reactionsByMessage(churchId, channelId)
@@ -498,11 +505,7 @@ export class Channel extends DurableObject<Env> {
       console.error(`Sending an update in ${row.channel_id} of ${row.church_id} failed`, error)
       return
     }
-    const message = toMessage(
-      row,
-      this.reactionsByMessage(row.church_id, row.channel_id).get(row.id) ?? [],
-      this.pinsByMessage(row.church_id, row.channel_id).get(row.id),
-    )
+    const message = this.asItStands(row)
     const authorsCopy = withClientId(message, row.client_id)
     for (const { socket, holder } of reachable()) {
       send(socket, {
@@ -578,11 +581,15 @@ export class Channel extends DurableObject<Env> {
   /** A message of this channel that is not deleted, or null, as a report reads it. */
   message(churchId: string, channelId: string, messageId: string): Message | null {
     const row = this.liveRow(churchId, channelId, messageId)
-    if (row === null) return null
+    return row === null ? null : this.asItStands(row)
+  }
+
+  /** A stored message as it now stands, with its reactions and its pin. */
+  private asItStands(row: MessageRow): Message {
     return toMessage(
       row,
-      this.reactionsByMessage(churchId, channelId).get(row.id) ?? [],
-      this.pinsByMessage(churchId, channelId).get(row.id),
+      this.reactionsByMessage(row.church_id, row.channel_id, row.id).get(row.id) ?? [],
+      this.pinsByMessage(row.church_id, row.channel_id).get(row.id),
     )
   }
 
@@ -596,22 +603,16 @@ export class Channel extends DurableObject<Env> {
     messageIds: string[],
     { withDeleted = false }: { withDeleted?: boolean } = {},
   ): Record<string, Message> {
-    const wanted = new Set(messageIds)
-    const byId: Record<string, Message> = {}
-    for (const message of this.history(churchId, channelId, { withDeleted }).messages) {
-      if (wanted.has(message.id)) byId[message.id] = message
-    }
-    return byId
+    const { messages } = this.history(churchId, channelId, { withDeleted, ids: messageIds })
+    return Object.fromEntries(messages.map((message) => [message.id, message]))
   }
 
   /** A message of this channel that is not deleted, as stored, or null. */
   private liveRow(churchId: string, channelId: string, messageId: string): MessageRow | null {
     const row = this.ctx.storage.sql
       .exec<MessageRow>(
-        `SELECT seq, id, church_id, channel_id, author_id, body, sent_at, mentions, deleted_at,
-                deleted_by,
-                image_id, image_type, team_announcement, urgent, client_id
-         FROM messages WHERE church_id = ? AND channel_id = ? AND id = ?`,
+        `SELECT ${MESSAGE_COLUMNS} FROM messages
+         WHERE church_id = ? AND channel_id = ? AND id = ?`,
         churchId,
         channelId,
         messageId,
@@ -640,7 +641,7 @@ export class Channel extends DurableObject<Env> {
         .toArray()
         .map((marker) => [marker.person_id, marker.seq]),
     )
-    const unreadBy = [...new Set(readMentions(row.mentions))].filter(
+    const unreadBy = [...new Set(JSON.parse(row.mentions) as string[])].filter(
       (mentioned) => mentioned !== row.author_id && (readers.get(mentioned) ?? 0) < row.seq,
     )
     this.ctx.storage.transactionSync(() => {
@@ -654,7 +655,7 @@ export class Channel extends DurableObject<Env> {
     })
     const marked = toMessage(
       { ...row, deleted_at: deletedAt, deleted_by: personId },
-      this.reactionsByMessage(row.church_id, row.channel_id).get(row.id) ?? [],
+      this.reactionsByMessage(row.church_id, row.channel_id, row.id).get(row.id) ?? [],
     )
 
     const holders = this.ctx
@@ -819,22 +820,33 @@ export class Channel extends DurableObject<Env> {
       console.error(`Sending a reaction in ${holder.channelId} of ${holder.churchId} failed`, error)
       return
     }
-    const reactions = this.reactionsByMessage(holder.churchId, holder.channelId).get(
+    const reactions = this.reactionsByMessage(
+      holder.churchId,
+      holder.channelId,
       frame.messageId,
-    )
+    ).get(frame.messageId)
     for (const { socket } of reachable()) {
       send(socket, { type: 'reactions', messageId: frame.messageId, reactions: reactions ?? [] })
     }
   }
 
-  /** Every message's reactions in a channel, by message ID. A message with none is left out. */
-  private reactionsByMessage(churchId: string, channelId: string): Map<string, Reaction[]> {
+  /**
+   * Every message's reactions in a channel, or only one message's, by message ID. A message with
+   * none is left out.
+   */
+  private reactionsByMessage(
+    churchId: string,
+    channelId: string,
+    messageId?: string,
+  ): Map<string, Reaction[]> {
     const rows = this.ctx.storage.sql
       .exec<{ message_id: string; person_id: string; emoji: string }>(
         `SELECT message_id, person_id, emoji FROM reactions
-         WHERE church_id = ? AND channel_id = ? ORDER BY seq`,
+         WHERE church_id = ? AND channel_id = ? ${messageId === undefined ? '' : 'AND message_id = ?'}
+         ORDER BY seq`,
         churchId,
         channelId,
+        ...(messageId === undefined ? [] : [messageId]),
       )
       .toArray()
     const byMessage = new Map<string, Reaction[]>()
@@ -920,9 +932,7 @@ export class Channel extends DurableObject<Env> {
     return (
       this.ctx.storage.sql
         .exec<MessageRow>(
-          `SELECT seq, id, church_id, channel_id, author_id, body, sent_at, mentions, deleted_at,
-                  deleted_by, image_id, image_type, team_announcement, urgent, client_id
-           FROM messages
+          `SELECT ${MESSAGE_COLUMNS} FROM messages
            WHERE church_id = ? AND channel_id = ? AND author_id = ? AND client_id = ?`,
           holder.churchId,
           holder.channelId,
@@ -935,14 +945,7 @@ export class Channel extends DurableObject<Env> {
 
   /** A stored message as its author receives it: as it now stands, with its client ID. */
   private ownCopy(row: MessageRow): Message {
-    return withClientId(
-      toMessage(
-        row,
-        this.reactionsByMessage(row.church_id, row.channel_id).get(row.id) ?? [],
-        this.pinsByMessage(row.church_id, row.channel_id).get(row.id),
-      ),
-      row.client_id,
-    )
+    return withClientId(this.asItStands(row), row.client_id)
   }
 
   /**
@@ -1192,16 +1195,16 @@ interface Reader {
 
 /** Closes a socket whose holder may no longer open the channel. */
 function closeLost(socket: WebSocket): void {
-  try {
-    socket.close(NO_LONGER_A_MEMBER, 'No longer a member')
-  } catch {
-    // Already closed.
-  }
+  closeWith(socket, NO_LONGER_A_MEMBER, 'No longer a member')
 }
 
 function closeToOpenAgain(socket: WebSocket): void {
+  closeWith(socket, OPEN_AGAIN, 'Open the channel again')
+}
+
+function closeWith(socket: WebSocket, code: number, reason: string): void {
   try {
-    socket.close(OPEN_AGAIN, 'Open the channel again')
+    socket.close(code, reason)
   } catch {
     // Already closed.
   }
@@ -1230,7 +1233,7 @@ function toMessage(row: MessageRow, reactions: Reaction[], pin?: Pin): Message {
     authorId: row.author_id,
     body: row.body,
     sentAt: row.sent_at,
-    mentions: readMentions(row.mentions),
+    mentions: JSON.parse(row.mentions) as string[],
     image:
       row.image_id !== null && row.image_type !== null
         ? { id: row.image_id, contentType: row.image_type }
@@ -1255,14 +1258,4 @@ function withClientId(message: Message, clientId: string | null): Message {
 function imageKind(id: string | null, type: string | null): LastMessage['image'] {
   if (id === null || type === null) return null
   return type === 'image/gif' ? 'gif' : 'photo'
-}
-
-/** A stored mentions column, read back. Anything but a JSON array of strings is no mentions. */
-function readMentions(stored: string): string[] {
-  try {
-    const mentions: unknown = JSON.parse(stored)
-    return Array.isArray(mentions) && mentions.every((id) => typeof id === 'string') ? mentions : []
-  } catch {
-    return []
-  }
 }
