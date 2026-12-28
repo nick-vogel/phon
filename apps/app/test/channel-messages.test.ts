@@ -681,7 +681,7 @@ describe("the channel screen's member read", () => {
   })
 
   // With the socket already open, the member asking again is what takes the read again.
-  it('reads the member again each time it is asked while every read fails', async () => {
+  it('reads the member again each time it is asked while reads fail, and not once one lands', async () => {
     const { controller, reads, applied, failures } = memberHarness()
     const first = new Error('offline')
     reads[0]?.fail(first)
@@ -696,6 +696,8 @@ describe("the channel screen's member read", () => {
     reads[2]?.answer('me')
     await settle()
     assert.deepEqual(applied, ['me'])
+    controller.retry()
+    assert.equal(reads.length, 3)
   })
 
   // The screen keeps "could not be loaded" up while this is true, and takes it off once it is not.
