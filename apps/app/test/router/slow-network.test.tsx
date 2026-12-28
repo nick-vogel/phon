@@ -188,6 +188,39 @@ test('the screen reader is handed the failed pull when its line appears, and not
   expect(announce.mock.calls).toEqual([[failed], [failed]])
 })
 
+// phon#159. The list stays mounted under the channel.
+test('a pull that fails once the member has opened a channel is not spoken over it, and the next pull is', async () => {
+  installChannelSocket()
+  await saveSession('test-session')
+  await markUrgentSetupSeen()
+  answerServer('GET', NOTICE_PATH, { status: 200, body: { seen: true } })
+  answerServer('GET', '/me', { status: 200, body: MEMBER })
+  answerServer('GET', '/channels', { status: 200, body: CHANNELS })
+  await startApp({ initialUrl: '/' })
+  await screen.findByRole('button', { name: /^Welcome/ })
+  const pull = () => {
+    const [list] = screen.container.queryAll((element) => element.type === 'RCTScrollView')
+    return act(async () => {
+      list?.props.refreshControl.props.onRefresh()
+    })
+  }
+
+  const lists = holdServer('GET', '/channels')
+  await pull()
+  await fireEvent.press(screen.getByRole('button', { name: /^Welcome/ }))
+  await screen.findByRole('button', { name: 'Send' })
+  expect(lists.count).toBe(1)
+  await lists.answer(0, failure)
+  expect(announce).not.toHaveBeenCalled()
+
+  answerServer('GET', '/channels', { status: 200, body: CHANNELS })
+  await testRouter.back('/')
+  await screen.findByRole('button', { name: /^Welcome/ })
+  answerServer('GET', '/channels', failure)
+  await pull()
+  expect(announce.mock.calls).toEqual([[LIST_FAILED]])
+})
+
 test('phon#100: a pull that another load overtook still says that the list could not be loaded', async () => {
   // React Native's Jest preset mocks `AppState`, so the listeners the app gave it are here.
   const listening = AppState.addEventListener as jest.Mock

@@ -185,7 +185,12 @@ export default function ChannelList() {
       void refresh()
       // Only while the list is in view: a hidden one reloads when it comes back, and the push
       // itself sets the icon's badge.
-      return subscribePushReceived(() => void refresh())
+      const unsubscribe = subscribePushReceived(() => void refresh())
+      return () => {
+        // The list stays mounted under the next screen, where a pull that failed would be spoken.
+        pullWaits.current = false
+        unsubscribe()
+      }
     }, [refresh]),
   )
 
