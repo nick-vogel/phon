@@ -194,3 +194,13 @@ The last two are optional: the brief asks that the failure is logged, and it is.
 ## Verdict
 
 **Not ready to merge until finding 1 is fixed,** or Nick accepts it as a limit and the brief and comments say so. Findings 2 and 3 can follow, though both are small enough to go in the same pass. No CRITICAL and no HIGH.
+
+## Remediation
+
+| Finding | State | Commit    | Proof                                                                                                                                                  |
+| ------- | ----- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1       | Fixed | `0ef6560` | The two push tests of `repro/`, now in `push.test.ts`, failed first and pass                                                                           |
+| 2       | Open  |           | The window is very short, the marked copy comes back when the channel is opened again, and the fix adds a second directory call to every repeated send |
+| 3       | Fixed | `a21e53a` | The README only                                                                                                                                        |
+
+At `0ef6560`, on Node 24: lint and type check pass, 985 and 29 server tests pass, and 332 and 180 app tests pass. `repro/` is not committed: its push tests are in the suite, and its third test belongs to finding 2.
