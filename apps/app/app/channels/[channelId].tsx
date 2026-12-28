@@ -171,7 +171,9 @@ export default function ChannelScreen() {
   // What Reconnect does: connect now, and take again a read that failed while the socket was open.
   const retryRef = useRef<(() => void) | null>(null)
   // The composer's text, and the people picked from the @mention list, by person ID, with the name
-  // inserted for each. Only those whose `@<name>` is still in the text go with the message.
+  // inserted for each. Only those whose `@<name>` is still in the text go with the message. A new
+  // focus leaves both, and the two choices below, as they are, so a message not sent yet is still
+  // there after a look at Alerts. Another channel opens in a screen of its own, which starts empty.
   const [draft, setDraft] = useState('')
   const [picked, setPicked] = useState<ReadonlyMap<string, string>>(new Map())
   const [people, setPeople] = useState<MentionablePerson[]>([])
@@ -191,7 +193,7 @@ export default function ChannelScreen() {
   // handler to send the rows on screen to.
   const readMarker = useRef<ReadMarks | null>(null)
   // What the next send asks to be. The server decides whether either is allowed, and its error
-  // frame shows as the notice when not. Both reset after a send or an image pick.
+  // frame shows as the notice when not. Both reset after a send, an image pick or a GIF.
   const [asTeamAnnouncement, setAsTeamAnnouncement] = useState(false)
   const [asUrgent, setAsUrgent] = useState(false)
   // Each message image downloaded to the device, by image ID, and the IDs already asked for.
@@ -232,10 +234,6 @@ export default function ChannelScreen() {
       setMessages([])
       setAccess('open')
       setNotice(null)
-      setDraft('')
-      setPicked(new Map())
-      setAsTeamAnnouncement(false)
-      setAsUrgent(false)
       setChoosingGif(false)
       setListNames(null)
       setHistoryAuthors(new Map())
@@ -259,10 +257,20 @@ export default function ChannelScreen() {
       // channel refusing the person is not a drop, so it ends the tries for good.
       const reconnect = reconnects({ connect: () => connect(), schedule })
 
+      // For a person taken out of the channel: the next focus shows the composer until a read is
+      // refused, and it must not show what they wrote here before.
+      const emptyComposer = () => {
+        setDraft('')
+        setPicked(new Map())
+        setAsTeamAnnouncement(false)
+        setAsUrgent(false)
+      }
+
       const failed = (error: unknown) => {
         if (left || evicted) return
         if (error instanceof ServerError && error.problem === 'not-found') {
           reconnect.stop()
+          emptyComposer()
           setAccess('unavailable')
         } else if (error instanceof ServerError && error.problem === 'not-signed-in') {
           reconnect.stop()
@@ -377,6 +385,7 @@ export default function ChannelScreen() {
               setMessages([])
               setPending([])
               setReactionTries([])
+              emptyComposer()
               setPeople([])
               setListNames(null)
               setHistoryAuthors(new Map())
@@ -814,9 +823,7 @@ export default function ChannelScreen() {
     return reactorNames(shown.reactions, me, names)
   }, [reactorsOf, me, messages, names])
   // A sheet closed that way is closed for good: a later reaction to the message does not reopen it.
-  useEffect(() => {
-    if (reactorsOf !== null && reactors === null) setReactorsOf(null)
-  }, [reactorsOf, reactors])
+  if (reactorsOf !== null && reactors === null) setReactorsOf(null)
   const closeReactors = useCallback(() => setReactorsOf(null), [])
   // Phon draws the pills under each bubble (`src/chat-reactions.tsx`), in place of the library's.
   const renderReactions = useMemo(

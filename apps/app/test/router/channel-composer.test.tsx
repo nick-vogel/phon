@@ -7,12 +7,12 @@ import type {
   GifSearchResults,
   Member,
 } from '@phon/api-types'
-import { act, fireEvent, screen, waitFor } from 'expo-router/testing-library'
+import { act, fireEvent, screen, testRouter, waitFor } from 'expo-router/testing-library'
 import { saveSession } from '../../src/api/session'
 import { markUrgentSetupSeen } from '../../src/urgent-setup'
 import { installChannelSocket } from './channel-socket'
 import { layOutChat } from './chat-layout'
-import { answerServer, holdServer } from './fakes'
+import { answerServer, holdServer, openLink } from './fakes'
 import { startApp } from './start-app'
 
 // What these tests cannot observe, and the Simulator walk that covers them: see `startApp`. Nor
@@ -61,12 +61,16 @@ beforeEach(() => {
   globalThis.WebSocket = SocketThatNeverOpens as unknown as typeof WebSocket
 })
 
-async function openChannel(flags?: Flags, people = PEOPLE) {
+async function openChannel(
+  flags?: Flags,
+  people = PEOPLE,
+  { member = MEMBER, channels = CHANNELS } = {},
+) {
   await saveSession('test-session')
   await markUrgentSetupSeen()
   answerServer('GET', '/me/oversight-notice', { status: 200, body: { seen: true } })
-  answerServer('GET', '/me', { status: 200, body: { ...MEMBER, flags } })
-  answerServer('GET', '/channels', { status: 200, body: CHANNELS })
+  answerServer('GET', '/me', { status: 200, body: { ...member, flags } })
+  answerServer('GET', '/channels', { status: 200, body: channels })
   answerServer('GET', '/channels/channel-1/messages', { status: 200, body: HISTORY })
   answerServer('GET', '/channels/channel-1/people', { status: 200, body: people })
   await startApp({ initialUrl: '/' })
@@ -293,4 +297,139 @@ describe('the @mention list', () => {
     await type('@Sam meet @Sam re')
     expect(offered()).toEqual(['@Sam Reed'])
   })
+})
+
+// phon#158: Alerts opens over the channel screen, which stays mounted and gains focus again on Back.
+describe('a message not sent yet', () => {
+  const NAMED: ChannelPeople = {
+    people: [
+      { personId: 'person-1', name: 'Ada Example' },
+      { personId: 'person-3', name: 'Bea Stone' },
+    ],
+  }
+  const TEXT = 'Thanks @Bea Stone '
+  const field = () => screen.getByPlaceholderText('Type a message...')
+  const choices = () => ['Team announcement', 'Urgent'].map((name) => choice(name))
+  const choice = (name: string) => screen.getByRole('switch', { name })
+  const tapSend = () =>
+    act(async () => {
+      fireGestureHandler(getByGestureTestId('GC_SEND_TOUCHABLE'), [
+        { pointerInside: true },
+        { pointerInside: true },
+      ])
+    })
+
+  /** Opens the channel as a team leader who may mark a message urgent, and writes `TEXT`. */
+  async function writeMessage() {
+    const socket = installChannelSocket()
+    await openChannel(undefined, NAMED, {
+      member: { ...MEMBER, canMarkUrgent: true },
+      channels: { channels: CHANNELS.channels.map((channel) => ({ ...channel, leads: true })) },
+    })
+    await layOutChat()
+    await fireEvent.changeText(field(), 'Thanks @Bea')
+    await fireEvent.press(screen.getByRole('button', { name: '@Bea Stone' }))
+    for (const option of choices()) await fireEvent.press(option)
+    expectWritten()
+    return socket
+  }
+
+  function expectWritten() {
+    expect(field()).toHaveDisplayValue(TEXT)
+    for (const option of choices()) expect(option).toBeChecked()
+  }
+
+  function expectEmpty() {
+    expect(field()).toHaveDisplayValue('')
+    for (const option of choices()) expect(option).not.toBeChecked()
+  }
+
+  async function openAlerts() {
+    answerServer('GET', '/channels/channel-1/alerts', {
+      status: 200,
+      body: { level: 'mentions', choices: ['mentions', 'off'] },
+    })
+    await fireEvent.press(screen.getByRole('button', { name: 'Alerts' }))
+    await screen.findByText('Alert level')
+  }
+
+  async function comeBack() {
+    await testRouter.back()
+    await layOutChat()
+  }
+
+  test('is still there after a look at Alerts, and its send carries the mention and both choices, then clears them', async () => {
+    const socket = await writeMessage()
+    await openAlerts()
+    const people = holdServer('GET', '/channels/channel-1/people')
+
+    await comeBack()
+
+    expectWritten()
+    expect(people.count).toBe(1)
+    await tapSend()
+    expect(socket.sent).toMatchObject([
+      { body: TEXT.trim(), mentions: ['person-3'], teamAnnouncement: true, urgent: true },
+    ])
+    expectEmpty()
+
+    await fireEvent.changeText(field(), TEXT)
+    await tapSend()
+    expect(socket.sent).toHaveLength(2)
+    expect(socket.sent[1]).toMatchObject({ body: TEXT.trim() })
+    for (const kept of ['mentions', 'teamAnnouncement', 'urgent']) {
+      expect(socket.sent[1]).not.toHaveProperty(kept)
+    }
+  })
+
+  test('stays in its own channel when a link opens another one over it', async () => {
+    await writeMessage()
+    await openAlerts()
+    answerServer('GET', '/channels/channel-2/messages', { status: 200, body: HISTORY })
+    answerServer('GET', '/channels/channel-2/people', { status: 200, body: NAMED })
+
+    await openLink('phon://channels/channel-2?name=Worship&leads=true')
+    await layOutChat()
+
+    expect(screen).toHavePathname('/channels/channel-2')
+    expectEmpty()
+    await testRouter.back()
+    await comeBack()
+    expect(screen).toHavePathname('/channels/channel-1')
+    expectWritten()
+  })
+
+  test.each([
+    ['while the channel is open', async (evict: () => Promise<void>) => evict()],
+    [
+      'while Alerts is open',
+      async () => {
+        await openAlerts()
+        await comeBack()
+      },
+    ],
+  ])(
+    'goes when the person is taken out of the channel %s, also after they leave and come back',
+    async (_label, takenOut) => {
+      const socket = await writeMessage()
+      answerServer('GET', '/channels/channel-1/messages', {
+        status: 404,
+        body: { problem: 'not-found' },
+      })
+      const expectNoComposer = () => {
+        expect(screen.getByText('This channel is not available')).toBeOnTheScreen()
+        expect(screen.queryByPlaceholderText('Type a message...')).toBeNull()
+      }
+
+      await takenOut(socket.evict)
+      expectNoComposer()
+
+      await openAlerts()
+      const history = holdServer('GET', '/channels/channel-1/messages')
+      await comeBack()
+      expectEmpty()
+      await history.answer(0, { status: 404, body: { problem: 'not-found' } })
+      expectNoComposer()
+    },
+  )
 })
