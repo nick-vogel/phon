@@ -12,7 +12,12 @@ const IDENTITY = ['AUTHOR', 'COMMITTER'].flatMap((who) => [`GIT_${who}_NAME`, `G
 
 /** What `git <args>` prints in `cwd`, under the repository's own identity. Throws when it fails. */
 export function gitIn(cwd, ...args) {
-  const env = envWithoutGitDiscovery()
+  const env = {
+    ...envWithoutGitDiscovery(),
+    // The caller's own config can name an author or a committer too.
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1',
+  }
   for (const name of IDENTITY) delete env[name]
   const result = spawnSync('git', args, { cwd, encoding: 'utf8', env })
   if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`)
