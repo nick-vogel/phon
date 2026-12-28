@@ -1,16 +1,17 @@
 import { exports } from 'cloudflare:workers'
-import type { ChannelList, ChannelSummary } from '@phon/api-types'
+import type { ChannelList } from '@phon/api-types'
 import { describe, expect, it } from 'vitest'
 import {
   asMember,
   deleteMessage,
-  listChannels,
   markRead,
   postMessage,
   readHistory,
   readOversightLog,
   removeMessage,
   seedChurch,
+  setChannelMembers,
+  summaryOf,
 } from './support/church.ts'
 import { runScheduled } from './support/deployed.ts'
 import { asSession, connectSyncAccount, pcoChurchId, signInAs } from './support/flows.ts'
@@ -45,19 +46,6 @@ function church() {
     people: [ana, ben, cy, dee, fay],
     channels: [general, staff],
   })
-}
-
-/** One channel's summary in a person's channel list. Fails when the list does not carry it. */
-async function summaryOf(
-  churchId: string,
-  personId: string,
-  channelId: string,
-): Promise<ChannelSummary> {
-  const summary = (await listChannels(churchId, personId)).channels.find(
-    (channel) => channel.id === channelId,
-  )
-  if (summary === undefined) throw new Error(`${personId} does not list ${channelId}`)
-  return summary
 }
 
 /** The unread state and mentions of one channel in a person's list. */
@@ -223,11 +211,7 @@ describe('a channel read through oversight', () => {
     expect((await markRead(churchId, 'ana', 'staff', message.id)).status).toBe(204)
 
     expect(await readOversightLog(churchId, 'ana')).toEqual(logBefore)
-    const members = await asMember(churchId, 'ana', '/channels/staff/members', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ personIds: ['ana', 'ben', 'cy', 'dee'] }),
-    })
+    const members = await setChannelMembers(churchId, 'ana', 'staff', ['ana', 'ben', 'cy', 'dee'])
     expect(members.status).toBe(204)
     expect(await unreadOf(churchId, 'ana', 'staff')).toEqual({
       unread: true,

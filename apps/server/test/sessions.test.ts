@@ -7,7 +7,13 @@ import type { Identity } from '../src/identity.ts'
 import { REGISTRY_NAME } from '../src/registry-name.ts'
 import { syncChurch } from '../src/roster-sync.ts'
 import { envWithDirectory, envWithFailingEvict, passThrough } from './support/bindings.ts'
-import { imageBytes, postMessage, readHistory, seedChurch } from './support/church.ts'
+import {
+  directoryTables,
+  imageBytes,
+  postMessage,
+  readHistory,
+  seedChurch,
+} from './support/church.ts'
 import { fetchDeployed, runScheduled } from './support/deployed.ts'
 import { fakeExpoPush, tokenOf } from './support/expo-push.ts'
 import {
@@ -365,21 +371,6 @@ function signOut(token: string, body?: string): Promise<Response> {
     method: 'POST',
     ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body }),
   })
-}
-
-/**
- * The tables in a church's directory object. An object that never writes its storage ceases to
- * exist when it shuts down, so an empty list means a request left nothing behind.
- */
-function directoryTables(churchId: string): Promise<string[]> {
-  return runInDurableObject(env.CHURCH_DIRECTORY.getByName(churchId), (_directory, state) =>
-    state.storage.sql
-      .exec<{ name: string }>(
-        "SELECT name FROM sqlite_master WHERE name NOT LIKE '_cf_%' AND name NOT LIKE 'sqlite_%'",
-      )
-      .toArray()
-      .map((row) => row.name),
-  )
 }
 
 describe('signing out', () => {

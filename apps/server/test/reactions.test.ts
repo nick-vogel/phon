@@ -1,10 +1,10 @@
-import type { Message, ServerFrame } from '@phon/api-types'
+import type { ServerFrame } from '@phon/api-types'
 import { describe, expect, it } from 'vitest'
 import {
   deleteMessage,
-  type MemberSocket,
   openSocket,
   pinMessage,
+  postOn,
   readHistory,
   seedChurch,
 } from './support/church.ts'
@@ -27,21 +27,13 @@ const staff = {
   members: ['ben', 'cy', 'dee'],
 }
 
-/** Sends a message on a socket and returns the stored copy the server echoes back. */
-async function post(socket: MemberSocket, body: string): Promise<Message> {
-  socket.send({ type: 'send', body })
-  const frame = await socket.nextFrame()
-  if (frame.type !== 'message') throw new Error(`Expected a message frame, got ${frame.type}`)
-  return frame.message
-}
-
 describe('reacting to a message', () => {
   it('shows the reaction live to every member with the channel open, the reactor included', async () => {
     const { churchId } = await seedChurch({ people: [ben, cy, dee], channels: [general] })
     const benSocket = await openSocket(churchId, 'ben', 'general')
     const cySocket = await openSocket(churchId, 'cy', 'general')
     const deeSocket = await openSocket(churchId, 'dee', 'general')
-    const message = await post(benSocket, 'Rehearsal at 6')
+    const message = await postOn(benSocket, 'Rehearsal at 6')
     await cySocket.nextFrame()
     await deeSocket.nextFrame()
 
@@ -61,7 +53,7 @@ describe('reacting to a message', () => {
     const { churchId } = await seedChurch({ people: [ben, cy, dee], channels: [general] })
     const benSocket = await openSocket(churchId, 'ben', 'general')
     const cySocket = await openSocket(churchId, 'cy', 'general')
-    const message = await post(benSocket, 'Rehearsal at 6')
+    const message = await postOn(benSocket, 'Rehearsal at 6')
     await cySocket.nextFrame()
 
     cySocket.send({ type: 'react', messageId: message.id, emoji: '🙏' })
@@ -84,7 +76,7 @@ describe('reacting to a message', () => {
     const { churchId } = await seedChurch({ people: [ben, cy], channels: [general] })
     const benSocket = await openSocket(churchId, 'ben', 'general')
     const cySocket = await openSocket(churchId, 'cy', 'general')
-    const message = await post(benSocket, 'Rehearsal at 6')
+    const message = await postOn(benSocket, 'Rehearsal at 6')
     await cySocket.nextFrame()
     cySocket.send({ type: 'react', messageId: message.id, emoji: '👍' })
     await benSocket.nextFrame()
@@ -101,7 +93,7 @@ describe('reacting to a message', () => {
   it('changes nothing when a person reacts twice with the same emoji, or unreacts one they lack', async () => {
     const { churchId } = await seedChurch({ people: [ben, cy], channels: [general] })
     const benSocket = await openSocket(churchId, 'ben', 'general')
-    const message = await post(benSocket, 'Rehearsal at 6')
+    const message = await postOn(benSocket, 'Rehearsal at 6')
 
     benSocket.send({ type: 'react', messageId: message.id, emoji: '👍' })
     await benSocket.nextFrame()
@@ -123,8 +115,8 @@ describe('reacting to a message', () => {
   it('returns each message with its reactions in the history, and a new message with none', async () => {
     const { churchId } = await seedChurch({ people: [ben, cy], channels: [general] })
     const benSocket = await openSocket(churchId, 'ben', 'general')
-    const first = await post(benSocket, 'Rehearsal at 6')
-    const second = await post(benSocket, 'Bring the capo')
+    const first = await postOn(benSocket, 'Rehearsal at 6')
+    const second = await postOn(benSocket, 'Bring the capo')
     expect(first.reactions).toEqual([])
     expect(first.image).toBeNull()
 
@@ -141,7 +133,7 @@ describe('reacting to a message', () => {
     const { churchId } = await seedChurch({ people: [ana, ben, cy], channels: [general] })
     const benSocket = await openSocket(churchId, 'ben', 'general')
     const reacted = async (body: string, emoji: string) => {
-      const message = await post(benSocket, body)
+      const message = await postOn(benSocket, body)
       benSocket.send({ type: 'react', messageId: message.id, emoji })
       await benSocket.nextFrame()
       return message
@@ -168,7 +160,7 @@ describe('reacting to a message', () => {
     const { churchId } = await seedChurch({ people: [ben, cy, dee], channels: [general] })
     const benSocket = await openSocket(churchId, 'ben', 'general')
     const cySocket = await openSocket(churchId, 'cy', 'general')
-    const message = await post(benSocket, 'Rehearsal at 6')
+    const message = await postOn(benSocket, 'Rehearsal at 6')
     await cySocket.nextFrame()
 
     cySocket.send({ type: 'react', messageId: message.id, emoji: '👍' })
@@ -186,7 +178,7 @@ describe('a reaction the server refuses', () => {
     const { churchId } = await seedChurch({ people: [ben, cy], channels: [general] })
     const benSocket = await openSocket(churchId, 'ben', 'general')
     try {
-      const message = await post(benSocket, 'Rehearsal at 6')
+      const message = await postOn(benSocket, 'Rehearsal at 6')
 
       for (const [name, emoji] of [
         ['a word', 'ok'],
@@ -206,7 +198,7 @@ describe('a reaction the server refuses', () => {
   it('takes a single emoji built of several code points, such as a flag or a family', async () => {
     const { churchId } = await seedChurch({ people: [ben], channels: [general] })
     const benSocket = await openSocket(churchId, 'ben', 'general')
-    const message = await post(benSocket, 'Rehearsal at 6')
+    const message = await postOn(benSocket, 'Rehearsal at 6')
 
     benSocket.send({ type: 'react', messageId: message.id, emoji: '🇬🇭' })
     benSocket.send({ type: 'react', messageId: message.id, emoji: '👨‍👩‍👧' })
@@ -226,9 +218,9 @@ describe('a reaction the server refuses', () => {
       channels: [general, { channelId: 'worship', name: 'worship', kind: 'open' as const }],
     })
     const worshipSocket = await openSocket(churchId, 'ben', 'worship')
-    const elsewhere = await post(worshipSocket, 'Setlist is up')
+    const elsewhere = await postOn(worshipSocket, 'Setlist is up')
     const benSocket = await openSocket(churchId, 'ben', 'general')
-    const message = await post(benSocket, 'Rehearsal at 6')
+    const message = await postOn(benSocket, 'Rehearsal at 6')
 
     benSocket.send({ type: 'react', messageId: elsewhere.id, emoji: '👍' })
     expect(await benSocket.nextFrame()).toMatchObject({ type: 'error' })
@@ -245,7 +237,7 @@ describe('a reaction the server refuses', () => {
   it('refuses a reaction to a deleted message', async () => {
     const { churchId } = await seedChurch({ people: [ana, ben, cy], channels: [general] })
     const benSocket = await openSocket(churchId, 'ben', 'general')
-    const message = await post(benSocket, 'Wrong channel')
+    const message = await postOn(benSocket, 'Wrong channel')
     expect((await deleteMessage(churchId, 'ben', 'general', message.id)).status).toBe(204)
     await benSocket.nextFrame()
 
@@ -261,7 +253,7 @@ describe('a reaction the server refuses', () => {
     const second = await seedChurch({ people: [ben, cy], channels: [general] })
     const firstSocket = await openSocket(first.churchId, 'ben', 'general')
     const secondSocket = await openSocket(second.churchId, 'cy', 'general')
-    const message = await post(firstSocket, 'Rehearsal at 6')
+    const message = await postOn(firstSocket, 'Rehearsal at 6')
 
     secondSocket.send({ type: 'react', messageId: message.id, emoji: '👍' })
 
@@ -276,7 +268,7 @@ describe('who may react', () => {
     const { churchId } = await seedChurch({ people: [ana, ben], channels: [announcements] })
     const anaSocket = await openSocket(churchId, 'ana', 'announcements')
     const benSocket = await openSocket(churchId, 'ben', 'announcements')
-    const message = await post(anaSocket, 'Potluck after service')
+    const message = await postOn(anaSocket, 'Potluck after service')
     await benSocket.nextFrame()
 
     benSocket.send({ type: 'react', messageId: message.id, emoji: '🙌' })
@@ -292,7 +284,7 @@ describe('who may react', () => {
     const { churchId } = await seedChurch({ people: [ana, ben, cy, dee], channels: [staff] })
     const anaSocket = await openSocket(churchId, 'ana', 'staff')
     const benSocket = await openSocket(churchId, 'ben', 'staff')
-    const message = await post(benSocket, 'Budget draft is in the drive')
+    const message = await postOn(benSocket, 'Budget draft is in the drive')
     await anaSocket.nextFrame()
 
     anaSocket.send({ type: 'react', messageId: message.id, emoji: '👍' })
@@ -310,7 +302,7 @@ describe('who may react', () => {
       channels: [{ ...staff, members: ['ana', 'ben', 'cy'] }],
     })
     const anaSocket = await openSocket(churchId, 'ana', 'staff')
-    const message = await post(anaSocket, 'Budget draft is in the drive')
+    const message = await postOn(anaSocket, 'Budget draft is in the drive')
 
     anaSocket.send({ type: 'react', messageId: message.id, emoji: '✅' })
 

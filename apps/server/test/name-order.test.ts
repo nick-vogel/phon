@@ -1,9 +1,10 @@
-import { env } from 'cloudflare:workers'
-import type { GroupTypeList, PeopleList } from '@phon/api-types'
+import type { PeopleList } from '@phon/api-types'
 import { expect, it } from 'vitest'
 import {
+  applyRoster,
   asMember,
   listChannels,
+  listGroupTypes,
   readChannelPeople,
   readPeopleWithoutBirthdate,
   seedChurch,
@@ -66,23 +67,16 @@ it('lists the people without a birthdate in the same alphabetical order', async 
 
 it('lists group types in alphabetical order, whatever the case or accent of the first letter', async () => {
   const { churchId } = await seedChurch({ people, channels: [] })
-  await env.CHURCH_DIRECTORY.getByName(churchId).applyRoster(churchId, {
-    people: [],
-    dropped: [],
+  await applyRoster(churchId, [], {
     groupTypes: [
       { groupTypeId: '1', name: 'Zone groups' },
       { groupTypeId: '2', name: 'small groups' },
       { groupTypeId: '3', name: 'Études bibliques' },
       { groupTypeId: '4', name: 'Classes' },
     ],
-    channels: [],
-    memberships: [],
-    leaders: [],
   })
 
-  const response = await asMember(churchId, '1', '/group-types')
-  expect(response.status).toBe(200)
-  const { groupTypes } = (await response.json()) as GroupTypeList
+  const { groupTypes } = await listGroupTypes(churchId, '1')
 
   expect(groupTypes.map(({ name }) => name)).toEqual([
     'Classes',

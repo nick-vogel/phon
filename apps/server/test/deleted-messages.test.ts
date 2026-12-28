@@ -4,8 +4,9 @@ import { describe, expect, it } from 'vitest'
 import {
   asMember,
   deleteMessage,
-  type MemberSocket,
   openSocket,
+  postMessage,
+  postOn,
   readHistory,
   seedChurch,
 } from './support/church.ts'
@@ -24,21 +25,11 @@ const staff = {
   members: ['ben', 'cy', 'dee'],
 }
 
-/** Sends a message on a socket and returns the stored copy the server echoes back. */
-async function post(socket: MemberSocket, body: string): Promise<Message> {
-  socket.send({ type: 'send', body })
-  const frame = await socket.nextFrame()
-  if (frame.type !== 'message') throw new Error(`Expected a message frame, got ${frame.type}`)
-  return frame.message
-}
-
 describe('a member deleting their own message', () => {
   it('hides it from members and chat admins, and leaves it to admins, marked as deleted', async () => {
     const { churchId } = await seedChurch({ people: [ana, ben, cy, fay], channels: [general] })
-    const benSocket = await openSocket(churchId, 'ben', 'general')
-    const kept = await post(benSocket, 'See you Sunday')
-    const message = await post(benSocket, 'Wrong channel, sorry')
-    benSocket.close()
+    const kept = await postMessage(churchId, 'ben', 'general', 'See you Sunday')
+    const message = await postMessage(churchId, 'ben', 'general', 'Wrong channel, sorry')
 
     const before = new Date().toISOString()
     const response = await deleteMessage(churchId, 'ben', 'general', message.id)
@@ -63,7 +54,7 @@ describe('a member deleting their own message', () => {
     const cySocket = await openSocket(churchId, 'cy', 'general')
     const faySocket = await openSocket(churchId, 'fay', 'general')
     const anaSocket = await openSocket(churchId, 'ana', 'general')
-    const message = await post(benSocket, 'Typo city')
+    const message = await postOn(benSocket, 'Typo city')
     await cySocket.nextFrame()
     await faySocket.nextFrame()
     await anaSocket.nextFrame()
@@ -83,9 +74,7 @@ describe('a member deleting their own message', () => {
 
   it('keeps it from an admin reading a private channel by oversight, marked', async () => {
     const { churchId } = await seedChurch({ people: [ana, ben, cy, dee], channels: [staff] })
-    const benSocket = await openSocket(churchId, 'ben', 'staff')
-    const message = await post(benSocket, 'Never mind')
-    benSocket.close()
+    const message = await postMessage(churchId, 'ben', 'staff', 'Never mind')
 
     expect((await deleteMessage(churchId, 'ben', 'staff', message.id)).status).toBe(204)
 
@@ -99,9 +88,7 @@ describe('a member deleting their own message', () => {
 describe('a delete the channel refuses', () => {
   it("refuses a member deleting someone else's message with 403, and keeps it", async () => {
     const { churchId } = await seedChurch({ people: [ana, ben, cy], channels: [general] })
-    const benSocket = await openSocket(churchId, 'ben', 'general')
-    const message = await post(benSocket, 'Mine')
-    benSocket.close()
+    const message = await postMessage(churchId, 'ben', 'general', 'Mine')
 
     expect((await deleteMessage(churchId, 'cy', 'general', message.id)).status).toBe(403)
 
@@ -111,9 +98,7 @@ describe('a delete the channel refuses', () => {
 
   it("refuses a chat admin deleting someone else's message with 403", async () => {
     const { churchId } = await seedChurch({ people: [ana, ben, fay], channels: [general] })
-    const benSocket = await openSocket(churchId, 'ben', 'general')
-    const message = await post(benSocket, 'Mine')
-    benSocket.close()
+    const message = await postMessage(churchId, 'ben', 'general', 'Mine')
 
     expect((await deleteMessage(churchId, 'fay', 'general', message.id)).status).toBe(403)
 
@@ -122,9 +107,7 @@ describe('a delete the channel refuses', () => {
 
   it('answers 404 for an unknown message, and for one already deleted', async () => {
     const { churchId } = await seedChurch({ people: [ana, ben], channels: [general] })
-    const benSocket = await openSocket(churchId, 'ben', 'general')
-    const message = await post(benSocket, 'Once')
-    benSocket.close()
+    const message = await postMessage(churchId, 'ben', 'general', 'Once')
 
     expect((await deleteMessage(churchId, 'ben', 'general', 'no-such-message')).status).toBe(404)
     expect((await deleteMessage(churchId, 'ben', 'general', message.id)).status).toBe(204)
@@ -136,9 +119,7 @@ describe('a delete the channel refuses', () => {
       people: [ana, ben, cy, dee, fay],
       channels: [staff],
     })
-    const benSocket = await openSocket(churchId, 'ben', 'staff')
-    const message = await post(benSocket, 'Staff only')
-    benSocket.close()
+    const message = await postMessage(churchId, 'ben', 'staff', 'Staff only')
 
     expect((await deleteMessage(churchId, 'fay', 'staff', message.id)).status).toBe(404)
 
@@ -148,9 +129,7 @@ describe('a delete the channel refuses', () => {
   it("never touches another church's channel and message of the same IDs", async () => {
     const a = await seedChurch({ people: [ana, ben], channels: [general] })
     const b = await seedChurch({ people: [ana, ben], channels: [general] })
-    const aSocket = await openSocket(a.churchId, 'ben', 'general')
-    const message = await post(aSocket, 'Church A')
-    aSocket.close()
+    const message = await postMessage(a.churchId, 'ben', 'general', 'Church A')
 
     expect((await deleteMessage(b.churchId, 'ben', 'general', message.id)).status).toBe(404)
 
@@ -159,9 +138,7 @@ describe('a delete the channel refuses', () => {
 
   it('answers 401 without an identity, and keeps the message', async () => {
     const { churchId } = await seedChurch({ people: [ana, ben], channels: [general] })
-    const benSocket = await openSocket(churchId, 'ben', 'general')
-    const message = await post(benSocket, 'Still here')
-    benSocket.close()
+    const message = await postMessage(churchId, 'ben', 'general', 'Still here')
 
     const response = await exports.default.fetch(
       `https://phon.test/channels/general/messages/${message.id}`,
@@ -174,9 +151,7 @@ describe('a delete the channel refuses', () => {
 
   it('answers 405 for a method other than DELETE', async () => {
     const { churchId } = await seedChurch({ people: [ana, ben], channels: [general] })
-    const benSocket = await openSocket(churchId, 'ben', 'general')
-    const message = await post(benSocket, 'Edit me')
-    benSocket.close()
+    const message = await postMessage(churchId, 'ben', 'general', 'Edit me')
 
     const response = await asMember(churchId, 'ben', `/channels/general/messages/${message.id}`, {
       method: 'PUT',

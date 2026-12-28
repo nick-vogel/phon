@@ -12,6 +12,7 @@ import {
   registerDeviceWith,
 } from './support/bindings.ts'
 import {
+  applyRoster,
   asMember,
   deleteMessage,
   imageBytes,
@@ -20,10 +21,10 @@ import {
   registerDevice,
   removeMessage,
   seedChurch,
+  setChannelMembers,
 } from './support/church.ts'
 import { EXPO_PUSH_ENDPOINT, fakeExpoPush, PHON_EXPERIENCE, tokenOf } from './support/expo-push.ts'
 import { network } from './support/network.ts'
-import { ADULT_BIRTHDATE } from './support/people.ts'
 
 const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
 const ben = { personId: 'ben', name: 'Ben Okafor' }
@@ -748,20 +749,7 @@ describe('who stops getting pushes', () => {
     const { churchId } = await seedChurch({ people: [ana, ben, cy], channels: [general] })
     await registerAll(churchId, ['ben', 'cy'])
 
-    await env.CHURCH_DIRECTORY.getByName(churchId).applyRoster(churchId, {
-      people: [ana, ben].map(({ personId, name }) => ({
-        personId,
-        name,
-        serves: true,
-        birthdate: ADULT_BIRTHDATE,
-        avatar: null,
-      })),
-      dropped: [],
-      groupTypes: null,
-      channels: [],
-      memberships: [],
-      leaders: [],
-    })
+    await applyRoster(churchId, [ana, ben])
     await postMessage(churchId, 'ana', 'general', 'Cy?', ['cy'])
     await postMessage(churchId, 'ana', 'general', 'Ben?', ['ben'])
     const pushes = await expo.waitForPushes(1)
@@ -777,11 +765,7 @@ describe('who stops getting pushes', () => {
     })
     await registerAll(churchId, ['ben', 'cy'])
 
-    const setMembers = await asMember(churchId, 'ana', '/channels/staff/members', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ personIds: ['ana', 'ben', 'dee'] }),
-    })
+    const setMembers = await setChannelMembers(churchId, 'ana', 'staff', ['ana', 'ben', 'dee'])
     expect(setMembers.status).toBe(204)
     await postMessage(churchId, 'ana', 'staff', 'Without Cy')
     const pushes = await expo.waitForPushes(1)

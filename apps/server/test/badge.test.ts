@@ -18,6 +18,7 @@ import {
   reportMessage,
   seedChurch,
   setAlertLevel,
+  setChannelMembers,
 } from './support/church.ts'
 import { EXPO_PUSH_ENDPOINT, fakeExpoPush, tokenOf } from './support/expo-push.ts'
 import { network } from './support/network.ts'
@@ -164,11 +165,7 @@ describe('a mention whose alert waits in the queue', () => {
     await postMessage(churchId, 'ana', 'staff', 'First')
     await expo.waitUntilHeld()
     await postMessage(churchId, 'ana', 'staff', 'Cy, the budget?', ['cy'])
-    const response = await asMember(churchId, 'ana', '/channels/staff/members', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ personIds: ['ana', 'ben', 'dee'] }),
-    })
+    const response = await setChannelMembers(churchId, 'ana', 'staff', ['ana', 'ben', 'dee'])
     expect(response.status).toBe(204)
     expo.release()
 
@@ -203,11 +200,7 @@ describe("a member's removal from a channel", () => {
     const kept = await postMessage(churchId, 'ana', 'general', 'Cy, the keys?', ['cy'])
     expect(await badgeFor(expo, 'cy', kept.id)).toBe(2)
 
-    const response = await asMember(churchId, 'ana', '/channels/staff/members', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ personIds: ['ana', 'ben', 'dee'] }),
-    })
+    const response = await setChannelMembers(churchId, 'ana', 'staff', ['ana', 'ben', 'dee'])
     expect(response.status).toBe(204)
 
     const next = await postMessage(churchId, 'ana', 'general', 'Cy, the van?', ['cy'])
@@ -451,11 +444,7 @@ describe('losing oversight after leaving a channel', () => {
     const staffMention = await postMessage(churchId, 'ben', 'staff', 'Ana, staff ping', ['ana'])
     expect(await badgeFor(expo, 'ana', staffMention.id)).toBe(2)
 
-    const removed = await asMember(churchId, 'boss', '/channels/staff/members', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ personIds: ['ben', 'cy', 'dee'] }),
-    })
+    const removed = await setChannelMembers(churchId, 'boss', 'staff', ['ben', 'cy', 'dee'])
     expect(removed.status).toBe(204)
 
     const afterRemoval = await postMessage(churchId, 'ben', 'general', 'Hello everyone 1')

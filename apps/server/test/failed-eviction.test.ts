@@ -33,6 +33,22 @@ const PEOPLE = [
   { personId: 'eve', name: 'Eve Sato' },
 ]
 
+/** Ada sets Staff's members to Cy, Dee and Eve while every eviction on Staff fails. */
+async function takeOutOfStaff(churchId: string) {
+  const set = await requestWith(
+    envWithFailingEvict(channelObjectName(churchId, 'staff')),
+    churchId,
+    'ada',
+    '/channels/staff/members',
+    {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ personIds: ['cy', 'dee', 'eve'] }),
+    },
+  )
+  expect(set.status).toBe(204)
+}
+
 /**
  * A church where Ben held a socket on Staff, a private channel, when Ada took him out, and every
  * eviction on Staff failed. Cy, Dee and Eve stay in it.
@@ -46,18 +62,7 @@ async function churchWithFailedEviction() {
   })
   const earlier = await postMessage(churchId, 'cy', 'staff', 'Budget is in the shared folder')
   const bensSocket = await openSocket(churchId, 'ben', 'staff')
-  const set = await requestWith(
-    envWithFailingEvict(channelObjectName(churchId, 'staff')),
-    churchId,
-    'ada',
-    '/channels/staff/members',
-    {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ personIds: ['cy', 'dee', 'eve'] }),
-    },
-  )
-  expect(set.status).toBe(204)
+  await takeOutOfStaff(churchId)
   return { churchId, earlier, bensSocket }
 }
 
@@ -191,18 +196,7 @@ describe('an admin taken out of a private channel while their eviction failed', 
       ],
     })
     const finsSocket = await openSocket(churchId, 'fin', 'staff')
-    const set = await requestWith(
-      envWithFailingEvict(channelObjectName(churchId, 'staff')),
-      churchId,
-      'ada',
-      '/channels/staff/members',
-      {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ personIds: ['cy', 'dee', 'eve'] }),
-      },
-    )
-    expect(set.status).toBe(204)
+    await takeOutOfStaff(churchId)
 
     await postMessage(churchId, 'cy', 'staff', 'Salaries for next year')
 
@@ -239,18 +233,7 @@ describe('a person whose eviction failed, sending a message again by its client 
     const clientId = '6f1c2b0e-4a57-4d4e-9d1c-0b7e2f6a9c11'
     bensSocket.send({ type: 'send', body: 'Budget question', clientId })
     expect(await bensSocket.nextFrame()).toMatchObject({ type: 'message' })
-    const set = await requestWith(
-      envWithFailingEvict(channelObjectName(churchId, 'staff')),
-      churchId,
-      'ada',
-      '/channels/staff/members',
-      {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ personIds: ['cy', 'dee', 'eve'] }),
-      },
-    )
-    expect(set.status).toBe(204)
+    await takeOutOfStaff(churchId)
 
     bensSocket.send({ type: 'send', body: 'Budget question', clientId })
 

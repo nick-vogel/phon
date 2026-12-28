@@ -1,11 +1,13 @@
 import { env } from 'cloudflare:workers'
 import { describe, expect, it } from 'vitest'
 import {
-  asMember,
+  historyStatus,
   listChannels,
   openSocket,
+  postMessage,
   readHistory,
   registerDevice,
+  socketStatus,
 } from './support/church.ts'
 import { runScheduled } from './support/deployed.ts'
 import { tokenOf } from './support/expo-push.ts'
@@ -61,19 +63,6 @@ async function listedIds(churchId: string, personId: string): Promise<string[]> 
   return channels.map((channel) => channel.id)
 }
 
-async function historyStatus(churchId: string, personId: string, channelId: string) {
-  return (await asMember(churchId, personId, `/channels/${channelId}/messages`)).status
-}
-
-async function socketStatus(churchId: string, personId: string, channelId: string) {
-  const response = await asMember(churchId, personId, `/channels/${channelId}/socket`, {
-    headers: { upgrade: 'websocket' },
-  })
-  response.webSocket?.accept()
-  response.webSocket?.close(1000, 'test done')
-  return response.status
-}
-
 /** Expects a channel to be closed to each of these people, as members and as readers. */
 async function expectClosedTo(churchId: string, channelId: string, personIds: string[]) {
   for (const personId of personIds) {
@@ -81,13 +70,6 @@ async function expectClosedTo(churchId: string, channelId: string, personIds: st
     expect(await historyStatus(churchId, personId, channelId), personId).toBe(404)
     expect(await socketStatus(churchId, personId, channelId), personId).toBe(404)
   }
-}
-
-async function post(churchId: string, personId: string, channelId: string, body: string) {
-  const socket = await openSocket(churchId, personId, channelId)
-  socket.send({ type: 'send', body })
-  expect(await socket.nextFrame()).toMatchObject({ type: 'message', message: { body } })
-  socket.close()
 }
 
 describe('the team channel minimum', () => {
@@ -127,7 +109,8 @@ describe('the team channel minimum', () => {
     const { churchId, services } = await church([
       { id: '31', name: 'Sound', members: [lea, max, nia], leaders: [lea] },
     ])
-    await post(churchId, 'lea', 'team-31', 'Soundcheck at 5')
+    const posted = await postMessage(churchId, 'lea', 'team-31', 'Soundcheck at 5')
+    expect(posted.body).toBe('Soundcheck at 5')
     const leasSocket = await openSocket(churchId, 'lea', 'team-31')
     const maxsSocket = await openSocket(churchId, 'max', 'team-31')
 

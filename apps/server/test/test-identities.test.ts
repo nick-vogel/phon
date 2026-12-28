@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { asMember, openSocket, readHistory, seedChurch, testIdentity } from './support/church.ts'
+import { asMember, postMessage, readHistory, seedChurch, testIdentity } from './support/church.ts'
 import { fetchDeployed } from './support/deployed.ts'
 import { turnFlag } from './support/flags.ts'
 import { fakeKlipy, klipyCalls } from './support/klipy.ts'
@@ -115,11 +115,7 @@ describe('the deployed Worker and the seeded test identities', () => {
       people: [{ personId: 'ana', name: 'Ana Ortiz', role: 'admin' }],
       channels: [{ channelId: 'sunday-team', name: 'Sunday team', kind: 'open' }],
     })
-    const socket = await openSocket(churchId, 'ana', 'sunday-team')
-    socket.send({ type: 'send', body: 'Keep me' })
-    const frame = await socket.nextFrame()
-    socket.close()
-    const messageId = frame.type === 'message' ? frame.message.id : ''
+    const { id: messageId } = await postMessage(churchId, 'ana', 'sunday-team', 'Keep me')
 
     const response = await fetchDeployed(`/channels/sunday-team/messages/${messageId}`, {
       method: 'DELETE',

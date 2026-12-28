@@ -1,7 +1,7 @@
-import { env } from 'cloudflare:workers'
-import type { ChannelSummary, ImagePosted } from '@phon/api-types'
+import type { ImagePosted } from '@phon/api-types'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  applyRoster,
   breakSummaries,
   deleteMessage,
   imageBytes,
@@ -12,8 +12,8 @@ import {
   removeMessage,
   seedChurch,
   setAlertLevel,
+  summaryOf,
 } from './support/church.ts'
-import { ADULT_BIRTHDATE } from './support/people.ts'
 
 const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
 const ben = { personId: 'ben', name: 'Ben Okafor' }
@@ -42,19 +42,6 @@ const staff = {
 /** A church with an open channel everyone serves in. */
 function church() {
   return seedChurch({ people: [ana, ben, cy, dee], channels: [general] })
-}
-
-/** One channel's summary in a person's channel list. Fails when the list does not carry it. */
-async function summaryOf(
-  churchId: string,
-  personId: string,
-  channelId: string,
-): Promise<ChannelSummary> {
-  const summary = (await listChannels(churchId, personId)).channels.find(
-    (channel) => channel.id === channelId,
-  )
-  if (summary === undefined) throw new Error(`${personId} does not list ${channelId}`)
-  return summary
 }
 
 // phon#99: the list is the app's home screen, so one broken channel must not take it down.
@@ -129,20 +116,7 @@ describe('the last message in the channel list', () => {
     const { churchId } = await church()
     const message = await postMessage(churchId, 'ben', 'general', 'Coffee after service?')
     // Ben leaves the church: the roster sync drops him.
-    await env.CHURCH_DIRECTORY.getByName(churchId).applyRoster(churchId, {
-      people: [ana, cy, dee].map(({ personId, name }) => ({
-        personId,
-        name,
-        serves: true,
-        birthdate: ADULT_BIRTHDATE,
-        avatar: null,
-      })),
-      dropped: ['ben'],
-      groupTypes: null,
-      channels: [],
-      memberships: [],
-      leaders: [],
-    })
+    await applyRoster(churchId, [ana, cy, dee], { dropped: ['ben'] })
 
     expect((await summaryOf(churchId, 'cy', 'general')).lastMessage).toEqual({
       authorFirstName: null,

@@ -1,16 +1,22 @@
 import { env } from 'cloudflare:workers'
-import type { ChannelList, GroupTypeList, Member, Role, SignInSession } from '@phon/api-types'
+import type { ChannelList, Member, Role, SignInSession } from '@phon/api-types'
 import { describe, expect, it, vi } from 'vitest'
 import { syncChurch } from '../src/roster-sync.ts'
 import {
   acceptSocket,
   asMember,
+  historyStatus,
   listChannels,
+  listedOfKind,
+  listGroupTypes,
   openSocket,
+  postMessage,
+  readBirthdate,
   readHistory,
   readMe,
   seedChurch,
   setRole,
+  socketStatus,
 } from './support/church.ts'
 import { fetchDeployed, runScheduled } from './support/deployed.ts'
 import {
@@ -134,50 +140,12 @@ async function enable(churchId: string, groupTypeId: string, enabled = true) {
   expect(response.status).toBe(204)
 }
 
-/** The Group types an admin lists. Fails when the route does not answer 200. */
-async function listGroupTypes(churchId: string, callerId: string): Promise<GroupTypeList> {
-  const response = await asMember(churchId, callerId, '/group-types')
-  if (response.status !== 200) throw new Error(`/group-types answered ${response.status}`)
-  return response.json()
-}
-
-/** The IDs of the channels of one kind a person lists. */
-async function listedOfKind(churchId: string, personId: string, kind: string): Promise<string[]> {
-  const { channels } = await listChannels(churchId, personId)
-  return channels
-    .filter((channel) => channel.kind === kind)
-    .map((channel) => channel.id)
-    .sort()
-}
-
-/** The status of a person's request for a channel's history. */
-async function historyStatus(churchId: string, personId: string, channelId: string) {
-  return (await asMember(churchId, personId, `/channels/${channelId}/messages`)).status
-}
-
-/** The status of a person's request to open a channel's socket. */
-async function socketStatus(churchId: string, personId: string, channelId: string) {
-  const response = await asMember(churchId, personId, `/channels/${channelId}/socket`, {
-    headers: { upgrade: 'websocket' },
-  })
-  response.webSocket?.accept()
-  response.webSocket?.close(1000, 'test done')
-  return response.status
-}
-
 /** The paths of the Groups API calls made so far. */
 function groupsPaths(): string[] {
   return network
     .calls()
     .filter((call) => call.url.startsWith(`${PLANNING_CENTER}/groups/`))
     .map((call) => new URL(call.url).pathname)
-}
-
-async function post(churchId: string, personId: string, channelId: string, body: string) {
-  const socket = await openSocket(churchId, personId, channelId)
-  socket.send({ type: 'send', body })
-  await socket.nextFrame()
-  socket.close()
 }
 
 describe('small group sync', () => {
@@ -257,7 +225,7 @@ describe('small group sync', () => {
       },
     ])
     const gussSocket = await openSocket(churchId, 'gus', 'group-302')
-    await post(churchId, 'fay', 'group-302', 'Dinner at ours on Friday')
+    await postMessage(churchId, 'fay', 'group-302', 'Dinner at ours on Friday')
     expect(await gussSocket.nextFrame()).toMatchObject({
       type: 'message',
       message: { body: 'Dinner at ours on Friday' },
@@ -422,7 +390,7 @@ describe('small group sync', () => {
     await runScheduled()
     await enable(churchId, '21')
     await runScheduled()
-    await post(churchId, 'cy', 'group-301', 'Bring a friend next week')
+    await postMessage(churchId, 'cy', 'group-301', 'Bring a friend next week')
     const bosSocket = await openSocket(churchId, 'bo', 'group-301')
     const deesSocket = await openSocket(churchId, 'dee', 'group-301')
 
@@ -459,7 +427,7 @@ describe('small group sync', () => {
     await runScheduled()
     await enable(churchId, '21')
     await runScheduled()
-    await post(churchId, 'cy', 'group-301', 'Potluck this week')
+    await postMessage(churchId, 'cy', 'group-301', 'Potluck this week')
     const cysSocket = await openSocket(churchId, 'cy', 'group-301')
 
     await enable(churchId, '21', false)
@@ -1055,13 +1023,6 @@ function oneGroup(members: FakeGroupType['groups'][number]['members']): FakeGrou
   ]
 }
 
-/** A person's own birthdate status, through `GET /me/birthdate`. */
-async function birthdateStatus(churchId: string, personId: string) {
-  const response = await asMember(churchId, personId, '/me/birthdate')
-  if (response.status !== 200) throw new Error(`/me/birthdate answered ${response.status}`)
-  return response.json()
-}
-
 /** The People profile paths read so far. */
 function peoplePaths(): string[] {
   return network
@@ -1138,17 +1099,17 @@ describe('the age rules for Group members', () => {
     await enable(churchId, '21')
     await runScheduled()
 
-    expect(await birthdateStatus(churchId, 'cy')).toEqual({
+    expect(await readBirthdate(churchId, 'cy')).toEqual({
       birthdate: teen,
       pendingBirthdate: null,
       ageGroup: 'minor',
     })
-    expect(await birthdateStatus(churchId, 'dee')).toEqual({
+    expect(await readBirthdate(churchId, 'dee')).toEqual({
       birthdate: adult,
       pendingBirthdate: null,
       ageGroup: 'adult',
     })
-    expect(await birthdateStatus(churchId, 'eli')).toEqual({
+    expect(await readBirthdate(churchId, 'eli')).toEqual({
       birthdate: null,
       pendingBirthdate: null,
       ageGroup: 'minor',
@@ -1170,7 +1131,7 @@ describe('the age rules for Group members', () => {
     await enable(churchId, '21')
     await runScheduled()
 
-    expect(await birthdateStatus(churchId, 'bo')).toEqual({
+    expect(await readBirthdate(churchId, 'bo')).toEqual({
       birthdate: adult,
       pendingBirthdate: null,
       ageGroup: 'adult',
@@ -1197,13 +1158,13 @@ describe('the age rules for Group members', () => {
     await runScheduled()
 
     for (const personId of ['cy', 'dee']) {
-      expect(await birthdateStatus(churchId, personId), personId).toEqual({
+      expect(await readBirthdate(churchId, personId), personId).toEqual({
         birthdate: null,
         pendingBirthdate: null,
         ageGroup: 'minor',
       })
     }
-    expect(await birthdateStatus(churchId, 'eli')).toEqual({
+    expect(await readBirthdate(churchId, 'eli')).toEqual({
       birthdate: '1900-01-01',
       pendingBirthdate: null,
       ageGroup: 'adult',

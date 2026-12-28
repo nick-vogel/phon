@@ -10,9 +10,12 @@ import {
   acceptSocket,
   asMember,
   enterBirthdate,
+  historyStatus,
   listChannels,
+  listedOfKind,
   openSocket,
   postFrame,
+  postMessage,
   readBirthdate,
   readHistory,
   readMe,
@@ -90,30 +93,9 @@ async function connectedChurch(
   return { planningCenter, services, organizationId, churchId: pcoChurchId(organizationId) }
 }
 
-/** The status of a person's request for a channel's history. */
-async function historyStatus(churchId: string, personId: string, channelId: string) {
-  return (await asMember(churchId, personId, `/channels/${channelId}/messages`)).status
-}
-
-/** The IDs of the channels of one kind a person lists. */
-async function listedOfKind(churchId: string, personId: string, kind: string): Promise<string[]> {
-  const { channels } = await listChannels(churchId, personId)
-  return channels
-    .filter((channel) => channel.kind === kind)
-    .map((channel) => channel.id)
-    .sort()
-}
-
 /** The Services calls made so far, with their bearer tokens and times. */
 function servicesCalls() {
   return network.calls().filter((call) => call.url.startsWith(`${PLANNING_CENTER}/services/`))
-}
-
-async function post(churchId: string, personId: string, channelId: string, body: string) {
-  const socket = await openSocket(churchId, personId, channelId)
-  socket.send({ type: 'send', body })
-  await socket.nextFrame()
-  socket.close()
 }
 
 describe('the roster sync', () => {
@@ -278,7 +260,7 @@ describe('the roster sync', () => {
   it('takes a team channel and its history from a person removed from the team, live socket included', async () => {
     const { churchId, services } = await connectedChurch()
     await runScheduled()
-    await post(churchId, 'ana', 'team-11', 'Rehearsal moved to 6')
+    await postMessage(churchId, 'ana', 'team-11', 'Rehearsal moved to 6')
     const bosSocket = await openSocket(churchId, 'bo', 'team-11')
 
     services.removeMember('11', 'bo')
@@ -362,7 +344,7 @@ describe('the roster sync', () => {
     services.addMember('11', bo)
     await runScheduled()
 
-    await post(churchId, 'ana', 'team-11', 'Welcome back')
+    await postMessage(churchId, 'ana', 'team-11', 'Welcome back')
     expect(await bosSocket.nextFrame()).toMatchObject({
       type: 'message',
       message: { body: 'Welcome back' },
@@ -733,7 +715,7 @@ describe('the roster sync and the people who hold a role', () => {
 
     await runScheduled()
 
-    await post(churchId, 'ana', 'general', 'Coffee in the lobby')
+    await postMessage(churchId, 'ana', 'general', 'Coffee in the lobby')
     expect(await ivysSocket.nextFrame()).toMatchObject({
       type: 'message',
       message: { authorId: 'ana', body: 'Coffee in the lobby' },

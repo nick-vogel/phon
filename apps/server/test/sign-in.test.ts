@@ -1,8 +1,6 @@
-import { runInDurableObject } from 'cloudflare:test'
-import { env } from 'cloudflare:workers'
 import type { Member, SignInRequest, SignInSession } from '@phon/api-types'
 import { describe, expect, it } from 'vitest'
-import { postMessage, seedChurch } from './support/church.ts'
+import { directoryTables, postMessage, seedChurch } from './support/church.ts'
 import { fetchDeployed } from './support/deployed.ts'
 import { asSession, pcoChurchId, seenByApp, signIn } from './support/flows.ts'
 import { network } from './support/network.ts'
@@ -351,18 +349,3 @@ describe('a request with a session the Worker never issued', () => {
     expect(await directoryTables(churchId)).toEqual([])
   })
 })
-
-/**
- * The tables in a church's directory object. An object that never writes its storage ceases to
- * exist when it shuts down, so an empty list means a lookup left nothing behind.
- */
-function directoryTables(churchId: string): Promise<string[]> {
-  return runInDurableObject(env.CHURCH_DIRECTORY.getByName(churchId), (_directory, state) =>
-    state.storage.sql
-      .exec<{ name: string }>(
-        "SELECT name FROM sqlite_master WHERE name NOT LIKE '_cf_%' AND name NOT LIKE 'sqlite_%'",
-      )
-      .toArray()
-      .map((row) => row.name),
-  )
-}

@@ -8,7 +8,13 @@ import type {
 } from '@phon/api-types'
 import { describe, expect, it } from 'vitest'
 import { syncChurch } from '../src/roster-sync.ts'
-import { asMember, listChannels, openSocket, seedChurch } from './support/church.ts'
+import {
+  asMember,
+  listChannels,
+  openSocket,
+  seedChurch,
+  setChannelMembers,
+} from './support/church.ts'
 
 // No direct message kind exists: TypeScript refuses each line below, so `pnpm typecheck` fails if
 // one is ever added.
@@ -258,11 +264,12 @@ describe('an admin creating a private channel', () => {
       })
     ).json()) as ChannelSummary
 
-    const response = await asMember(churchId, 'ana', `/channels/${created.id}/members`, {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ personIds: ['ana', 'cy', 'dee', 'eli'] }),
-    })
+    const response = await setChannelMembers(churchId, 'ana', created.id, [
+      'ana',
+      'cy',
+      'dee',
+      'eli',
+    ])
 
     expect(response.status).toBe(204)
     expect((await asMember(churchId, 'ben', `/channels/${created.id}/messages`)).status).toBe(404)
@@ -287,11 +294,7 @@ describe('an admin creating a private channel', () => {
     const bensSocket = await openSocket(churchId, 'ben', 'staff')
     const cysSocket = await openSocket(churchId, 'cy', 'staff')
 
-    const response = await asMember(churchId, 'ana', '/channels/staff/members', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ personIds: ['cy', 'dee', 'eli'] }),
-    })
+    const response = await setChannelMembers(churchId, 'ana', 'staff', ['cy', 'dee', 'eli'])
 
     expect(response.status).toBe(204)
     expect(await bensSocket.closed()).toEqual({ code: 4403, reason: 'No longer a member' })
@@ -365,11 +368,11 @@ describe('an admin creating a private channel', () => {
   })
 
   it.each<[string, unknown]>([
-    ['one person', { personIds: ['cy'] }],
-    ['two people', { personIds: ['cy', 'dee'] }],
-    ['a person of another church', { personIds: ['cy', 'dee', 'zed'] }],
-    ['no list', {}],
-  ])('refuses to set its members to %s, and keeps them', async (_label, body) => {
+    ['one person', ['cy']],
+    ['two people', ['cy', 'dee']],
+    ['a person of another church', ['cy', 'dee', 'zed']],
+    ['no list', undefined],
+  ])('refuses to set its members to %s, and keeps them', async (_label, personIds) => {
     const { churchId } = await seedChurch({
       people: PEOPLE,
       channels: [
@@ -377,11 +380,7 @@ describe('an admin creating a private channel', () => {
       ],
     })
 
-    const response = await asMember(churchId, 'ana', '/channels/staff/members', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    })
+    const response = await setChannelMembers(churchId, 'ana', 'staff', personIds)
 
     expect(response.status).toBe(400)
     const members = await asMember(churchId, 'ana', '/channels/staff/members')
@@ -403,11 +402,7 @@ describe('an admin creating a private channel', () => {
   it('cannot set the members of an open channel', async () => {
     const { churchId } = await seedChurch({ people: PEOPLE, channels: [general] })
 
-    const response = await asMember(churchId, 'ana', '/channels/general/members', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ personIds: ['ana', 'cy', 'dee'] }),
-    })
+    const response = await setChannelMembers(churchId, 'ana', 'general', ['ana', 'cy', 'dee'])
 
     expect(response.status).toBe(403)
   })
@@ -424,11 +419,7 @@ describe('a chat admin and a private channel', () => {
   it('cannot add themselves to one they are not in, and still cannot list or open it', async () => {
     const { churchId } = await seedChurch({ people: PEOPLE, channels: [staff] })
 
-    const response = await asMember(churchId, 'ben', '/channels/staff/members', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ personIds: ['ana', 'ben', 'cy', 'dee'] }),
-    })
+    const response = await setChannelMembers(churchId, 'ben', 'staff', ['ana', 'ben', 'cy', 'dee'])
 
     expect(response.status).toBe(404)
     expect((await listChannels(churchId, 'ben')).channels).toEqual([])
@@ -449,11 +440,7 @@ describe('a chat admin and a private channel', () => {
       channels: [{ ...staff, members: ['ana', 'ben', 'cy'] }],
     })
 
-    const response = await asMember(churchId, 'ben', '/channels/staff/members', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ personIds: ['ana', 'ben', 'cy', 'eli'] }),
-    })
+    const response = await setChannelMembers(churchId, 'ben', 'staff', ['ana', 'ben', 'cy', 'eli'])
 
     expect(response.status).toBe(403)
     expect((await asMember(churchId, 'ben', '/channels/staff/members')).status).toBe(403)
@@ -470,15 +457,11 @@ describe('a member and a private channel', () => {
         { channelId: 'core', name: 'Core', kind: 'private', members: ['ana', 'cy', 'dee'] },
       ],
     })
-    const put = (channelId: string, personIds: string[]) =>
-      asMember(churchId, 'cy', `/channels/${channelId}/members`, {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ personIds }),
-      })
 
-    expect((await put('staff', ['ana', 'ben', 'cy', 'dee'])).status).toBe(404)
-    expect((await put('core', ['ana', 'cy', 'dee', 'eli'])).status).toBe(403)
+    const toStaff = await setChannelMembers(churchId, 'cy', 'staff', ['ana', 'ben', 'cy', 'dee'])
+    expect(toStaff.status).toBe(404)
+    const toCore = await setChannelMembers(churchId, 'cy', 'core', ['ana', 'cy', 'dee', 'eli'])
+    expect(toCore.status).toBe(403)
     expect((await listChannels(churchId, 'cy')).channels.map((c) => c.id)).toEqual(['core'])
   })
 })

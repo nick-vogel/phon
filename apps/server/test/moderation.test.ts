@@ -1,12 +1,14 @@
-import { env, exports } from 'cloudflare:workers'
+import { exports } from 'cloudflare:workers'
 import type { Message } from '@phon/api-types'
 import { describe, expect, it } from 'vitest'
 import {
+  applyRoster,
   asMember,
   deleteMessage,
-  type MemberSocket,
   openSocket,
   pinMessage,
+  postMessage,
+  postOn,
   readHistory,
   readOversightLog,
   removeMessage,
@@ -14,7 +16,6 @@ import {
   setRole,
   unpinMessage,
 } from './support/church.ts'
-import { ADULT_BIRTHDATE } from './support/people.ts'
 
 const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
 const ben = { personId: 'ben', name: 'Ben Okafor' }
@@ -30,32 +31,14 @@ const staff = {
   members: ['ben', 'cy', 'dee'],
 }
 
-/** Sends a message on a socket and returns the stored copy the server echoes back. */
-async function post(socket: MemberSocket, body: string): Promise<Message> {
-  socket.send({ type: 'send', body })
-  const frame = await socket.nextFrame()
-  if (frame.type !== 'message') throw new Error(`Expected a message frame, got ${frame.type}`)
-  return frame.message
-}
-
-/** Posts one message as a person on a fresh socket. */
-async function postAs(churchId: string, personId: string, channelId: string, body: string) {
-  const socket = await openSocket(churchId, personId, channelId)
-  try {
-    return await post(socket, body)
-  } finally {
-    socket.close()
-  }
-}
-
 describe('removing a message', () => {
   it.each([
     ['a chat admin', 'fay'],
     ['an admin', 'ana'],
   ])("lets %s remove someone else's message", async (_label, moderatorId) => {
     const { churchId } = await seedChurch({ people: [ana, ben, cy, fay], channels: [general] })
-    const kept = await postAs(churchId, 'ben', 'general', 'See you Sunday')
-    const message = await postAs(churchId, 'ben', 'general', 'Something unkind')
+    const kept = await postMessage(churchId, 'ben', 'general', 'See you Sunday')
+    const message = await postMessage(churchId, 'ben', 'general', 'Something unkind')
 
     const response = await removeMessage(churchId, moderatorId, 'general', message.id)
 
@@ -67,7 +50,7 @@ describe('removing a message', () => {
 
   it("refuses a member removing someone else's message, or their own, with 403", async () => {
     const { churchId } = await seedChurch({ people: [ana, ben, cy, dee], channels: [general] })
-    const message = await postAs(churchId, 'ben', 'general', 'Mine')
+    const message = await postMessage(churchId, 'ben', 'general', 'Mine')
 
     expect((await removeMessage(churchId, 'cy', 'general', message.id)).status).toBe(403)
     expect((await removeMessage(churchId, 'ben', 'general', message.id)).status).toBe(403)
@@ -80,7 +63,7 @@ describe('removing a message', () => {
 describe('a moderator whose role changes', () => {
   it('may no longer remove or pin once made a member, from the next request', async () => {
     const { churchId } = await seedChurch({ people: [ana, ben, cy, fay], channels: [general] })
-    const message = await postAs(churchId, 'ben', 'general', 'Still here')
+    const message = await postMessage(churchId, 'ben', 'general', 'Still here')
     expect((await pinMessage(churchId, 'fay', 'general', message.id)).status).toBe(204)
 
     expect((await setRole(churchId, 'ana', 'fay', 'member')).status).toBe(204)
@@ -96,8 +79,8 @@ describe('a moderator whose role changes', () => {
 describe('a removed message', () => {
   it("stays in admins' history, marked as removed by the chat admin who removed it", async () => {
     const { churchId } = await seedChurch({ people: [ana, ben, cy, fay], channels: [general] })
-    const kept = await postAs(churchId, 'ben', 'general', 'See you Sunday')
-    const message = await postAs(churchId, 'ben', 'general', 'Something unkind')
+    const kept = await postMessage(churchId, 'ben', 'general', 'See you Sunday')
+    const message = await postMessage(churchId, 'ben', 'general', 'Something unkind')
 
     const before = new Date().toISOString()
     expect((await removeMessage(churchId, 'fay', 'general', message.id)).status).toBe(204)
@@ -118,7 +101,7 @@ describe('a removed message', () => {
     const cySocket = await openSocket(churchId, 'cy', 'general')
     const faySocket = await openSocket(churchId, 'fay', 'general')
     const anaSocket = await openSocket(churchId, 'ana', 'general')
-    const message = await post(benSocket, 'Something unkind')
+    const message = await postOn(benSocket, 'Something unkind')
     await cySocket.nextFrame()
     await faySocket.nextFrame()
     await anaSocket.nextFrame()
@@ -153,7 +136,7 @@ describe('a removal the server refuses', () => {
     'records an admin who %s in a private channel they read by oversight',
     async (_l, act, left) => {
       const { churchId } = await seedChurch({ people: [ana, ben, cy, dee], channels: [staff] })
-      const message = await postAs(churchId, 'ben', 'staff', 'Staff only')
+      const message = await postMessage(churchId, 'ben', 'staff', 'Staff only')
       expect((await readOversightLog(churchId, 'ana')).views).toEqual([])
 
       expect((await act(churchId, message.id)).status).toBe(204)
@@ -171,22 +154,9 @@ describe('a removal the server refuses', () => {
       people: [ana, ben, cy, dee],
       channels: [{ ...staff, members: ['ana', 'ben', 'cy'] }],
     })
-    const message = await postAs(churchId, 'ben', 'staff', 'Staff only')
+    const message = await postMessage(churchId, 'ben', 'staff', 'Staff only')
     // Cy leaves the church, so Ana and Ben are the channel's last two members.
-    await env.CHURCH_DIRECTORY.getByName(churchId).applyRoster(churchId, {
-      people: [ana, ben, dee].map(({ personId, name }) => ({
-        personId,
-        name,
-        serves: true,
-        birthdate: ADULT_BIRTHDATE,
-        avatar: null,
-      })),
-      dropped: ['cy'],
-      groupTypes: null,
-      channels: [],
-      memberships: [],
-      leaders: [],
-    })
+    await applyRoster(churchId, [ana, ben, dee], { dropped: ['cy'] })
     expect((await asMember(churchId, 'ben', '/channels/staff/messages')).status).toBe(404)
     expect((await readOversightLog(churchId, 'ana')).views).toEqual([])
 
@@ -202,8 +172,8 @@ describe('a removal the server refuses', () => {
       people: [ana, ben, cy, dee, fay],
       channels: [{ ...staff, members: [...staff.members, 'ana', 'fay'] }],
     })
-    const first = await postAs(churchId, 'ben', 'staff', 'Staff only')
-    const second = await postAs(churchId, 'ben', 'staff', 'Staff only, again')
+    const first = await postMessage(churchId, 'ben', 'staff', 'Staff only')
+    const second = await postMessage(churchId, 'ben', 'staff', 'Staff only, again')
 
     expect((await removeMessage(churchId, 'ana', 'staff', first.id)).status).toBe(204)
     expect((await pinMessage(churchId, 'fay', 'staff', second.id)).status).toBe(204)
@@ -213,7 +183,7 @@ describe('a removal the server refuses', () => {
 
   it('answers 404 to a chat admin outside a private channel, and keeps the message', async () => {
     const { churchId } = await seedChurch({ people: [ana, ben, cy, dee, fay], channels: [staff] })
-    const message = await postAs(churchId, 'ben', 'staff', 'Staff only')
+    const message = await postMessage(churchId, 'ben', 'staff', 'Staff only')
 
     expect((await removeMessage(churchId, 'fay', 'staff', message.id)).status).toBe(404)
 
@@ -222,7 +192,7 @@ describe('a removal the server refuses', () => {
 
   it('answers 404 for an unknown message, and for one already removed', async () => {
     const { churchId } = await seedChurch({ people: [ana, ben, fay], channels: [general] })
-    const message = await postAs(churchId, 'ben', 'general', 'Once')
+    const message = await postMessage(churchId, 'ben', 'general', 'Once')
 
     expect((await removeMessage(churchId, 'fay', 'general', 'no-such-message')).status).toBe(404)
     expect((await removeMessage(churchId, 'fay', 'general', message.id)).status).toBe(204)
@@ -232,7 +202,7 @@ describe('a removal the server refuses', () => {
   it("never touches another church's channel and message of the same IDs", async () => {
     const a = await seedChurch({ people: [ana, ben, fay], channels: [general] })
     const b = await seedChurch({ people: [ana, ben, fay], channels: [general] })
-    const message = await postAs(a.churchId, 'ben', 'general', 'Church A')
+    const message = await postMessage(a.churchId, 'ben', 'general', 'Church A')
 
     expect((await removeMessage(b.churchId, 'fay', 'general', message.id)).status).toBe(404)
 
@@ -241,7 +211,7 @@ describe('a removal the server refuses', () => {
 
   it('answers 401 without an identity, and 405 for a method other than POST', async () => {
     const { churchId } = await seedChurch({ people: [ana, ben, fay], channels: [general] })
-    const message = await postAs(churchId, 'ben', 'general', 'Still here')
+    const message = await postMessage(churchId, 'ben', 'general', 'Still here')
     const path = `/channels/general/messages/${message.id}/remove`
 
     expect(
@@ -259,7 +229,7 @@ describe('pinning a message', () => {
     ['an admin', 'ana'],
   ])('lets %s pin and unpin a message, and everyone sees it', async (_label, moderatorId) => {
     const { churchId } = await seedChurch({ people: [ana, ben, cy, fay], channels: [general] })
-    const message = await postAs(churchId, 'ben', 'general', 'Rehearsal moves to 6pm')
+    const message = await postMessage(churchId, 'ben', 'general', 'Rehearsal moves to 6pm')
 
     const before = new Date().toISOString()
     expect((await pinMessage(churchId, moderatorId, 'general', message.id)).status).toBe(204)
@@ -278,7 +248,7 @@ describe('pinning a message', () => {
 
   it('refuses a member pinning or unpinning with 403, and leaves the pin as it was', async () => {
     const { churchId } = await seedChurch({ people: [ana, ben, cy, fay], channels: [general] })
-    const message = await postAs(churchId, 'ben', 'general', 'Mine')
+    const message = await postMessage(churchId, 'ben', 'general', 'Mine')
 
     expect((await pinMessage(churchId, 'ben', 'general', message.id)).status).toBe(403)
     expect((await readHistory(churchId, 'cy', 'general')).messages).toEqual([message])
@@ -295,7 +265,7 @@ describe('pinning a message', () => {
     const benSocket = await openSocket(churchId, 'ben', 'general')
     const cySocket = await openSocket(churchId, 'cy', 'general')
     const anaSocket = await openSocket(churchId, 'ana', 'general')
-    const message = await post(benSocket, 'Rehearsal moves to 6pm')
+    const message = await postOn(benSocket, 'Rehearsal moves to 6pm')
     await cySocket.nextFrame()
     await anaSocket.nextFrame()
 
@@ -319,7 +289,7 @@ describe('pinning a message', () => {
 
   it('keeps the first pin when a message is pinned again, and unpins an unpinned one quietly', async () => {
     const { churchId } = await seedChurch({ people: [ana, ben, fay], channels: [general] })
-    const message = await postAs(churchId, 'ben', 'general', 'Rehearsal moves to 6pm')
+    const message = await postMessage(churchId, 'ben', 'general', 'Rehearsal moves to 6pm')
 
     expect((await unpinMessage(churchId, 'fay', 'general', message.id)).status).toBe(204)
     expect((await pinMessage(churchId, 'fay', 'general', message.id)).status).toBe(204)
@@ -332,7 +302,7 @@ describe('pinning a message', () => {
 
   it('clears the pin of a message that is removed', async () => {
     const { churchId } = await seedChurch({ people: [ana, ben, fay], channels: [general] })
-    const message = await postAs(churchId, 'ben', 'general', 'Pinned, then removed')
+    const message = await postMessage(churchId, 'ben', 'general', 'Pinned, then removed')
     expect((await pinMessage(churchId, 'fay', 'general', message.id)).status).toBe(204)
 
     expect((await removeMessage(churchId, 'fay', 'general', message.id)).status).toBe(204)
@@ -344,7 +314,7 @@ describe('pinning a message', () => {
 
   it('clears the pin of a message its author deletes', async () => {
     const { churchId } = await seedChurch({ people: [ana, ben, fay], channels: [general] })
-    const message = await postAs(churchId, 'ben', 'general', 'Pinned, then deleted')
+    const message = await postMessage(churchId, 'ben', 'general', 'Pinned, then deleted')
     expect((await pinMessage(churchId, 'fay', 'general', message.id)).status).toBe(204)
 
     expect((await deleteMessage(churchId, 'ben', 'general', message.id)).status).toBe(204)
@@ -359,9 +329,9 @@ describe('pinning a message', () => {
       people: [ana, ben, cy, dee, fay],
       channels: [general, staff],
     })
-    const removed = await postAs(churchId, 'ben', 'general', 'Gone')
+    const removed = await postMessage(churchId, 'ben', 'general', 'Gone')
     expect((await removeMessage(churchId, 'fay', 'general', removed.id)).status).toBe(204)
-    const inStaff = await postAs(churchId, 'ben', 'staff', 'Staff only')
+    const inStaff = await postMessage(churchId, 'ben', 'staff', 'Staff only')
 
     expect((await pinMessage(churchId, 'fay', 'general', 'no-such-message')).status).toBe(404)
     expect((await pinMessage(churchId, 'fay', 'general', removed.id)).status).toBe(404)
@@ -373,7 +343,7 @@ describe('pinning a message', () => {
 
   it('answers 405 for a method other than PUT or DELETE', async () => {
     const { churchId } = await seedChurch({ people: [ana, ben, fay], channels: [general] })
-    const message = await postAs(churchId, 'ben', 'general', 'Pin me')
+    const message = await postMessage(churchId, 'ben', 'general', 'Pin me')
 
     const response = await asMember(
       churchId,
