@@ -1,9 +1,9 @@
 import type { ColourTokens } from '../theme/theme.ts'
 
 /**
- * Which tokens a reaction pill draws, as token names, so a Node test can hold each pair to the
- * theme module's contrast report. The reactions display (`src/chat-reactions.tsx`) imports
- * `react-native`, which the Node runner cannot load, so its colours live here.
+ * Which tokens a reaction pill draws, as token names, so `test/theme.test.ts` can check the
+ * contrast of each pair. The reactions display (`src/chat-reactions.tsx`) imports `react-native`,
+ * which the Node runner cannot load, so its colours live here.
  *
  * Another person's pill sits on the muted surface, with the count in the page's text, since muted
  * text on the muted surface fails AA in mist light. The member's own pill takes the light accent

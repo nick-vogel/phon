@@ -1,9 +1,9 @@
 import type { ColourTokens } from '../theme/theme.ts'
 
 /**
- * Which tokens the shared Button and TextField draw, as token names, so a Node test can hold each
- * pair to the theme module's contrast report. The components import `react-native`, which the Node
- * runner cannot load, so their colours live here.
+ * Which tokens the shared Button and TextField draw, as token names, so `test/theme.test.ts`
+ * can check the contrast of each pair. The components import `react-native`, which the Node runner
+ * cannot load, so their colours live here.
  */
 
 /** The one strong action, a choice such as a church or a person, and a text action. */
