@@ -239,11 +239,11 @@ Tests added: 10. Green against base: 0. Removal tests: 0. Tautology shapes found
 
 | Finding | State | Commit    | Proof                                                                                                                                       |
 | ------- | ----- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1       | Fixed | `126ae10` | Two tests in `birthdate-entry.test.ts` hold the Planning Center read open and enter another date. Both fail without the change              |
-| 2       | Fixed | `c97df66` | A test in `badge.test.ts` fails with the `INSERT` removed, and with the `DELETE` widened to the whole church                                |
-| 3       | Fixed | `281a649` | A decline carries the date the admin saw, and answers 409 `birthdate-changed` when another waits. Server and app tests failed first         |
+| 1       | Fixed | `cbf9473` | Two tests in `birthdate-entry.test.ts` hold the Planning Center read open and enter another date. Both fail without the change              |
+| 2       | Fixed | `79e1d8d` | A test in `badge.test.ts` fails with the `INSERT` removed, and with the `DELETE` widened to the whole church                                |
+| 3       | Fixed | `a8e7eaa` | A decline carries the date the admin saw, and answers 409 `birthdate-changed` when another waits. Server and app tests failed first         |
 | 4       | Open  |           | Older than the branch, and the next list load corrects both                                                                                 |
-| 5       | Fixed | `b500588` | `oneLine` drops the first half of a character the cut falls inside, with no `Intl.Segmenter`. A joined emoji can still lose its later parts |
-| 6       | Fixed | `fe8f727` | The comments and the README only                                                                                                            |
+| 5       | Fixed | `9c8c095` | `oneLine` drops the first half of a character the cut falls inside, with no `Intl.Segmenter`. A joined emoji can still lose its later parts |
+| 6       | Fixed | `fc76a5c` | The comments and the README only                                                                                                            |
 
-The three tests of `repro/` moved into the suites with the fixes, so the folder is not committed. At `fe8f727`, on Node 24: lint and type check pass, 980 and 30 server tests pass, and 333 and 183 app tests pass. Not run: a phone, a Simulator, the real Planning Center.
+The three tests of `repro/` moved into the suites with the fixes, so the folder is not committed. At `fc76a5c`, on Node 24: lint and type check pass, 980 and 30 server tests pass, and 333 and 183 app tests pass. Not run: a phone, a Simulator, the real Planning Center.
