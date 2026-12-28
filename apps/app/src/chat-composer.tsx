@@ -1,10 +1,4 @@
-import type {
-  ChatIcons,
-  ChatLabels,
-  IMessage,
-  InputToolbarProps,
-  SendProps,
-} from '@kesha-antonov/react-native-chat'
+import type { ChatIcons, ChatLabels, IMessage, SendProps } from '@kesha-antonov/react-native-chat'
 import {
   ArrowUp,
   Check,
@@ -16,7 +10,7 @@ import {
   Paperclip,
   Siren,
 } from 'lucide-react-native'
-import { type ReactNode, useMemo } from 'react'
+import { useMemo } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { ComposerArea } from './composer-area'
@@ -95,25 +89,6 @@ export function ComposerNotice({ area }: { area: NoticeArea }) {
       </View>
     </View>
   )
-}
-
-type NoticeRenderer = (props: InputToolbarProps<IMessage>) => ReactNode
-
-const noticeRenderers = new Map<string, NoticeRenderer>()
-
-/**
- * The `renderInputToolbar` for a notice area. The library calls it as a plain function, so it
- * returns an element of `ComposerNotice`, whose hooks run in a component of their own, and it is
- * the same function for the same area each time.
- */
-export function renderComposerNotice(area: NoticeArea): NoticeRenderer {
-  const key = `${area.kind}:${area.reason}`
-  let render = noticeRenderers.get(key)
-  if (render === undefined) {
-    render = () => <ComposerNotice area={area} />
-    noticeRenderers.set(key, render)
-  }
-  return render
 }
 
 function optionStyles(tokens: ThemeTokens) {

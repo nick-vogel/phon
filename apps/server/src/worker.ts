@@ -29,7 +29,14 @@ import { readFlags, readMinimumAppVersion } from './flags.ts'
 import { searchGifs, trendingGifs } from './gifs.ts'
 import { healthRoute } from './health.ts'
 import type { Authenticate, Identity } from './identity.ts'
-import { acceptImage, type ImageRefusal, imageKey, MAX_IMAGE_BYTES } from './images.ts'
+import {
+  acceptImage,
+  type ImageRefusal,
+  imageKey,
+  MAX_IMAGE_BYTES,
+  readImage,
+  storeImage,
+} from './images.ts'
 import type { Mailer } from './mailer.ts'
 import {
   closeReport,
@@ -441,6 +448,9 @@ export function createWorker(deps: WorkerDeps): ExportedHandler<Env> {
             [HOLDER_HEADERS.channelId]: channelId,
             [HOLDER_HEADERS.personId]: identity.personId,
             [HOLDER_HEADERS.overseeing]: opened.overseeing ? '1' : '0',
+            ...(identity.sessionHash === undefined
+              ? {}
+              : { [HOLDER_HEADERS.sessionHash]: identity.sessionHash }),
           },
         })
       }
@@ -504,9 +514,9 @@ async function deleteMessage(
  * `POST /channels/:channelId/images`: a member posts an image, with an optional caption, marked a
  * team announcement or urgent as a send frame may be. The post
  * gate comes first, so a person who may not post here learns nothing from the upload: a channel
- * they may not open answers 404, and one they may only read 403. The image is checked, put in R2
- * under a key built from the caller's identity and the gated channel, then posted the way a text
- * message is.
+ * they may not open answers 404, and one they may only read 403. The image is checked, loses its
+ * metadata, and is put in R2 under a key built from the caller's identity and the gated channel,
+ * then posted the way a text message is.
  */
 async function postImage(
   request: Request,
@@ -552,13 +562,11 @@ async function postImage(
   }
 
   const imageId = crypto.randomUUID()
-  await env.IMAGES.put(imageKey(identity.churchId, channelId, imageId), image.bytes, {
-    httpMetadata: { contentType: image.contentType },
-  })
+  await storeImage(env.IMAGES, imageKey(identity.churchId, channelId, imageId), image)
   const posted = await env.CHANNEL.getByName(
     channelObjectName(identity.churchId, channelId),
   ).postImage(
-    { churchId: identity.churchId, channelId, personId: identity.personId },
+    { ...identity, channelId },
     caption,
     { id: imageId, contentType: image.contentType },
     flags,
@@ -569,7 +577,8 @@ async function postImage(
 
 /**
  * `GET /channels/:channelId/images/:imageId`: the read gate of the channel's history, then the
- * channel's own word that a message it shows this person has that image, then the bytes from R2.
+ * channel's own word that a message it shows this person has that image, then the bytes from R2,
+ * without their metadata.
  * Anything missing answers 404, never 403.
  */
 async function getImage(
@@ -590,9 +599,13 @@ async function getImage(
     { withDeleted: read.seesDeleted },
   )
   if (image === null) return notFound()
-  const object = await env.IMAGES.get(imageKey(identity.churchId, channelId, imageId))
-  if (object === null) return notFound()
-  return new Response(object.body, {
+  const bytes = await readImage(
+    env.IMAGES,
+    imageKey(identity.churchId, channelId, imageId),
+    image.contentType,
+  )
+  if (bytes === null) return notFound()
+  return new Response(bytes, {
     headers: {
       'content-type': image.contentType,
       'x-content-type-options': 'nosniff',
@@ -667,29 +680,18 @@ async function registerDevice(env: Env, identity: Identity, token: string): Prom
 /**
  * `POST /people/:personId/sign-out`: an admin ends every session of a person of their church and
  * deletes their devices, then closes the person's sockets on every channel they may open, one
- * channel at a time. A close that fails is logged and skipped: with no session left the person
- * cannot open the channel again, but that open socket stays until the phone drops it.
+ * channel at a time. A close that fails is logged and stays pending for the next roster sync, and
+ * until then the channel sends that socket nothing and takes nothing from it.
  */
 async function endPersonSessions(
   env: Env,
   identity: Identity,
   personId: string,
 ): Promise<Response> {
-  const ended = await env.CHURCH_DIRECTORY.getByName(identity.churchId).endPersonSessions(
-    identity,
-    personId,
-  )
-  if (typeof ended === 'string') return refused(ended)
-  for (const channelId of ended.channelIds) {
-    try {
-      await env.CHANNEL.getByName(channelObjectName(identity.churchId, channelId)).evict(personId)
-    } catch (error) {
-      console.error(
-        `Closing ${personId}'s sockets on ${channelId} in ${identity.churchId} failed`,
-        error,
-      )
-    }
-  }
+  const directory = env.CHURCH_DIRECTORY.getByName(identity.churchId)
+  const ended = await directory.endPersonSessions(identity, personId)
+  if (ended !== 'ended') return refused(ended)
+  await closeLostSockets(env, directory, identity.churchId)
   return noContent()
 }
 

@@ -1,5 +1,5 @@
 import { exports } from 'cloudflare:workers'
-import type { Message } from '@phon/api-types'
+import type { Message, ReportList } from '@phon/api-types'
 import { describe, expect, it, vi } from 'vitest'
 import { envWithRegistry, requestWith } from './support/bindings.ts'
 import {
@@ -411,6 +411,57 @@ function closedReports(churchId: string, callerId: string) {
   return asMember(churchId, callerId, '/reports/closed')
 }
 
+describe('who reported a message', () => {
+  it.each([
+    ['a chat admin', 'fay'],
+    ['an admin', 'hal'],
+  ])(
+    'is kept from %s who wrote it, and shown to every other moderator',
+    async (_label, authorId) => {
+      const churchId = await churchWithDevices([general])
+      const message = await postAs(churchId, authorId, 'general', 'Something unkind')
+      fakeExpoPush()
+      expect((await reportMessage(churchId, 'cy', 'general', message.id)).status).toBe(204)
+
+      const answer = await asMember(churchId, authorId, '/reports')
+      const body = await answer.text()
+
+      expect((JSON.parse(body) as ReportList).reports).toMatchObject([
+        { authorId, reporterId: '', reporterName: 'a member', message: { id: message.id } },
+      ])
+      expect(body).not.toMatch(/"cy"|Cy Park/)
+      for (const moderator of ['ana', 'fay', 'gus', 'hal'].filter((id) => id !== authorId)) {
+        expect((await readReports(churchId, moderator)).reports, moderator).toMatchObject([
+          { reporterId: 'cy', reporterName: 'Cy Park' },
+        ])
+      }
+    },
+  )
+
+  it('is kept from an admin who wrote it once the report is closed, on that report alone', async () => {
+    const churchId = await churchWithDevices([general])
+    const halsMessage = await postAs(churchId, 'hal', 'general', 'Something unkind')
+    const bensMessage = await postAs(churchId, 'ben', 'general', 'Something else')
+    fakeExpoPush()
+    for (const { id } of [halsMessage, bensMessage]) {
+      expect((await reportMessage(churchId, 'cy', 'general', id)).status).toBe(204)
+    }
+    for (const { reportId } of (await readReports(churchId, 'ana')).reports) {
+      expect((await closeReport(churchId, 'ana', reportId)).status).toBe(204)
+    }
+
+    const reporters = async (callerId: string) => {
+      const { reports } = (await (await closedReports(churchId, callerId)).json()) as ReportList
+      return Object.fromEntries(
+        reports.map((report) => [report.authorId, [report.reporterId, report.reporterName]]),
+      )
+    }
+
+    expect(await reporters('hal')).toEqual({ hal: ['', 'a member'], ben: ['cy', 'Cy Park'] })
+    expect(await reporters('ana')).toEqual({ hal: ['cy', 'Cy Park'], ben: ['cy', 'Cy Park'] })
+  })
+})
+
 describe('closing a report about your own message', () => {
   it.each([
     ['a chat admin', 'fay'],
@@ -425,7 +476,11 @@ describe('closing a report about your own message', () => {
     expect((await closeReport(churchId, authorId, report?.reportId ?? '')).status).toBe(403)
 
     for (const moderator of ['ana', 'fay', 'gus', 'hal']) {
-      expect((await readReports(churchId, moderator)).reports, moderator).toEqual([report])
+      const { reports } = await readReports(churchId, moderator)
+      expect(
+        reports.map(({ reportId }) => reportId),
+        moderator,
+      ).toEqual([report?.reportId])
     }
   })
 })

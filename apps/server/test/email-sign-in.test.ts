@@ -2,6 +2,7 @@ import { runInDurableObject } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import type { ChannelList, EmailNameChoice, SignInSession } from '@phon/api-types'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { envWithDirectory, passThrough } from './support/bindings.ts'
 import {
   fromCaller,
   inOneLimitPeriod,
@@ -270,6 +271,86 @@ describe('an address the church does not know', () => {
           .map((row) => row.name),
     )
     expect(tables).toEqual([])
+  })
+})
+
+describe('the directory call that issues a code', () => {
+  /** A church with Ada's address on file, and one of its two addresses to ask a code for. */
+  async function asked(address: string) {
+    const { emails, churchId } = await syncedChurch()
+    emails.hold('ada', 'ada@example.org')
+    const { path, ...init } = post('/auth/email/code', { churchId, address })
+    return { churchId, path, init, real: env.CHURCH_DIRECTORY.getByName(churchId) }
+  }
+
+  it.each(['ada@example.org', 'nobody@example.org'])(
+    'is made after the answer, whether or not the address is known: %s',
+    async (address) => {
+      const known = await knownAnswer()
+      const { churchId, path, init, real } = await asked(address)
+      const issue = vi.fn()
+      let release = () => {}
+      const held = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      const directory = passThrough(real, {
+        issueEmailCode: async (...args: Parameters<typeof real.issueEmailCode>) => {
+          issue()
+          await held
+          return real.issueEmailCode(...args)
+        },
+      })
+      const outbox = recordingMailer()
+
+      const { answer, settled } = startWith(
+        outbox.mailer,
+        path,
+        init,
+        envWithDirectory(churchId, directory),
+      )
+      try {
+        const early = await within(answer, 2_000)
+
+        expect(early).not.toBe('held')
+        if (early === 'held') return
+        expect(await seen(early)).toEqual(known)
+      } finally {
+        release()
+        await answer
+        await settled()
+      }
+      expect(issue).toHaveBeenCalledTimes(1)
+      expect(outbox.sent()).toHaveLength(address === 'ada@example.org' ? 1 : 0)
+    },
+  )
+
+  it('is only logged when it fails, so a failure never tells that the address is known', async () => {
+    const known = await knownAnswer()
+    const { churchId, path, init, real } = await asked('ada@example.org')
+    const failure = new Error('Durable Object reset')
+    const directory = passThrough(real, {
+      issueEmailCode: async () => {
+        throw failure
+      },
+    })
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    try {
+      const response = await fetchWith(
+        refusingMailer,
+        path,
+        init,
+        envWithDirectory(churchId, directory),
+      )
+
+      expect(await seen(response)).toEqual(known)
+      expect(logged).toHaveBeenCalledWith(
+        `Issuing an email sign-in code for ${churchId} failed`,
+        failure,
+      )
+    } finally {
+      logged.mockRestore()
+    }
   })
 })
 

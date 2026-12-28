@@ -17,6 +17,7 @@ import {
   readHistory,
   readMe,
   registerDevice,
+  seedChurch,
 } from './support/church.ts'
 import { runScheduled } from './support/deployed.ts'
 import { fakeExpoPush, tokenOf } from './support/expo-push.ts'
@@ -965,9 +966,11 @@ describe('the roster sync and the birthdate and photo of a role holder on no tea
 
   it('follows a correction to a chat admin taken off every team', async () => {
     const { planningCenter, services, churchId, ivyToken } = await churchWithOfficeAdmin()
-    services.setBirthdate('bo', null)
     await runScheduled()
     await assignRole(ivyToken, 'bo', 'chat-admin')
+    services.setBirthdate('bo', null)
+    await runScheduled()
+    expect((await readBirthdate(churchId, 'bo')).ageGroup).toBe('minor')
     services.removeMember('11', 'bo')
     services.removeMember('14', 'bo')
     planningCenter.holdProfile('bo', 'active', { birthdate: birthdateFor(40) })
@@ -979,11 +982,11 @@ describe('the roster sync and the birthdate and photo of a role holder on no tea
   })
 
   it.each([
-    ['17 years old', birthdateFor(17)],
-    ['of no birthdate on file', null],
+    ['17 years old, who is a member then', birthdateFor(17), 'member', []],
+    ['of no birthdate on file, who keeps the role', null, 'admin', ['announcements']],
   ])(
     'closes the channels of adults to an admin whose profile turns out to be %s, live socket included, and drops their photo',
-    async (_age, birthdate) => {
+    async (_age, birthdate, role, open) => {
       const { planningCenter, churchId, ivyToken } = await churchWithOfficeAdmin()
       planningCenter.holdProfile('ivy', 'active', { avatar: IVY_PHOTO })
       await runScheduled()
@@ -994,15 +997,42 @@ describe('the roster sync and the birthdate and photo of a role holder on no tea
 
       expect(await socket.closed()).toEqual({ code: 4403, reason: 'No longer a member' })
       expect(await profileOf(ivyToken)).toEqual({ canCreate: [], avatar: null })
-      expect((await churchWideOf(ivyToken)).map((channel) => channel.id)).toEqual(['announcements'])
+      expect((await churchWideOf(ivyToken)).map((channel) => channel.id)).toEqual(open)
       expect(await readBirthdate(churchId, 'ivy')).toEqual({
         birthdate,
         pendingBirthdate: null,
         ageGroup: 'minor',
       })
-      expect(await meOf(ivyToken)).toEqual({ status: 200, role: 'admin' })
+      expect(await meOf(ivyToken)).toEqual({ status: 200, role })
     },
   )
+
+  it('makes a chat admin on a team who turns out to be 15 a member, who can no longer post in announcements', async () => {
+    const { services, churchId, ivyToken } = await churchWithOfficeAdmin()
+    await runScheduled()
+    await assignRole(ivyToken, 'bo', 'chat-admin')
+    services.setBirthdate('bo', birthdateFor(15))
+
+    await runScheduled()
+
+    expect((await readMe(churchId, 'bo')).role).toBe('member')
+    const { channels } = await listChannels(churchId, 'bo')
+    expect(channels.find((channel) => channel.id === 'announcements')?.canPost).toBe(false)
+  })
+
+  it('makes an admin on file as 17 a member while their profile cannot be read', async () => {
+    const { planningCenter, churchId, ivyToken } = await churchWithOfficeAdmin()
+    await seedChurch({
+      churchId,
+      people: [{ personId: 'ivy', name: 'Ivy Chen', role: 'admin', birthdate: birthdateFor(17) }],
+      channels: [],
+    })
+    planningCenter.holdProfile('ivy', 'server-error')
+
+    await runScheduled()
+
+    expect(await meOf(ivyToken)).toEqual({ status: 200, role: 'member' })
+  })
 
   it.each([
     ['turns out to be under 13', { birthdate: birthdateFor(12) }],
