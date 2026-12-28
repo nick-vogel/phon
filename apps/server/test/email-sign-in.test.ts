@@ -277,10 +277,7 @@ describe('the directory call that issues a code', () => {
       const known = await knownAnswer()
       const { churchId, path, init, real } = await asked(address)
       const issue = vi.fn()
-      let release = () => {}
-      const held = new Promise<void>((resolve) => {
-        release = resolve
-      })
+      const { promise: held, resolve: release } = Promise.withResolvers<void>()
       const directory = passThrough(real, {
         issueEmailCode: async (...args: Parameters<typeof real.issueEmailCode>) => {
           issue()
@@ -1302,10 +1299,7 @@ describe('the stored hashes', () => {
 
   it('take the key: the right code checked under another key is wrong, and under the key starts a session', async () => {
     const { churchId, code } = await sentCode()
-    const otherKey = new Proxy(env, {
-      get: (target, property) =>
-        property === 'EMAIL_HASH_KEY' ? 'another-email-hash-key' : Reflect.get(target, property),
-    })
+    const otherKey = { ...env, EMAIL_HASH_KEY: 'another-email-hash-key' } as Env
     const { path, ...init } = post('/auth/email/session', {
       churchId,
       address: 'ada@example.org',
@@ -1328,10 +1322,7 @@ describe('a missing EMAIL_HASH_KEY', () => {
     'fails a code request and a code check with an error that names it, when %s',
     async (_case, key) => {
       const churchId = pcoChurchId(newOrganizationId())
-      const noKey = new Proxy(env, {
-        get: (target, property) =>
-          property === 'EMAIL_HASH_KEY' ? key : Reflect.get(target, property),
-      })
+      const noKey = { ...env, EMAIL_HASH_KEY: key } as Env
       const { path: codePath, ...codeInit } = post('/auth/email/code', {
         churchId,
         address: 'ada@example.org',
@@ -1481,9 +1472,7 @@ describe('the deployed entry', () => {
         return { messageId: 'stub' }
       },
     }
-    const bindings = new Proxy(env, {
-      get: (target, property) => (property === 'EMAIL' ? email : Reflect.get(target, property)),
-    })
+    const bindings = { ...env, EMAIL: email } as Env
     const { path, ...init } = post('/auth/email/code', { churchId, address: 'ada@example.org' })
 
     const response = await fetchDeployed(path, init, bindings)

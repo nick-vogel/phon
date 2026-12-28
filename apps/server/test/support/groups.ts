@@ -1,4 +1,4 @@
-import { type FakeJsonApiOptions, fakeJsonApi } from './json-api.ts'
+import { fakeJsonApi } from './json-api.ts'
 import { network } from './network.ts'
 import { ADULT_BIRTHDATE, initialsImage } from './people.ts'
 import { type fakePlanningCenter, PLANNING_CENTER } from './planning-center.ts'
@@ -48,7 +48,6 @@ export interface FakeGroupsOptions {
   /** The person whose current access token is the only one the fake accepts: the sync account. */
   syncPersonId: string
   groupTypes: FakeGroupType[]
-  rateLimit?: FakeJsonApiOptions['rateLimit']
 }
 
 /**
@@ -68,7 +67,6 @@ export function fakeGroups(
   const api = fakeJsonApi(planningCenter, {
     syncPersonId: options.syncPersonId,
     scope: 'groups',
-    ...(options.rateLimit === undefined ? {} : { rateLimit: options.rateLimit }),
   })
   const people = fakeJsonApi(planningCenter, {
     syncPersonId: options.syncPersonId,

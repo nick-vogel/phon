@@ -43,15 +43,6 @@ async function pushedTo(expo: ReturnType<typeof fakeExpoPush>, churchId: string)
   return (await expo.pushesFor(message.id, { after: marker.id })).map((p) => p.to).sort()
 }
 
-/** A promise and the functions that settle it, for holding a call until the test lets it go. */
-function gate() {
-  let open = () => {}
-  const opened = new Promise<void>((resolve) => {
-    open = resolve
-  })
-  return { opened, open }
-}
-
 describe('a move that does not finish', () => {
   it("leaves the phone with church A when church B's claim fails before it lands, until B registers again", async () => {
     const expo = fakeExpoPush()
@@ -338,16 +329,11 @@ function steppedEnv(
           ? (name: string) => counted(inner.getByName(name))
           : Reflect.get(inner, property),
     })
-  const directories = namespace(base.CHURCH_DIRECTORY)
-  const registries = namespace(base.CHURCH_REGISTRY)
-  return new Proxy(base, {
-    get: (target, property) =>
-      property === 'CHURCH_DIRECTORY'
-        ? directories
-        : property === 'CHURCH_REGISTRY'
-          ? registries
-          : Reflect.get(target, property),
-  })
+  return {
+    ...base,
+    CHURCH_DIRECTORY: namespace(base.CHURCH_DIRECTORY),
+    CHURCH_REGISTRY: namespace(base.CHURCH_REGISTRY),
+  }
 }
 
 // A case takes about 100 ms, but under load it can stall for seconds (PR #137 timed out at 5 s on a
@@ -429,7 +415,11 @@ describe('a device registered by two churches at once, with a failure or cancell
       const off: string[] = []
       const ran: string[] = []
       const waiting = new Map<string, () => void>()
-      const cancelled = { A: gate(), B: gate(), C: gate() }
+      const cancelled = {
+        A: Promise.withResolvers<void>(),
+        B: Promise.withResolvers<void>(),
+        C: Promise.withResolvers<void>(),
+      }
       const wakeNext = () => {
         const next = calls[turn]
         if (next !== undefined) waiting.get(`${next.who}${next.n}`)?.()
@@ -458,7 +448,7 @@ describe('a device registered by two churches at once, with a failure or cancell
             const result = await call()
             if (outcome === 'fail-after') throw new Error('Durable Object reset')
             if (outcome === 'cancel-after') {
-              cancelled[who].open()
+              cancelled[who].resolve()
               return new Promise(() => {})
             }
             return result
@@ -480,7 +470,7 @@ describe('a device registered by two churches at once, with a failure or cancell
             (r) => r.status as Answer,
             () => 'failed' as const,
           ),
-          cancelled[who].opened.then(() => 'cancelled' as const),
+          cancelled[who].promise.then(() => 'cancelled' as const),
         ])
         if (answer !== 'cancelled' && calls.slice(turn).some((planned) => planned.who === who)) {
           breakOrder(`${who} answered ${answer} before its planned calls ran`)

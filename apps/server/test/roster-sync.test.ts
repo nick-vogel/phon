@@ -1392,10 +1392,7 @@ describe('a sync account connected again while its old tokens are being refreshe
     ['refuses the old refresh', () => Response.json({}, { status: 401 })],
   ])('keeps its new tokens when Planning Center %s', async (_name, refresh) => {
     const churchId = `church-${crypto.randomUUID()}`
-    let answer = () => {}
-    const held = new Promise<void>((resolve) => {
-      answer = resolve
-    })
+    const { promise: held, resolve: answer } = Promise.withResolvers<void>()
     network.stub('POST', `${PLANNING_CENTER}/oauth/token`, async () => {
       await held
       return refresh()
@@ -1422,10 +1419,7 @@ describe('a token refresh Planning Center never answers', () => {
     const churchId = `church-${crypto.randomUUID()}`
     const deadline = new AbortController()
     const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal)
-    let asked = () => {}
-    const reached = new Promise<void>((resolve) => {
-      asked = resolve
-    })
+    const { promise: reached, resolve: asked } = Promise.withResolvers<void>()
     network.stub(
       'POST',
       `${PLANNING_CENTER}/oauth/token`,

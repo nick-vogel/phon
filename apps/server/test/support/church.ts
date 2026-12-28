@@ -319,19 +319,22 @@ export async function readChannelPeople(
   return response.json()
 }
 
+/** How long a socket waits for a frame, or for the server to close it. */
+const SOCKET_TIMEOUT_MS = 2000
+
 /** A member's open socket on a channel, with the frames it has received. */
 export interface MemberSocket {
   send(frame: ClientFrame): void
   /** Sends text as is, for frames a well-behaved app would never send. */
   sendRaw(text: string): void
   /** Resolves with the next frame this socket receives that it has not handed out yet. */
-  nextFrame(timeoutMs?: number): Promise<ServerFrame>
+  nextFrame(): Promise<ServerFrame>
   /** Every frame received so far. */
   received(): ServerFrame[]
   /** How many times the server sent its plain `pong`, which is not a frame. */
   pongs(): number
   /** Resolves with the close code and reason once the server closes this socket. */
-  closed(timeoutMs?: number): Promise<{ code: number; reason: string }>
+  closed(): Promise<{ code: number; reason: string }>
   close(): void
 }
 
@@ -381,11 +384,11 @@ export function acceptSocket(response: Response, channelId: string): MemberSocke
     sendRaw(text) {
       socket.send(text)
     },
-    async nextFrame(timeoutMs = 2000) {
-      const deadline = Date.now() + timeoutMs
+    async nextFrame() {
+      const deadline = Date.now() + SOCKET_TIMEOUT_MS
       while (handedOut >= frames.length) {
         const remaining = deadline - Date.now()
-        if (remaining <= 0) throw new Error(`No frame arrived within ${timeoutMs}ms`)
+        if (remaining <= 0) throw new Error(`No frame arrived within ${SOCKET_TIMEOUT_MS}ms`)
         await new Promise<void>((resolve) => {
           const timer = setTimeout(resolve, remaining)
           waiters.push(() => {
@@ -404,13 +407,13 @@ export function acceptSocket(response: Response, channelId: string): MemberSocke
     pongs() {
       return pongs
     },
-    closed(timeoutMs = 2000) {
+    closed() {
       return Promise.race([
         closing,
         new Promise<never>((_resolve, reject) =>
           setTimeout(
-            () => reject(new Error(`The socket was not closed within ${timeoutMs}ms`)),
-            timeoutMs,
+            () => reject(new Error(`The socket was not closed within ${SOCKET_TIMEOUT_MS}ms`)),
+            SOCKET_TIMEOUT_MS,
           ),
         ),
       ])

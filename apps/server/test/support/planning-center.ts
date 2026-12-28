@@ -168,16 +168,7 @@ export function fakePlanningCenter(options: FakePlanningCenterOptions = {}) {
       const refused = grant === undefined || grant.used || !client
       if (grant !== undefined) grant.used = true
       if (refused) return Response.json({ error: 'invalid_grant' }, { status: 400 })
-      return issue(
-        {
-          personId: grant.personId,
-          organizationId: grant.organizationId,
-          scope: grant.scope,
-          administrator: grant.administrator,
-          age: grant.age,
-        },
-        options.refreshTokenLifetime ?? 7200,
-      )
+      return issue(grant, options.refreshTokenLifetime ?? 7200)
     }
 
     const pending = codes.get(form.get('code') ?? '')
