@@ -3,7 +3,7 @@ import { fireEvent, screen, waitFor } from 'expo-router/testing-library'
 import { AccessibilityInfo, StyleSheet } from 'react-native'
 import { saveSession } from '../../src/api/session'
 import { markUrgentSetupSeen } from '../../src/urgent-setup'
-import { answerServer } from './fakes'
+import { answerServer, holdServer } from './fakes'
 import { startApp } from './start-app'
 
 // What these tests cannot observe, and the Simulator walk that covers them: see `startApp`. Jest
@@ -46,6 +46,42 @@ async function openPrivateChannel(people = PEOPLE): Promise<void> {
   await fireEvent.press(await screen.findByRole('radio', { name: /^Private/ }))
   await screen.findByRole('checkbox', { name: 'Bo Example' })
 }
+
+/** The kinds the screen offers, in order, each with whether it is the chosen one. */
+const kinds = () =>
+  screen
+    .queryAllByRole('radio')
+    .map((row) => [row.props.accessibilityLabel, row.props.accessibilityState.checked])
+
+// phon#161
+test('no kind shows before the member is read, then the first allowed one is chosen until the person picks', async () => {
+  await saveSession('test-session')
+  await markUrgentSetupSeen()
+  answerServer('GET', '/me/oversight-notice', { status: 200, body: { seen: true } })
+  answerServer('GET', '/channels', { status: 200, body: { channels: [] } })
+  answerServer('GET', '/people', { status: 200, body: { people: PEOPLE } })
+  const me = holdServer('GET', '/me')
+  await startApp({ initialUrl: '/new-channel' })
+  await screen.findByLabelText('Channel name')
+  expect(kinds()).toEqual([])
+  expect(screen.getByRole('button', { name: 'Create channel' })).toBeDisabled()
+
+  await me.answer(0, { status: 200, body: ADMIN })
+  const [open, invited] = kinds().map(([label]) => label)
+  expect(kinds()).toEqual([
+    [expect.stringMatching(/^Open/), true],
+    [expect.stringMatching(/^Private/), false],
+  ])
+  expect(screen.getByRole('button', { name: 'Create channel' })).toBeEnabled()
+
+  await fireEvent.press(screen.getByRole('radio', { name: invited }))
+  await screen.findByRole('checkbox', { name: 'Bo Example' })
+  await fireEvent.changeText(screen.getByLabelText('Channel name'), 'Welcome team')
+  expect(kinds()).toEqual([
+    [open, false],
+    [invited, true],
+  ])
+})
 
 // phon#129
 test('a search narrows the people to its matches, then the others already picked, and changes no pick', async () => {

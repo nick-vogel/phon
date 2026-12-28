@@ -64,19 +64,13 @@ export default function RootLayout() {
 
   useEffect(() => {
     void loadSession()
+    loadUrgentSetup()
+    loadAppearance()
   }, [])
 
   useEffect(() => {
     if (session.token !== null) loadOversightNotice()
   }, [session.token])
-
-  useEffect(() => {
-    loadUrgentSetup()
-  }, [])
-
-  useEffect(() => {
-    loadAppearance()
-  }, [])
 
   // Once per session: this device alerts the person signed in, and follows a new push token.
   useEffect(() => {

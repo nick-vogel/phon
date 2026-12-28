@@ -30,7 +30,7 @@ export default function NewChannel() {
   const router = useRouter()
   const [me, setMe] = useState<Member | null>(null)
   const [name, setName] = useState('')
-  const [kind, setKind] = useState<CreatableChannelKind | null>(null)
+  const [pickedKind, setPickedKind] = useState<CreatableChannelKind | null>(null)
   const [people, setPeople] = useState<Person[] | null>(null)
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [notice, setNotice] = useState<string | null>(null)
@@ -40,13 +40,12 @@ export default function NewChannel() {
   const [membersTop, setMembersTop] = useState(0)
   const { tokens } = useTheme()
   const styles = useMemo(() => stylesFor(tokens), [tokens])
+  // The first kind they may create, until they pick one.
+  const kind = pickedKind ?? me?.canCreate[0] ?? null
 
   useEffect(() => {
     getMe()
-      .then((member) => {
-        setMe(member)
-        setKind(member.canCreate[0] ?? null)
-      })
+      .then(setMe)
       .catch(() => setNotice('Could not load what you can create. Please try again.'))
   }, [])
 
@@ -118,7 +117,7 @@ export default function NewChannel() {
           key={option}
           title={KIND_LABELS[option]}
           checked={kind === option}
-          onPress={() => setKind(option)}
+          onPress={() => setPickedKind(option)}
           first={index === 0}
           last={index === options.length - 1}
         />
