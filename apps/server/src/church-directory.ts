@@ -224,7 +224,8 @@ export class ChurchDirectory extends DurableObject<Env> {
    * Checks a person's own birthdate entry. A person enters one only while none is on file
    * (`conflict`), and it must be a birthdate `isBirthdate` takes (`invalid`). One that makes them
    * under 18 is to be written to Planning Center at once (`write`), and the caller then records it
-   * with `recordBirthdate`. One that makes them 18 or older is stored here as a request waiting for
+   * with `recordBirthdate`. It drops a waiting request here, before Planning Center is asked, so an
+   * approval under way cannot write the adult date over it. One that makes them 18 or older is stored here as a request waiting for
    * an admin (`pending`), replacing any other, and answers the devices to alert: every current
    * admin's and those of the leaders of each team channel the person is on, never the person's
    * own, nor anyone's inside their quiet hours. The same birthdate again alerts no one.
@@ -235,12 +236,19 @@ export class ChurchDirectory extends DurableObject<Env> {
     if (!isBirthdate(birthdate)) return 'invalid'
     if (this.birthdateOf(identity) !== null) return 'conflict'
     const group = ageGroup(birthdate)
-    if (group !== 'adult') return { outcome: 'write', birthdate, ageGroup: group }
+    const sql = this.ctx.storage.sql
+    if (group !== 'adult') {
+      sql.exec(
+        'DELETE FROM birthdate_requests WHERE church_id = ? AND person_id = ?',
+        identity.churchId,
+        identity.personId,
+      )
+      return { outcome: 'write', birthdate, ageGroup: group }
+    }
 
     if (this.pendingBirthdateOf(identity) === birthdate) {
       return { outcome: 'pending', name: person.name, devices: [] }
     }
-    const sql = this.ctx.storage.sql
     sql.exec(
       `INSERT INTO birthdate_requests (church_id, person_id, birthdate, requested_at)
        VALUES (?, ?, ?, ?)

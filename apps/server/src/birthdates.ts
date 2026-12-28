@@ -16,7 +16,8 @@ import { closeLostSockets, type Directory } from './roster-sync.ts'
 /**
  * Why a birthdate could not be written to Planning Center: the church has no sync connection
  * (`unavailable`, 503), or Planning Center refused the read, the write or the token refresh
- * before them (`write-failed`, 502). Nothing changes in either case.
+ * before them (`write-failed`, 502). No birthdate changes in either case. A person's own under-18
+ * entry has dropped their waiting request by then.
  */
 export type WriteRefusal = 'unavailable' | 'write-failed'
 
@@ -25,7 +26,8 @@ export type WriteRefusal = 'unavailable' | 'write-failed'
  * one, Phon reads the person from Planning Center with the sync account's token. When Planning
  * Center already holds a birthdate, that one is stored, any pending request is dropped, the age
  * rule is applied (live sockets closed if under 18), and this answers `conflict`. Under 18 a
- * birthdate is written to Planning Center and stored (a role is taken away, and under 13 the person is taken out); 18 or older
+ * birthdate is written to Planning Center and stored (a role is taken away, and under 13 the person
+ * is taken out), and a pending request is dropped first, even when the write then fails; 18 or older
  * it waits for an admin's approval and alerts the admins and the person's team leaders (a failed
  * read or missing sync connection on the 18+ path still leaves it pending, since approval reads
  * again before writing).

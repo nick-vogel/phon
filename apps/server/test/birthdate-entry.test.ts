@@ -608,6 +608,19 @@ describe('a birthdate a person enters that makes them 18 or older', () => {
     expect(await readBirthdateRequests(churchId, 'ada')).toEqual({ requests: [] })
   })
 
+  it('is cleared by a 13 to 17 birthdate Planning Center refuses, since the person has said it is wrong', async () => {
+    fakeExpoPush()
+    const { people, churchId } = await syncedChurch()
+    expect((await enterBirthdate(churchId, 'ned', birthdateFor(30))).status).toBe(200)
+    people.refuseNext()
+
+    expect((await enterBirthdate(churchId, 'ned', birthdateFor(17))).status).toBe(502)
+
+    expect(people.writes()).toEqual([])
+    expect(await readBirthdateRequests(churchId, 'ada')).toEqual({ requests: [] })
+    expect((await readBirthdate(churchId, 'ned')).pendingBirthdate).toBeNull()
+  })
+
   it('is approved only as the date the admin saw, and an approval of an earlier one changes nothing', async () => {
     fakeExpoPush()
     const { people, churchId } = await syncedChurch()
@@ -769,6 +782,33 @@ describe('a birthdate entered while an approval waits on Planning Center', () =>
       status: await readBirthdate(churchId, 'ned'),
     }).toEqual({
       entry: 200,
+      writes: [entered],
+      status: { birthdate: entered, pendingBirthdate: null, ageGroup: 'minor' },
+    })
+  })
+
+  it('never writes the adult date over an under-18 one that Planning Center is still being sent', async () => {
+    const [seen, entered] = [birthdateFor(30), birthdateFor(15)]
+    const { churchId, people } = await churchWithRequest(seen)
+    const url = `${PLANNING_CENTER}/people/v2/people/ned`
+    // Neither goes through the route: an answer held inside a request stalls the ones beside it.
+    const read = network.holdNextPath('GET', url)
+    const approval = approveStored(env, { churchId, personId: 'ada' }, 'ned', seen)
+    await read.reached
+    const write = network.holdNextPath('PATCH', url)
+    const entry = storeEntry(env, { churchId, personId: 'ned' }, entered)
+    await write.reached
+    read.release()
+    const approved = await approval
+    write.release()
+    await entry
+    await runScheduled()
+    expect({
+      approved,
+      writes: people.writes().map((made) => made.birthdate),
+      status: await readBirthdate(churchId, 'ned'),
+    }).toEqual({
+      approved: 'not-found',
       writes: [entered],
       status: { birthdate: entered, pendingBirthdate: null, ageGroup: 'minor' },
     })
