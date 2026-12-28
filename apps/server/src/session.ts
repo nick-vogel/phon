@@ -1,3 +1,4 @@
+import { badRequest, methodNotAllowed, noContent, parseJsonObject, signInFirst } from './http.ts'
 import type { Authenticate } from './identity.ts'
 
 /**
@@ -15,7 +16,7 @@ export const CHURCH_ID = /^[A-Za-z0-9-]{1,64}$/
 /** A new session token for a church, and the hash its directory stores. */
 export async function newSession(churchId: string): Promise<{ token: string; tokenHash: string }> {
   const token = `${churchId}.${base64url(crypto.getRandomValues(new Uint8Array(32)))}`
-  return { token, tokenHash: await hashToken(token) }
+  return { token, tokenHash: await sha256(token) }
 }
 
 /**
@@ -24,13 +25,16 @@ export async function newSession(churchId: string): Promise<{ token: string; tok
  */
 export async function newChoiceToken(): Promise<{ token: string; tokenHash: string }> {
   const token = base64url(crypto.getRandomValues(new Uint8Array(32)))
-  return { token, tokenHash: await hashToken(token) }
+  return { token, tokenHash: await sha256(token) }
 }
 
-/** The SHA-256 of a session token, hex encoded. */
-export async function hashToken(token: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+/** The SHA-256 of a text, such as a session token, hex encoded. */
+export async function sha256(text: string): Promise<string> {
+  return hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))
+}
+
+export function hex(bytes: ArrayBuffer): string {
+  return [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
 /**
@@ -46,7 +50,7 @@ async function sessionToken(
   const dot = token.lastIndexOf('.')
   const churchId = token.slice(0, dot)
   if (dot < 0 || !CHURCH_ID.test(churchId) || !SECRET.test(token.slice(dot + 1))) return null
-  return { churchId, tokenHash: await hashToken(token) }
+  return { churchId, tokenHash: await sha256(token) }
 }
 
 /**
@@ -72,26 +76,17 @@ export const sessions: Authenticate = async (request, env) => {
  */
 export async function signOutRoute(request: Request, env: Env): Promise<Response | null> {
   if (new URL(request.url).pathname !== '/me/sign-out') return null
-  if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 })
+  if (request.method !== 'POST') return methodNotAllowed()
   const session = await sessionToken(request)
-  if (session === null) return new Response('Sign in first', { status: 401 })
+  if (session === null) return signInFirst()
 
   const body = await request.text()
   let deviceToken: string | undefined
   if (body !== '') {
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(body)
-    } catch {
-      return new Response('Bad request', { status: 400 })
-    }
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-      return new Response('Bad request', { status: 400 })
-    }
-    const named = (parsed as Record<string, unknown>).deviceToken
-    if (named !== undefined && typeof named !== 'string') {
-      return new Response('Bad request', { status: 400 })
-    }
+    const parsed = parseJsonObject(body)
+    if (parsed === null) return badRequest()
+    const named = parsed.deviceToken
+    if (named !== undefined && typeof named !== 'string') return badRequest()
     deviceToken = named
   }
 
@@ -100,9 +95,7 @@ export async function signOutRoute(request: Request, env: Env): Promise<Response
     session.tokenHash,
     deviceToken,
   )
-  return ended === 'ended'
-    ? new Response(null, { status: 204 })
-    : new Response('Sign in first', { status: 401 })
+  return ended === 'ended' ? noContent() : signInFirst()
 }
 
 function base64url(bytes: Uint8Array): string {

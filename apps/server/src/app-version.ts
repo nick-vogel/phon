@@ -1,5 +1,5 @@
 import type { UpdateRequiredRefusal } from '@phon/api-types'
-import { NO_STORE } from './sign-in.ts'
+import { NO_STORE } from './http.ts'
 
 /**
  * The minimum app version (phon#46). The app sends its marketing version, the native application

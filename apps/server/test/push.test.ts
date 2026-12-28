@@ -2,8 +2,8 @@ import { runInDurableObject } from 'cloudflare:test'
 import { env, exports } from 'cloudflare:workers'
 import { describe, expect, it, vi } from 'vitest'
 import { type Channel, channelObjectName } from '../src/channel.ts'
-import { REGISTRY_NAME } from '../src/church-registry.ts'
 import { type ExpoPushMessage, sendPushes } from '../src/expo-push.ts'
+import { REGISTRY_NAME } from '../src/registry-name.ts'
 import {
   envWithFailingClaim,
   envWithHeldClaim,

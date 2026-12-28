@@ -87,7 +87,6 @@ test('on a 409 conflict during approval, the admin sees Planning Center already 
           personId: 'oli',
           name: 'Oli Reyes',
           birthdate: '1999-05-05',
-          requestedAt: '2026-12-23T10:00:00Z',
         },
       ],
     },
