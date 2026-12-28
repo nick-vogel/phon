@@ -556,14 +556,17 @@ describe('connecting a church, which names its first admin', () => {
     for (const call of calls) expect(call.headers['user-agent']).toBe('Phon (https://phon.chat)')
   })
 
-  it('refuses a refused exchange with sign-in-failed, and grants nothing', async () => {
+  it.each([
+    ['a verifier that does not match the challenge', { codeVerifier: 'x'.repeat(43) }],
+    ['a nonce that does not match the ID token', { nonce: 'another-nonce-value' }],
+  ])('refuses %s with sign-in-failed, and grants nothing', async (_label, change) => {
     const planningCenter = fakePlanningCenter()
     const organizationId = newOrganizationId()
 
     const run = await connectChurch(
       planningCenter,
       { organizationId, personId: 'ana', administrator: true },
-      (request) => ({ ...request, codeVerifier: 'x'.repeat(43) }),
+      (request) => ({ ...request, ...change }),
     )
 
     expect(run.session.status).toBe(400)
