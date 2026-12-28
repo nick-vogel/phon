@@ -1,9 +1,8 @@
 import type { Member, Person } from '@phon/api-types'
 import { fireEvent, screen, waitFor } from 'expo-router/testing-library'
 import { AccessibilityInfo, StyleSheet } from 'react-native'
-import { saveSession } from '../../src/api/session'
-import { markUrgentSetupSeen } from '../../src/urgent-setup'
 import { answerServer, holdServer } from './fakes'
+import { MEMBER, signIn } from './signed-in'
 import { startApp } from './start-app'
 
 // What these tests cannot observe, and the Simulator walk that covers them: see `startApp`. Jest
@@ -12,15 +11,10 @@ import { startApp } from './start-app'
 const announce = AccessibilityInfo.announceForAccessibility as jest.Mock
 
 const ADMIN: Member = {
-  personId: 'ana',
-  name: 'Ana Example',
+  ...MEMBER,
   role: 'admin',
   canCreate: ['open', 'private'],
   canAssignRoles: true,
-  canReadOversight: true,
-  canMarkUrgent: true,
-  canManageBirthdates: true,
-  canModerate: true,
 }
 
 const PEOPLE: Person[] = ['Ana', 'Bo', 'José', 'Rosa'].map((name) => ({
@@ -36,11 +30,7 @@ const rows = () =>
     .map((row) => [row.props.accessibilityLabel, row.props.accessibilityState.checked])
 
 async function openPrivateChannel(people = PEOPLE): Promise<void> {
-  await saveSession('test-session')
-  await markUrgentSetupSeen()
-  answerServer('GET', '/me/oversight-notice', { status: 200, body: { seen: true } })
-  answerServer('GET', '/me', { status: 200, body: ADMIN })
-  answerServer('GET', '/channels', { status: 200, body: { channels: [] } })
+  await signIn({ me: ADMIN })
   answerServer('GET', '/people', { status: 200, body: { people } })
   await startApp({ initialUrl: '/new-channel' })
   await fireEvent.press(await screen.findByRole('radio', { name: /^Private/ }))
@@ -55,10 +45,7 @@ const kinds = () =>
 
 // phon#161
 test('no kind shows before the member is read, then the first allowed one is chosen until the person picks', async () => {
-  await saveSession('test-session')
-  await markUrgentSetupSeen()
-  answerServer('GET', '/me/oversight-notice', { status: 200, body: { seen: true } })
-  answerServer('GET', '/channels', { status: 200, body: { channels: [] } })
+  await signIn()
   answerServer('GET', '/people', { status: 200, body: { people: PEOPLE } })
   const me = holdServer('GET', '/me')
   await startApp({ initialUrl: '/new-channel' })
@@ -163,11 +150,7 @@ test('the page is long enough to bring the search to its top, however few people
 })
 
 test('a role the server refuses for a person under 18 or of no birthdate says so on the roles screen', async () => {
-  await saveSession('test-session')
-  await markUrgentSetupSeen()
-  answerServer('GET', '/me/oversight-notice', { status: 200, body: { seen: true } })
-  answerServer('GET', '/me', { status: 200, body: ADMIN })
-  answerServer('GET', '/channels', { status: 200, body: { channels: [] } })
+  await signIn({ me: ADMIN })
   answerServer('GET', '/people', { status: 200, body: { people: PEOPLE } })
   answerServer('PUT', '/people/bo/role', { status: 400 })
   await startApp({ initialUrl: '/roles' })

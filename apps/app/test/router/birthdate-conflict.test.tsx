@@ -1,51 +1,36 @@
-import type { ChannelList, Member } from '@phon/api-types'
 import { router } from 'expo-router'
 import { fireEvent, screen, waitFor } from 'expo-router/testing-library'
 import { act } from 'react'
-import { saveSession } from '../../src/api/session'
-import { markUrgentSetupSeen } from '../../src/urgent-setup'
 import { answerServer, serverRequests } from './fakes'
+import { MEMBER, signIn } from './signed-in'
 import { startApp } from './start-app'
 import { findSignInButton } from './steps'
 
-const MEMBER: Member = {
-  personId: 'oli',
-  name: 'Oli Reyes',
-  role: 'chat-admin',
-  canCreate: [],
-  canAssignRoles: false,
-  canReadOversight: false,
-  canMarkUrgent: false,
-  canManageBirthdates: false,
-  canModerate: true,
-}
-
-const CHANNELS: ChannelList = {
-  channels: [{ id: 'announcements', name: 'announcements', kind: 'announcements', canPost: true }],
-}
-
 // What these tests cannot observe, and the Simulator walk that covers them: see `startApp`.
 
-async function signInReady() {
-  await saveSession('test-session')
-  await markUrgentSetupSeen()
-  answerServer('GET', '/me/oversight-notice', { status: 200, body: { seen: true } })
+const NONE_ON_FILE = {
+  status: 200,
+  body: { birthdate: null, pendingBirthdate: null, ageGroup: 'minor' },
+}
+
+async function typeTheDate(year = '2010') {
+  await fireEvent.changeText(screen.getByLabelText('Month'), '06')
+  await fireEvent.changeText(screen.getByLabelText('Day'), '15')
+  await fireEvent.changeText(screen.getByLabelText('Year'), year)
+}
+
+/** Opens the birthdate screen and types a date that the server will refuse with a conflict. */
+async function openWithARefusedDate() {
+  await signIn()
+  answerServer('GET', '/me/birthdate', NONE_ON_FILE)
+  answerServer('PUT', '/me/birthdate', { status: 409 })
+  await startApp({ initialUrl: '/birthdate' })
+  await screen.findByRole('header', { name: 'Your birthdate' })
+  await typeTheDate()
 }
 
 test('on a 409 conflict, the birthdate screen reloads the date on file and shows the conflict notice', async () => {
-  await signInReady()
-  answerServer('GET', '/me/birthdate', {
-    status: 200,
-    body: { birthdate: null, pendingBirthdate: null, ageGroup: 'minor' },
-  })
-  answerServer('PUT', '/me/birthdate', { status: 409 })
-
-  await startApp({ initialUrl: '/birthdate' })
-  await screen.findByRole('header', { name: 'Your birthdate' })
-
-  await fireEvent.changeText(screen.getByLabelText('Month'), '06')
-  await fireEvent.changeText(screen.getByLabelText('Day'), '15')
-  await fireEvent.changeText(screen.getByLabelText('Year'), '2010')
+  await openWithARefusedDate()
   answerServer('GET', '/me/birthdate', {
     status: 200,
     body: { birthdate: '1980-05-02', pendingBirthdate: null, ageGroup: 'adult' },
@@ -58,19 +43,7 @@ test('on a 409 conflict, the birthdate screen reloads the date on file and shows
 })
 
 test('on a 409 conflict whose stored date ended the session, the birthdate screen signs out', async () => {
-  await signInReady()
-  answerServer('GET', '/me/birthdate', {
-    status: 200,
-    body: { birthdate: null, pendingBirthdate: null, ageGroup: 'minor' },
-  })
-  answerServer('PUT', '/me/birthdate', { status: 409 })
-
-  await startApp({ initialUrl: '/birthdate' })
-  await screen.findByRole('header', { name: 'Your birthdate' })
-
-  await fireEvent.changeText(screen.getByLabelText('Month'), '06')
-  await fireEvent.changeText(screen.getByLabelText('Day'), '15')
-  await fireEvent.changeText(screen.getByLabelText('Year'), '2010')
+  await openWithARefusedDate()
   answerServer('GET', '/me/birthdate', { status: 401 })
   await fireEvent.press(screen.getByRole('button', { name: 'Save' }))
 
@@ -78,7 +51,7 @@ test('on a 409 conflict whose stored date ended the session, the birthdate scree
 })
 
 test('on a 409 conflict during approval, the admin sees Planning Center already holds a birthdate and the dropped request disappears', async () => {
-  await signInReady()
+  await signIn()
   answerServer('GET', '/birthdate-requests', {
     status: 200,
     body: {
@@ -108,17 +81,12 @@ test('on a 409 conflict during approval, the admin sees Planning Center already 
 })
 
 test('on a 409 conflict, the birthdate screen refreshes member and channel caches even when reloading the birthdate fails', async () => {
-  await signInReady()
-  answerServer('GET', '/me', { status: 200, body: MEMBER })
-  answerServer('GET', '/channels', { status: 200, body: CHANNELS })
-  answerServer('GET', '/me/birthdate', {
-    status: 200,
-    body: { birthdate: null, pendingBirthdate: null, ageGroup: 'minor' },
-  })
+  await signIn()
+  answerServer('GET', '/me/birthdate', NONE_ON_FILE)
   answerServer('PUT', '/me/birthdate', { status: 409 })
 
   await startApp({ initialUrl: '/' })
-  await screen.findByText('announcements')
+  await screen.findByText('Welcome')
   await act(async () => router.push('/birthdate'))
   await screen.findByRole('header', { name: 'Your birthdate' })
 
@@ -126,9 +94,7 @@ test('on a 409 conflict, the birthdate screen refreshes member and channel cache
   const meBefore = count('GET /me')
   const channelsBefore = count('GET /channels')
 
-  await fireEvent.changeText(screen.getByLabelText('Month'), '06')
-  await fireEvent.changeText(screen.getByLabelText('Day'), '15')
-  await fireEvent.changeText(screen.getByLabelText('Year'), '2010')
+  await typeTheDate()
   answerServer('GET', '/me/birthdate', { status: 500 })
   await fireEvent.press(screen.getByRole('button', { name: 'Save' }))
 
@@ -140,19 +106,7 @@ test('on a 409 conflict, the birthdate screen refreshes member and channel cache
 })
 
 test('on a 409 conflict whose reload answers 404, the birthdate screen shows the signed-out page and OK clears the session', async () => {
-  await signInReady()
-  answerServer('GET', '/me/birthdate', {
-    status: 200,
-    body: { birthdate: null, pendingBirthdate: null, ageGroup: 'minor' },
-  })
-  answerServer('PUT', '/me/birthdate', { status: 409 })
-
-  await startApp({ initialUrl: '/birthdate' })
-  await screen.findByRole('header', { name: 'Your birthdate' })
-
-  await fireEvent.changeText(screen.getByLabelText('Month'), '06')
-  await fireEvent.changeText(screen.getByLabelText('Day'), '15')
-  await fireEvent.changeText(screen.getByLabelText('Year'), '2010')
+  await openWithARefusedDate()
   answerServer('GET', '/me/birthdate', { status: 404 })
   await fireEvent.press(screen.getByRole('button', { name: 'Save' }))
 
@@ -165,14 +119,8 @@ test('on a 409 conflict whose reload answers 404, the birthdate screen shows the
 })
 
 test('an admin who enters a birthdate under 18 no longer sees the admin rows in Settings', async () => {
-  await signInReady()
-  const admin: Member = { ...MEMBER, role: 'admin', canAssignRoles: true }
-  answerServer('GET', '/me', { status: 200, body: admin })
-  answerServer('GET', '/channels', { status: 200, body: CHANNELS })
-  answerServer('GET', '/me/birthdate', {
-    status: 200,
-    body: { birthdate: null, pendingBirthdate: null, ageGroup: 'minor' },
-  })
+  await signIn({ me: { ...MEMBER, role: 'admin', canAssignRoles: true } })
+  answerServer('GET', '/me/birthdate', NONE_ON_FILE)
   answerServer('PUT', '/me/birthdate', {
     status: 200,
     body: { birthdate: '2010-06-15', pendingBirthdate: null, ageGroup: 'minor' },
@@ -182,13 +130,8 @@ test('an admin who enters a birthdate under 18 no longer sees the admin rows in 
   expect(await screen.findByText('Roles')).toBeOnTheScreen()
   await act(async () => router.push('/birthdate'))
   await screen.findByRole('header', { name: 'Your birthdate' })
-  answerServer('GET', '/me', {
-    status: 200,
-    body: { ...MEMBER, role: 'member', canModerate: false },
-  })
-  await fireEvent.changeText(screen.getByLabelText('Month'), '06')
-  await fireEvent.changeText(screen.getByLabelText('Day'), '15')
-  await fireEvent.changeText(screen.getByLabelText('Year'), '2010')
+  answerServer('GET', '/me', { status: 200, body: MEMBER })
+  await typeTheDate()
   await fireEvent.press(screen.getByRole('button', { name: 'Save' }))
   expect(await screen.findByText('June 15, 2010')).toBeOnTheScreen()
   await act(async () => router.back())
@@ -197,27 +140,20 @@ test('an admin who enters a birthdate under 18 no longer sees the admin rows in 
 })
 
 test('entering a birthdate under 13 keeps the signed-out page up until OK, and asks the server nothing more', async () => {
-  await signInReady()
-  answerServer('GET', '/me', { status: 200, body: MEMBER })
-  answerServer('GET', '/channels', { status: 200, body: CHANNELS })
-  answerServer('GET', '/me/birthdate', {
-    status: 200,
-    body: { birthdate: null, pendingBirthdate: null, ageGroup: 'minor' },
-  })
+  await signIn()
+  answerServer('GET', '/me/birthdate', NONE_ON_FILE)
   answerServer('PUT', '/me/birthdate', {
     status: 200,
     body: { birthdate: '2016-06-15', pendingBirthdate: null, ageGroup: 'under-13' },
   })
 
   await startApp({ initialUrl: '/' })
-  await screen.findByText('announcements')
+  await screen.findByText('Welcome')
   await act(async () => router.push('/birthdate'))
   await screen.findByRole('header', { name: 'Your birthdate' })
   answerServer('GET', '/me', { status: 401 })
   answerServer('GET', '/channels', { status: 401 })
-  await fireEvent.changeText(screen.getByLabelText('Month'), '06')
-  await fireEvent.changeText(screen.getByLabelText('Day'), '15')
-  await fireEvent.changeText(screen.getByLabelText('Year'), '2016')
+  await typeTheDate('2016')
   const asked = serverRequests.length
   await fireEvent.press(screen.getByRole('button', { name: 'Save' }))
 

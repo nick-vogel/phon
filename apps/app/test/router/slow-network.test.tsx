@@ -22,7 +22,7 @@ import {
   planningCenterAnswers,
   serverRequests,
 } from './fakes'
-import { CHANNELS, MEMBER } from './signed-in'
+import { answerSignedIn, CHANNELS, MEMBER, signIn } from './signed-in'
 import { startApp } from './start-app'
 import { findSignInButton } from './steps'
 
@@ -39,9 +39,38 @@ const failure = { status: 500, body: { error: 'transient' } }
 
 const announce = AccessibilityInfo.announceForAccessibility as jest.Mock
 
+// React Native's Jest preset mocks `AppState`, so the listeners the app gave it are here.
+const listening = AppState.addEventListener as jest.Mock
+
 beforeEach(() => {
   announce.mockClear()
+  listening.mockClear()
 })
+
+/** Moves the whole app through these states, as the phone reports them. */
+const appGoes = (...states: AppStateStatus[]) =>
+  act(async () => {
+    for (const state of states) {
+      for (const [event, listener] of listening.mock.calls) {
+        if (event === 'change') listener(state)
+      }
+    }
+  })
+
+const refresh = () => {
+  const [list] = screen.container
+    .queryAll((element) => element.type === 'RCTScrollView')
+    .filter((element) => element.props.refreshControl !== undefined)
+    .slice(-1)
+  return list?.props.refreshControl.props.onRefresh()
+}
+/** Pulls the list on top down to refresh it, and waits until the refresh ends. */
+const pull = () => act(async () => refresh())
+/** The same pull, not waited for, since the test holds its answer. */
+const startPull = () =>
+  act(async () => {
+    refresh()
+  })
 
 /** Passes the time limit of a request the app waits for. */
 async function waitOutTheLimit() {
@@ -51,10 +80,7 @@ async function waitOutTheLimit() {
 }
 
 test('phon#98: a launch whose notice request never answers gives way to a screen the member can act on', async () => {
-  await saveSession('test-session')
-  await markUrgentSetupSeen()
-  answerServer('GET', '/me', { status: 200, body: MEMBER })
-  answerServer('GET', '/channels', { status: 200, body: CHANNELS })
+  await signIn()
   holdServer('GET', NOTICE_PATH)
   holdServer('PUT', NOTICE_PATH)
   await startApp({ initialUrl: '/' })
@@ -72,8 +98,7 @@ test('phon#98: a launch whose notice request never answers gives way to a screen
 
 // phon#159
 test('the screen reader is handed the oversight notice failure each time it appears', async () => {
-  await saveSession('test-session')
-  await markUrgentSetupSeen()
+  await signIn()
   answerServer('GET', NOTICE_PATH, { status: 200, body: { seen: false } })
   answerServer('PUT', NOTICE_PATH, failure)
   await startApp({ initialUrl: '/' })
@@ -97,8 +122,7 @@ test('the screen reader is handed the oversight notice failure each time it appe
 test('phon#98: a sign-in after launch shows that the channels are loading while the notice request waits', async () => {
   await markUrgentSetupSeen()
   answerServer('POST', '/auth/session', { status: 200, body: { token: 'test-session' } })
-  answerServer('GET', '/me', { status: 200, body: MEMBER })
-  answerServer('GET', '/channels', { status: 200, body: CHANNELS })
+  answerSignedIn()
   const notice = holdServer('GET', NOTICE_PATH)
   planningCenterAnswers('approve')
   await startApp({ initialUrl: '/sign-in' })
@@ -111,23 +135,14 @@ test('phon#98: a sign-in after launch shows that the channels are loading while 
 })
 
 test('phon#100: a list that loaded stays through a reload that fails under a channel', async () => {
-  // React Native's Jest preset mocks `AppState`, so the listeners the app gave it are here.
-  const listening = AppState.addEventListener as jest.Mock
-  listening.mockClear()
   installChannelSocket()
-  await saveSession('test-session')
-  await markUrgentSetupSeen()
-  answerServer('GET', NOTICE_PATH, { status: 200, body: { seen: true } })
-  answerServer('GET', '/me', { status: 200, body: MEMBER })
-  answerServer('GET', '/channels', { status: 200, body: CHANNELS })
+  await signIn()
   await startApp({ initialUrl: '/' })
   await fireEvent.press(await screen.findByRole('button', { name: /^Welcome/ }))
   await screen.findByRole('button', { name: 'Send' })
 
   answerServer('GET', '/channels', failure)
-  await act(async () => {
-    for (const [event, listener] of listening.mock.calls) if (event === 'change') listener('active')
-  })
+  await appGoes('active')
   holdServer('GET', '/channels')
   await testRouter.back('/')
 
@@ -136,17 +151,9 @@ test('phon#100: a list that loaded stays through a reload that fails under a cha
 })
 
 test('phon#100: a pull that fails says so above the list, until a load lands', async () => {
-  await saveSession('test-session')
-  await markUrgentSetupSeen()
-  answerServer('GET', NOTICE_PATH, { status: 200, body: { seen: true } })
-  answerServer('GET', '/me', { status: 200, body: MEMBER })
-  answerServer('GET', '/channels', { status: 200, body: CHANNELS })
+  await signIn()
   await startApp({ initialUrl: '/' })
   await screen.findByRole('button', { name: /^Welcome/ })
-  const pull = () => {
-    const [list] = screen.container.queryAll((element) => element.type === 'RCTScrollView')
-    return act(async () => list?.props.refreshControl.props.onRefresh())
-  }
 
   answerServer('GET', '/channels', failure)
   await pull()
@@ -161,17 +168,9 @@ test('phon#100: a pull that fails says so above the list, until a load lands', a
 
 // phon#159
 test('the screen reader is handed the failed pull when its line appears, and nothing while it stays or goes', async () => {
-  await saveSession('test-session')
-  await markUrgentSetupSeen()
-  answerServer('GET', NOTICE_PATH, { status: 200, body: { seen: true } })
-  answerServer('GET', '/me', { status: 200, body: MEMBER })
-  answerServer('GET', '/channels', { status: 200, body: CHANNELS })
+  await signIn()
   await startApp({ initialUrl: '/' })
   await screen.findByRole('button', { name: /^Welcome/ })
-  const pull = () => {
-    const [list] = screen.container.queryAll((element) => element.type === 'RCTScrollView')
-    return act(async () => list?.props.refreshControl.props.onRefresh())
-  }
   expect(announce).not.toHaveBeenCalled()
 
   answerServer('GET', '/channels', failure)
@@ -195,22 +194,11 @@ test('the screen reader is handed the failed pull when its line appears, and not
 // phon#159. The list stays mounted under the channel.
 test('a pull that fails once the member has opened a channel is not spoken over it, and the next pull is', async () => {
   installChannelSocket()
-  await saveSession('test-session')
-  await markUrgentSetupSeen()
-  answerServer('GET', NOTICE_PATH, { status: 200, body: { seen: true } })
-  answerServer('GET', '/me', { status: 200, body: MEMBER })
-  answerServer('GET', '/channels', { status: 200, body: CHANNELS })
+  await signIn()
   await startApp({ initialUrl: '/' })
   await screen.findByRole('button', { name: /^Welcome/ })
-  const pull = () => {
-    const [list] = screen.container.queryAll((element) => element.type === 'RCTScrollView')
-    return act(async () => {
-      list?.props.refreshControl.props.onRefresh()
-    })
-  }
-
   const lists = holdServer('GET', '/channels')
-  await pull()
+  await startPull()
   await fireEvent.press(screen.getByRole('button', { name: /^Welcome/ }))
   await screen.findByRole('button', { name: 'Send' })
   expect(lists.count).toBe(1)
@@ -226,25 +214,13 @@ test('a pull that fails once the member has opened a channel is not spoken over 
 })
 
 test('phon#100: a pull that another load overtook still says that the list could not be loaded', async () => {
-  // React Native's Jest preset mocks `AppState`, so the listeners the app gave it are here.
-  const listening = AppState.addEventListener as jest.Mock
-  listening.mockClear()
-  await saveSession('test-session')
-  await markUrgentSetupSeen()
-  answerServer('GET', NOTICE_PATH, { status: 200, body: { seen: true } })
-  answerServer('GET', '/me', { status: 200, body: MEMBER })
-  answerServer('GET', '/channels', { status: 200, body: CHANNELS })
+  await signIn()
   await startApp({ initialUrl: '/' })
   await screen.findByRole('button', { name: /^Welcome/ })
   const lists = holdServer('GET', '/channels')
 
-  await act(async () => {
-    const [list] = screen.container.queryAll((element) => element.type === 'RCTScrollView')
-    list?.props.refreshControl.props.onRefresh()
-  })
-  await act(async () => {
-    for (const [event, listener] of listening.mock.calls) if (event === 'change') listener('active')
-  })
+  await startPull()
+  await appGoes('active')
   expect(lists.count).toBe(2)
   await lists.answer(0, failure)
   await lists.answer(1, failure)
@@ -254,10 +230,7 @@ test('phon#100: a pull that another load overtook still says that the list could
 })
 
 test('phon#100: a list that never loaded still shows its error', async () => {
-  await saveSession('test-session')
-  await markUrgentSetupSeen()
-  answerServer('GET', NOTICE_PATH, { status: 200, body: { seen: true } })
-  answerServer('GET', '/me', { status: 200, body: MEMBER })
+  await signIn()
   answerServer('GET', '/channels', failure)
   await startApp({ initialUrl: '/' })
 
@@ -266,9 +239,7 @@ test('phon#100: a list that never loaded still shows its error', async () => {
 
 // phon#159. The line is under the form while the reload waits, and under the date on file after it.
 test('the screen reader is handed a birthdate conflict once, though its line moves when a slow reload lands', async () => {
-  await saveSession('test-session')
-  await markUrgentSetupSeen()
-  answerServer('GET', NOTICE_PATH, { status: 200, body: { seen: true } })
+  await signIn()
   answerServer('GET', '/me/birthdate', {
     status: 200,
     body: { birthdate: null, pendingBirthdate: null, ageGroup: 'minor' },
@@ -315,34 +286,10 @@ describe('phon#118: the Reports screen', () => {
   const answerReports = (...reports: Report[]) =>
     answerServer('GET', '/reports', { status: 200, body: { reports } })
 
-  // React Native's Jest preset mocks `AppState`, so the listeners the app gave it are here.
-  const listening = AppState.addEventListener as jest.Mock
-  /** Moves the whole app through these states, as the phone reports them. */
-  const appGoes = (...states: AppStateStatus[]) =>
-    act(async () => {
-      for (const state of states) {
-        for (const [event, listener] of listening.mock.calls) {
-          if (event === 'change') listener(state)
-        }
-      }
-    })
   const leaveTheApp = () => appGoes('inactive', 'background')
   const comeBack = () => appGoes('inactive', 'active')
-  const pull = () => {
-    const [list] = screen.container
-      .queryAll((element) => element.type === 'RCTScrollView')
-      .filter((element) => element.props.refreshControl !== undefined)
-      .slice(-1)
-    return act(async () => list?.props.refreshControl.props.onRefresh())
-  }
-
   async function openReports() {
-    listening.mockClear()
-    await saveSession('test-session')
-    await markUrgentSetupSeen()
-    answerServer('GET', NOTICE_PATH, { status: 200, body: { seen: true } })
-    answerServer('GET', '/me', { status: 200, body: { ...MEMBER, canModerate: true } })
-    answerServer('GET', '/channels', { status: 200, body: CHANNELS })
+    await signIn({ me: { ...MEMBER, canModerate: true } })
     await startApp({ initialUrl: '/reports' })
   }
 
@@ -464,11 +411,7 @@ describe('phon#160: sign out', () => {
   const row = () => screen.findByRole('button', { name: 'Sign out' })
 
   async function openSettings() {
-    await saveSession('test-session')
-    await markUrgentSetupSeen()
-    answerServer('GET', NOTICE_PATH, { status: 200, body: { seen: true } })
-    answerServer('GET', '/me', { status: 200, body: MEMBER })
-    answerServer('GET', '/channels', { status: 200, body: CHANNELS })
+    await signIn()
     await startApp({ initialUrl: '/' })
     await fireEvent.press(await screen.findByRole('button', { name: 'Settings' }))
     await row()
@@ -616,10 +559,7 @@ describe('phon#160: a read of the member that never answers', () => {
   const ADMIN: Member = { ...MEMBER, role: 'admin', canCreate: ['open'], canModerate: true }
 
   test('serves the list and Settings with one request, fails within the limit, and the next read asks again', async () => {
-    await saveSession('test-session')
-    await markUrgentSetupSeen()
-    answerServer('GET', NOTICE_PATH, { status: 200, body: { seen: true } })
-    answerServer('GET', '/channels', { status: 200, body: CHANNELS })
+    await signIn()
     const reads = holdServer('GET', '/me')
     await startApp({ initialUrl: '/' })
     await fireEvent.press(await screen.findByRole('button', { name: 'Settings' }))
