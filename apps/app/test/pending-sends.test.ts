@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { Message } from '@phon/api-types'
 import { notSent, type PendingSend, sendingAgain, settleByFrame } from '../src/pending-sends.ts'
+import { message } from './fixtures.ts'
 
 const SENT: PendingSend = {
   clientId: 'client-id-1',
@@ -27,19 +28,8 @@ describe("a send's wait for its answer", () => {
 })
 
 function stored(fields: Partial<Message>): Message {
-  return {
-    id: 'message-1',
-    churchId: 'church-1',
-    channelId: 'channel-1',
-    authorId: 'person-1',
-    body: SENT.body,
-    sentAt: '2026-11-13T10:00:00.000Z',
-    mentions: [],
-    image: null,
-    reactions: [],
-    pinned: { at: '2026-11-13T10:05:00.000Z', by: 'person-2' },
-    ...fields,
-  }
+  const pinned = { at: '2026-12-01T09:05:00.000Z', by: 'person-2' }
+  return message({ authorId: 'person-1', body: SENT.body, pinned, ...fields })
 }
 
 describe("a frame with the member's own message", () => {
