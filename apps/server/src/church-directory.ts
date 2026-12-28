@@ -3028,17 +3028,13 @@ export class ChurchDirectory extends DurableObject<Env> {
       .map((row) => row.person_id)
   }
 
-  /** Whether a channel of the church already has this name, ignoring case. */
+  /** Whether a channel of the church already has this name, by `comparableName`. */
   private nameTaken(churchId: string, name: string): boolean {
-    return (
-      this.ctx.storage.sql
-        .exec(
-          'SELECT 1 FROM channels WHERE church_id = ? AND lower(name) = lower(?)',
-          churchId,
-          name,
-        )
-        .toArray().length > 0
-    )
+    const wanted = comparableName(name)
+    return this.ctx.storage.sql
+      .exec<{ name: string }>('SELECT name FROM channels WHERE church_id = ?', churchId)
+      .toArray()
+      .some((channel) => comparableName(channel.name) === wanted)
   }
 
   private kindOf(churchId: string, channelId: string): ChannelKind | null {
@@ -3666,6 +3662,15 @@ const BIRTHDATE_WRITES_TABLE = `
     number INTEGER NOT NULL,
     PRIMARY KEY (church_id, person_id)
   );`
+
+/**
+ * A channel name as the duplicate check compares it: in lower case, in any alphabet, which SQLite's
+ * `lower()` does for A to Z only, and with an accented letter the same whether it is one code point
+ * or a letter and a combining accent. A letter without its accent is another letter.
+ */
+function comparableName(name: string): string {
+  return name.toLowerCase().normalize('NFC')
+}
 
 /** What the grant rule reads about a person and a channel. */
 interface Standing {
