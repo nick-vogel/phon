@@ -290,3 +290,16 @@ None.
 ## Verdict
 
 **Not ready.** Findings 1 and 2 (MEDIUM) must be fixed before the PR opens. Finding 3 closes with finding 1's edit. Findings 4, 5 and 6 (LOW) can follow.
+
+## Remediation
+
+| Finding | State | Commit    | Proof                                                                                                            |
+| ------- | ----- | --------- | ---------------------------------------------------------------------------------------------------------------- |
+| 1       | Fixed | `5633557` | "someone from another church signed in meanwhile gets no more alerts of the last person" failed first and passes |
+| 2       | Fixed | `9e12bff` | "a start that cannot read the newer session leaves it for the next one" failed first and passes                  |
+| 3       | Fixed | `5633557` | "someone who signs in while the phone looks up its push token keeps their alerts" failed first and passes        |
+| 4       | Open  |           | A photo missing until the channel reloads. Its test is not committed                                             |
+| 5       | Open  |           | Tests to add, the code is right                                                                                  |
+| 6       | Open  |           | One comment                                                                                                      |
+
+At `9e12bff`, on Node 24: lint and type check pass, 969 and 29 server tests pass, and 332 and 198 app tests pass. `repro/` is not committed.
