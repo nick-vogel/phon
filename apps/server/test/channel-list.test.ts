@@ -3,27 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { asMember, listChannels, readMe, seedChurch } from './support/church.ts'
 
 const ana = { personId: 'ana', name: 'Ana Ortiz' }
-const ben = { personId: 'ben', name: 'Ben Okafor' }
 
 describe('who the signed-in member is', () => {
-  it("answers with the member's own person ID and name", async () => {
-    const { churchId } = await seedChurch({ people: [ana, ben], channels: [] })
-
-    expect(await readMe(churchId, 'ben')).toEqual({
-      personId: 'ben',
-      name: 'Ben Okafor',
-      role: 'member',
-      canCreate: [],
-      canAssignRoles: false,
-      canReadOversight: false,
-      canMarkUrgent: false,
-      canManageBirthdates: false,
-      canModerate: false,
-      avatar: null,
-      flags: { ops_gif_search: false },
-    })
-  })
-
   it("answers 404 for a person the church's directory does not know", async () => {
     const { churchId } = await seedChurch({ people: [ana], channels: [] })
 

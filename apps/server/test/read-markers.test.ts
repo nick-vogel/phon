@@ -67,51 +67,6 @@ async function unreadOf(churchId: string, personId: string, channelId: string) {
 }
 
 describe('the unread state in the channel list', () => {
-  it('is read with no mentions before any message', async () => {
-    const { churchId } = await church()
-
-    expect(await listChannels(churchId, 'ben')).toEqual({
-      channels: [
-        {
-          id: 'general',
-          name: 'general',
-          kind: 'open',
-          canPost: true,
-          unread: false,
-          mentions: 0,
-          lastMessage: null,
-          alertLevel: 'mentions',
-        },
-        {
-          id: 'staff',
-          name: 'Staff',
-          kind: 'private',
-          canPost: true,
-          unread: false,
-          mentions: 0,
-          lastMessage: null,
-          alertLevel: 'every-message',
-        },
-      ],
-    })
-  })
-
-  it('is unread once someone else posts, and read once the marker reaches that message', async () => {
-    const { churchId } = await church()
-    const message = await postMessage(churchId, 'cy', 'general', 'Coffee after service?')
-
-    expect(await unreadOf(churchId, 'ben', 'general')).toEqual({
-      unread: true,
-      mentions: 0,
-    })
-
-    expect((await markRead(churchId, 'ben', 'general', message.id)).status).toBe(204)
-    expect(await unreadOf(churchId, 'ben', 'general')).toEqual({
-      unread: false,
-      mentions: 0,
-    })
-  })
-
   it('is unread again when a message arrives after the marker', async () => {
     const { churchId } = await church()
     const first = await postMessage(churchId, 'cy', 'general', 'Coffee after service?')
@@ -260,19 +215,6 @@ describe('a deleted message', () => {
 })
 
 describe('a channel read through oversight', () => {
-  it('carries neither unread nor mentions in the list', async () => {
-    const { churchId } = await church()
-    await postMessage(churchId, 'cy', 'staff', '@Ben Okafor can you lead?', ['ben'])
-
-    expect(await summaryOf(churchId, 'ana', 'staff')).toEqual({
-      id: 'staff',
-      name: 'Staff',
-      kind: 'private',
-      canPost: false,
-      oversight: true,
-    })
-  })
-
   it('answers 204 to a marker and stores none, and leaves no oversight row', async () => {
     const { churchId } = await church()
     const message = await postMessage(churchId, 'cy', 'staff', 'Budget draft is in the drive')

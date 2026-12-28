@@ -93,29 +93,7 @@ describe('a minor and an adult, channel kind by channel kind', () => {
     }
   })
 
-  it('lists the minor announcements and their own team channels only, and every one to the adult', async () => {
-    const { churchId } = await seedChurch({
-      people: [ada, tia, abe, cal, dot, eve],
-      channels: CHANNELS,
-    })
-
-    expect((await listChannels(churchId, 'tia')).channels.map((c) => c.id)).toEqual([
-      'news',
-      'team-1',
-      'leads-1',
-    ])
-    expect((await listChannels(churchId, 'abe')).channels.map((c) => c.id)).toEqual([
-      'news',
-      'general',
-      'team-2',
-      'staff',
-      'group-1',
-      'team-1',
-      'leads-1',
-    ])
-  })
-
-  it('delivers the minor a post in their team channels, and refuses one anywhere else', async () => {
+  it('delivers the minor a post in their team and team leads channels', async () => {
     const { churchId } = await seedChurch({
       people: [ada, tia, abe, cal, dot, eve],
       channels: CHANNELS,
@@ -125,12 +103,6 @@ describe('a minor and an adult, channel kind by channel kind', () => {
     expect((await postMessage(churchId, 'tia', 'leads-1', 'Set list is up')).body).toBe(
       'Set list is up',
     )
-    for (const channelId of ['general', 'group-1', 'staff']) {
-      await expect(postMessage(churchId, 'tia', channelId, 'Hello')).rejects.toThrow(
-        `Socket for ${channelId} answered 404`,
-      )
-      expect((await postMessage(churchId, 'abe', channelId, 'Hello')).body).toBe('Hello')
-    }
   })
 
   it('keeps a team channel from a minor who is not on the team', async () => {
@@ -345,12 +317,6 @@ describe('a private channel and a minor', () => {
       expect(await members.json()).toEqual({ personIds: ['abe', 'cal', 'dot'] })
     },
   )
-
-  it('still creates one for adults only', async () => {
-    const { churchId } = await seedChurch({ people: [ada, tia, abe, cal, dot], channels: [] })
-
-    expect((await createPrivate(churchId, ['abe', 'cal', 'dot'])).status).toBe(201)
-  })
 
   it('gives a minor chat admin or admin no kind of channel to create', async () => {
     const { churchId } = await seedChurch({

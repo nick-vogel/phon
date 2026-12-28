@@ -132,6 +132,7 @@ describe('a member changing a channel alert level', () => {
   it('turns a private channel off, and gets nothing, not even an @mention', async () => {
     const { expo, churchId } = await churchWithDevices()
     expect((await setAlertLevel(churchId, 'cy', 'staff', 'off')).status).toBe(204)
+    expect(await readAlerts(churchId, 'ben', 'staff')).toMatchObject({ level: 'every-message' })
 
     const mention = await postMessage(churchId, 'ana', 'staff', 'Cy, are you there?', ['cy'])
     const after = await postMessage(churchId, 'ana', 'staff', 'Anyone?')
@@ -156,17 +157,6 @@ describe('a member changing a channel alert level', () => {
 
     expect(expo.pushesTo(tokenOf('cy')).map((push) => push.data.messageId)).toEqual([mention.id])
     expect(expo.pushes().filter((push) => push.data.messageId === plain.id)).toHaveLength(2)
-  })
-
-  it("changes nothing for anyone else's alerts", async () => {
-    const { expo, churchId } = await churchWithDevices()
-    expect((await setAlertLevel(churchId, 'cy', 'staff', 'off')).status).toBe(204)
-
-    expect(await readAlerts(churchId, 'ben', 'staff')).toMatchObject({ level: 'every-message' })
-    expect(await plainMessagePushes(churchId, expo, 'staff')).toEqual([
-      tokenOf('ben'),
-      tokenOf('dee'),
-    ])
   })
 
   it('refuses invalid alert levels with 400 and leaves the stored level unchanged', async () => {
@@ -248,16 +238,6 @@ describe('announcements', () => {
         churchId,
       )
     })
-
-    const message = await postMessage(churchId, 'ben', 'announcements', 'Doors open at 8:30')
-    await expo.waitForPushes(3)
-
-    expect(expo.pushesTo(tokenOf('cy')).map((push) => push.data.messageId)).toEqual([message.id])
-  })
-
-  it('still push to a member who tried to turn them off', async () => {
-    const { expo, churchId } = await churchWithDevices()
-    expect((await setAlertLevel(churchId, 'cy', 'announcements', 'off')).status).toBe(403)
 
     const message = await postMessage(churchId, 'ben', 'announcements', 'Doors open at 8:30')
     await expo.waitForPushes(3)

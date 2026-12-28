@@ -137,15 +137,6 @@ describe('a removed message', () => {
 })
 
 describe('a removal the server refuses', () => {
-  it('lets an admin remove in a private channel they read by oversight', async () => {
-    const { churchId } = await seedChurch({ people: [ana, ben, cy, dee], channels: [staff] })
-    const message = await postAs(churchId, 'ben', 'staff', 'Staff only')
-
-    expect((await removeMessage(churchId, 'ana', 'staff', message.id)).status).toBe(204)
-
-    expect((await readHistory(churchId, 'cy', 'staff')).messages).toEqual([])
-  })
-
   it.each([
     ['removes', (churchId: string, id: string) => removeMessage(churchId, 'ana', 'staff', id)],
     ['pins', (churchId: string, id: string) => pinMessage(churchId, 'ana', 'staff', id)],

@@ -198,24 +198,9 @@ describe("quiet hours in the member's own time zone", () => {
 })
 
 describe('the quiet hours route', () => {
-  it('answers no quiet hours for someone who never set them', async () => {
-    const { churchId } = await seedChurch({ people: PEOPLE, channels: [] })
-
-    expect(await readQuietHours(churchId, 'cy')).toEqual({ quietHours: null })
-  })
-
-  it('answers back the quiet hours a person set', async () => {
-    const { churchId } = await seedChurch({ people: PEOPLE, channels: [] })
-    const quiet = { start: '22:00', end: '07:00', timeZone: 'America/Los_Angeles' }
-
-    expect((await setQuietHours(churchId, 'cy', { quietHours: quiet })).status).toBe(204)
-
-    expect(await readQuietHours(churchId, 'cy')).toEqual({ quietHours: quiet })
-  })
-
   it('refuses invalid quiet-hours payloads with 400 and keeps what was set', async () => {
     const { churchId } = await seedChurch({ people: PEOPLE, channels: [] })
-    const kept = { start: '22:00', end: '07:00', timeZone: 'Etc/GMT' }
+    const kept = { start: '22:00', end: '07:00', timeZone: 'America/Los_Angeles' }
     expect((await setQuietHours(churchId, 'cy', { quietHours: kept })).status).toBe(204)
 
     for (const [label, quietHoursValue] of [

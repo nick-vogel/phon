@@ -138,26 +138,7 @@ describe('a deletion the channel cannot send out', () => {
 })
 
 describe('a send the channel cannot store', () => {
-  it('tells the sender, by its client ID, that it was not sent, stores nothing, and keeps the socket', async () => {
-    const churchId = await seeded()
-    const anaSocket = await openSocket(churchId, 'ana', 'sunday-team')
-    const restore = await failDirectory(churchId)
-
-    anaSocket.send({ type: 'send', body: 'Doors open at 8:30', clientId: FIRST_ID })
-    const told = await anaSocket.nextFrame()
-    await restore()
-
-    expect(told).toMatchObject({ type: 'error', clientId: FIRST_ID })
-    expect((await readHistory(churchId, 'ben', 'sunday-team')).messages).toEqual([])
-    anaSocket.send({ type: 'send', body: 'Doors open at 8:30', clientId: FIRST_ID })
-    expect(await anaSocket.nextFrame()).toMatchObject({
-      type: 'message',
-      message: { body: 'Doors open at 8:30', clientId: FIRST_ID },
-    })
-    anaSocket.close()
-  })
-
-  it('counts no @mention when the directory cannot say who may read the channel', async () => {
+  it('tells the sender, by its client ID, that it was not sent, stores nothing, counts no @mention, and keeps the socket', async () => {
     const churchId = await seeded()
     const anaSocket = await openSocket(churchId, 'ana', 'sunday-team')
     const restore = await failDirectory(churchId, ['openersOf'])
@@ -167,8 +148,13 @@ describe('a send the channel cannot store', () => {
     await restore()
 
     expect(told).toMatchObject({ type: 'error', clientId: FIRST_ID })
-    expect(await mentionTotal(churchId, 'ben')).toBe(0)
     expect((await readHistory(churchId, 'ben', 'sunday-team')).messages).toEqual([])
+    expect(await mentionTotal(churchId, 'ben')).toBe(0)
+    anaSocket.send({ type: 'send', body: 'Doors open at 8:30', clientId: FIRST_ID })
+    expect(await anaSocket.nextFrame()).toMatchObject({
+      type: 'message',
+      message: { body: 'Doors open at 8:30', clientId: FIRST_ID },
+    })
     anaSocket.close()
   })
 
