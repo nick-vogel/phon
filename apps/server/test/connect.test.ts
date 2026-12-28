@@ -656,7 +656,11 @@ describe('connecting a church that already has an admin', () => {
     const pushes = expo.pushes()
     expect(pushes.map((push) => push.to)).toEqual([tokenOf('ana')])
     expect(pushes[0]?.body).toContain('Ben Okafor')
-    expect(pushes[0]?.data).toEqual({ type: 'new-admin', personId: 'ben' })
+    expect(pushes[0]).toMatchObject({
+      data: { type: 'new-admin', personId: 'ben' },
+      interruptionLevel: 'active',
+      channelId: 'messages',
+    })
   })
 
   it('alerts every admin from before the connect, and no one else, when there are several', async () => {

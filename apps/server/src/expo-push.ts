@@ -83,8 +83,7 @@ export interface ExpoPushMessage<Data extends object = MessagePushData> {
 /**
  * One Expo push message per device: `#<channel>` as the title, `<author>: <text>` as the body. An
  * image with no caption reads `<author> posted an image`. An urgent message is titled
- * `Urgent in #<channel>` and a team announcement `Team announcement in #<channel>`. A Time
- * Sensitive push goes to the Android urgent channel, and every other to the messages channel.
+ * `Urgent in #<channel>` and a team announcement `Team announcement in #<channel>`.
  */
 export function pushMessages(
   message: Message,
@@ -103,20 +102,31 @@ export function pushMessages(
       : message.teamAnnouncement === true
         ? `Team announcement in #${context.channelName}`
         : `#${context.channelName}`
-  return targets.map((target) => ({
-    to: target.token,
+  const data = { channelId: message.channelId, messageId: message.id }
+  return targets.map((target) => pushTo(target, target.interruptionLevel, { title, body, data }))
+}
+
+/**
+ * One device's Expo push message at an interruption level. A Time Sensitive push goes to the
+ * Android urgent channel, and every other to the messages channel.
+ */
+function pushTo<Data extends object>(
+  device: BadgedDevice,
+  interruptionLevel: InterruptionLevel,
+  { title, body, data }: { title: string; body: string; data: Data },
+): ExpoPushMessage<Data> {
+  return {
+    to: device.token,
     title,
     body,
-    data: { channelId: message.channelId, messageId: message.id },
+    data,
     sound: 'default',
     priority: 'high',
-    interruptionLevel: target.interruptionLevel,
+    interruptionLevel,
     channelId:
-      target.interruptionLevel === 'time-sensitive'
-        ? ANDROID_URGENT_CHANNEL
-        : ANDROID_MESSAGES_CHANNEL,
-    badge: target.badge,
-  }))
+      interruptionLevel === 'time-sensitive' ? ANDROID_URGENT_CHANNEL : ANDROID_MESSAGES_CHANNEL,
+    badge: device.badge,
+  }
 }
 
 /**
@@ -129,17 +139,13 @@ export function birthdateRequestPushes(
   personId: string,
   devices: BadgedDevice[],
 ): ExpoPushMessage<BirthdateRequestPushData>[] {
-  return devices.map((device) => ({
-    to: device.token,
-    title: 'Birthdate to approve',
-    body: `${name} entered a birthdate that makes them 18 or older. An admin approves it in Phon.`,
-    data: { birthdateRequestFor: personId },
-    sound: 'default',
-    priority: 'high',
-    interruptionLevel: 'active',
-    channelId: ANDROID_MESSAGES_CHANNEL,
-    badge: device.badge,
-  }))
+  return devices.map((device) =>
+    pushTo(device, 'active', {
+      title: 'Birthdate to approve',
+      body: `${name} entered a birthdate that makes them 18 or older. An admin approves it in Phon.`,
+      data: { birthdateRequestFor: personId },
+    }),
+  )
 }
 
 /**
@@ -153,22 +159,18 @@ export function reportPushMessages(
   report: { reportId: string; channelId: string; messageId: string },
   devices: BadgedDevice[],
 ): ExpoPushMessage<ReportPushData>[] {
-  return devices.map((device) => ({
-    to: device.token,
-    title: 'Message reported',
-    body: `A message in #${channelName} was reported.`,
-    data: {
-      type: 'report',
-      reportId: report.reportId,
-      channelId: report.channelId,
-      messageId: report.messageId,
-    },
-    sound: 'default',
-    priority: 'high',
-    interruptionLevel: 'time-sensitive',
-    channelId: ANDROID_URGENT_CHANNEL,
-    badge: device.badge,
-  }))
+  return devices.map((device) =>
+    pushTo(device, 'time-sensitive', {
+      title: 'Message reported',
+      body: `A message in #${channelName} was reported.`,
+      data: {
+        type: 'report',
+        reportId: report.reportId,
+        channelId: report.channelId,
+        messageId: report.messageId,
+      },
+    }),
+  )
 }
 
 /**
@@ -182,17 +184,13 @@ export function newAdminPushes(
   personId: string,
   devices: BadgedDevice[],
 ): ExpoPushMessage<NewAdminPushData>[] {
-  return devices.map((device) => ({
-    to: device.token,
-    title: 'New admin',
-    body: `${name} is now an admin. They connected your church to Phon as a Planning Center administrator.`,
-    data: { type: 'new-admin', personId },
-    sound: 'default',
-    priority: 'high',
-    interruptionLevel: 'active',
-    channelId: ANDROID_MESSAGES_CHANNEL,
-    badge: device.badge,
-  }))
+  return devices.map((device) =>
+    pushTo(device, 'active', {
+      title: 'New admin',
+      body: `${name} is now an admin. They connected your church to Phon as a Planning Center administrator.`,
+      data: { type: 'new-admin', personId },
+    }),
+  )
 }
 
 /**
