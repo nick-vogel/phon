@@ -310,7 +310,7 @@ export async function closeReport(reportId: string): Promise<void> {
  */
 export async function postImage(
   channelId: string,
-  image: { uri: string; mimeType?: string },
+  image: { uri: string },
   caption: string,
   { teamAnnouncement, urgent }: { teamAnnouncement: boolean; urgent: boolean },
 ): Promise<ImagePosted> {

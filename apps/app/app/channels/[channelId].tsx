@@ -787,7 +787,7 @@ export default function ChannelScreen() {
       void (async () => {
         try {
           const uri = await localGif(gif)
-          await postImage(channelId, { uri, mimeType: 'image/gif' }, '', asked)
+          await postImage(channelId, { uri }, '', asked)
         } catch (error) {
           setNotice({ text: uploadRefusal(error) })
         }

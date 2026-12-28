@@ -117,10 +117,10 @@ async function png(name: string, width: number, height: number, alpha: number): 
 }
 
 /** What the gallery answers when this file is picked, and the file it would upload. */
-async function pick(path: string, name: string) {
+async function pick(path: string) {
   jest.mocked(ImagePicker.launchImageLibraryAsync).mockResolvedValue({
     canceled: false,
-    assets: [{ uri: `file://${path}`, width: 0, height: 0, mimeType: 'image/png', fileName: name }],
+    assets: [{ uri: `file://${path}`, width: 0, height: 0, mimeType: 'image/png' }],
   })
   const [attachment] = (await imagePickers.gallery?.()) ?? []
   if (attachment?.type !== 'image') throw new Error('no image was picked')
@@ -131,7 +131,7 @@ async function pick(path: string, name: string) {
 test('a PNG with a transparent background keeps it, scaled down to the upload size', async () => {
   const path = await png('logo.png', 3000, 1500, 0)
 
-  const { file, metadata } = await pick(path, 'logo.png')
+  const { file, metadata } = await pick(path)
 
   expect(metadata).toMatchObject({ width: 2048, height: 1024, hasAlpha: true })
   const { data, info } = await file.raw().toBuffer({ resolveWithObject: true })
@@ -144,7 +144,7 @@ test('a PNG with no transparent pixel, as a screenshot is, still uploads as a JP
   const path = await png('screenshot.png', 1206, 2622, 1)
   expect((await sharp(path).metadata()).hasAlpha).toBe(true)
 
-  const { metadata } = await pick(path, 'screenshot.png')
+  const { metadata } = await pick(path)
 
   expect(metadata).toMatchObject({ format: 'jpeg', width: 942, height: 2048 })
 })
