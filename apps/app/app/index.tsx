@@ -22,13 +22,7 @@ import {
   Text,
   View,
 } from 'react-native'
-import {
-  forgetMe,
-  getChannels,
-  getMe,
-  ServerError,
-  subscribeChannelsChanged,
-} from '../src/api/client'
+import { forgetMe, getChannels, getMe, subscribeChannelsChanged } from '../src/api/client'
 import { showMentionBadge } from '../src/app-badge'
 import { type ChannelListLoad, channelListView, mayCompose } from '../src/channel-list'
 import { channelRouteParams } from '../src/channel-route'
@@ -49,6 +43,9 @@ const KIND_ICONS: Record<ChannelKind, LucideIcon> = {
   team: Users,
   'team-leads': UserStar,
 }
+
+/** What the list says when its channels did not load. */
+const LOAD_FAILED = 'Channels could not be loaded. Pull down to try again.'
 
 /**
  * The home screen: the member's channels, the root of the stack, so a channel opens on top of it
@@ -158,13 +155,14 @@ export default function ChannelList() {
         setPullFailure(null)
         void showMentionBadge(list.channels, setAppBadgeCount, Platform.OS)
       }
-    } catch (error) {
+    } catch {
       if (current !== loads.current) return
-      const message = describe(error)
       // A list that has loaded stays, and the next load brings it up to date. A member who pulled
       // for one is told it failed.
-      setLoad((shown) => (shown.state === 'loaded' ? shown : { state: 'failed', message }))
-      if (pullWaits.current) setPullFailure(message)
+      setLoad((shown) =>
+        shown.state === 'loaded' ? shown : { state: 'failed', message: LOAD_FAILED },
+      )
+      if (pullWaits.current) setPullFailure(LOAD_FAILED)
     }
   }, [])
 
@@ -310,9 +308,4 @@ export default function ChannelList() {
         ))}
     </ScrollView>
   )
-}
-
-function describe(error: unknown): string {
-  if (error instanceof ServerError && error.problem === 'not-signed-in') return 'Not signed in'
-  return 'Channels could not be loaded. Pull down to try again.'
 }

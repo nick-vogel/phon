@@ -18,21 +18,6 @@ import { ONE_TIME_SCREEN_COLOURS } from '../src/ui/screen-colours'
 import { SectionFooter, SectionHeader } from '../src/ui/section-header'
 import { TextField } from '../src/ui/text-field'
 
-const MONTHS = [
-  'January',
-  'February',
-  'March',
-  'April',
-  'May',
-  'June',
-  'July',
-  'August',
-  'September',
-  'October',
-  'November',
-  'December',
-]
-
 type Load =
   | { state: 'loading' }
   | { state: 'failed' }
@@ -208,8 +193,13 @@ function dateFrom(year: string, month: string, day: string): string | null {
 
 /** A `YYYY-MM-DD` date in words, such as March 4, 2010. */
 function readable(date: string): string {
-  const [year, month, day] = date.split('-').map(Number) as [number, number, number]
-  return `${MONTHS[month - 1] ?? month} ${day}, ${year}`
+  // Read and written in UTC, so the phone's time zone never moves the day.
+  return new Date(`${date}T12:00:00Z`).toLocaleDateString('en-US', {
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  })
 }
 
 function describeSave(error: unknown): string {
