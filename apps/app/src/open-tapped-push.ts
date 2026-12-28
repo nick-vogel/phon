@@ -2,14 +2,15 @@ import { router, usePathname } from 'expo-router'
 import { useEffect } from 'react'
 import { forgetMe, getChannels, getMe } from './api/client'
 import { PUSH_TAP_LIMIT_MS, withinLimit } from './api/time-limit'
+import { markPushOpened, wasPushOpened } from './opened-push'
 import { forgetTappedPush, useTappedPush } from './push'
 import { type PushDestination, pushDestination, pushSubject } from './tapped-push'
 
 /**
  * Opens what a tapped notification is about, once, as soon as `ready` says the person is past every
  * screen that comes first. A tap while signed out is dropped: the next person to sign in here may
- * be someone else. So is one whose answer from the server fails or comes too late, and the app
- * stays as it was.
+ * be someone else. So is one whose answer from the server fails or comes too late, and one the phone
+ * hands over a second time, and the app stays as it was.
  */
 export function useOpenTappedPush({ ready, signedOut }: { ready: boolean; signedOut: boolean }) {
   const tapped = useTappedPush()
@@ -18,14 +19,20 @@ export function useOpenTappedPush({ ready, signedOut }: { ready: boolean; signed
   const onNotice = usePathname() === '/oversight-notice'
   useEffect(() => {
     if (tapped === null) return
-    if (signedOut) return forgetTappedPush()
+    const forget = () => {
+      forgetTappedPush()
+      void markPushOpened(tapped.id)
+    }
+    if (signedOut) return forget()
     if (!ready || onNotice) return
     let stopped = false
-    void withinLimit(PUSH_TAP_LIMIT_MS, () => destinationOf(tapped.data))
+    void withinLimit(PUSH_TAP_LIMIT_MS, async () =>
+      (await wasPushOpened(tapped.id)) ? null : destinationOf(tapped.data),
+    )
       .catch(() => null)
       .then((destination) => {
         if (stopped) return
-        forgetTappedPush()
+        forget()
         if (destination === '/') router.dismissTo('/')
         else if (destination !== null) router.navigate(destination)
       })

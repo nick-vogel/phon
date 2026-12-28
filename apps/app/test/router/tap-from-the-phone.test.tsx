@@ -43,7 +43,7 @@ const tapOf = (identifier: string, data: object) => ({
 test('the tap that started the app, then one while it runs, each until it is forgotten', async () => {
   mockNative.last = tapOf('first', { messageId: 'message-1' })
   const { result } = await renderHook(() => useTappedPush())
-  expect(result.current?.data).toEqual({ messageId: 'message-1' })
+  expect(result.current).toEqual({ id: 'first', data: { messageId: 'message-1' } })
 
   await act(async () => forgetTappedPush())
   expect(result.current).toBeNull()
@@ -52,5 +52,5 @@ test('the tap that started the app, then one while it runs, each until it is for
   await act(async () =>
     mockNative.emit('onDidReceiveNotificationResponse', tapOf('second', { type: 'report' })),
   )
-  expect(result.current?.data).toEqual({ type: 'report' })
+  expect(result.current).toEqual({ id: 'second', data: { type: 'report' } })
 })

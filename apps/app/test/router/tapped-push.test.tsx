@@ -4,7 +4,7 @@ import { act, fireEvent, screen, waitFor } from 'expo-router/testing-library'
 import { clearSession, saveSession } from '../../src/api/session'
 import { member, message } from '../fixtures'
 import { installChannelSocket } from './channel-socket'
-import { answerServer, holdServer, pushWaits, tapPush } from './fakes'
+import { answerServer, holdServer, pushWaits, storeOpenedPush, tapPush } from './fakes'
 import { CHANNELS, signIn } from './signed-in'
 import { startApp } from './start-app'
 import { findSignInButton } from './steps'
@@ -62,6 +62,24 @@ test('a tap for the channel already on screen opens no second one', async () => 
 
   await act(async () => router.back())
   await shows(app, '/')
+})
+
+// Android hands an app it ended in the background its first tap again when the person reopens it
+// from the recent apps.
+test('a tap that was opened is not opened again when the phone hands it over again', async () => {
+  storeOpenedPush('opened-last-launch')
+  await tapPush(MESSAGE_PUSH, 'opened-last-launch')
+  const app = await startApp()
+  await waitFor(() => expect(pushWaits()).toBe(false))
+  expect(app.getPathname()).toBe('/')
+
+  await tapPush(MESSAGE_PUSH, 'opened-now')
+  await shows(app, '/channels/channel-1')
+  await act(async () => router.back())
+  await shows(app, '/')
+  await tapPush(MESSAGE_PUSH, 'opened-now')
+  await waitFor(() => expect(pushWaits()).toBe(false))
+  expect(app.getPathname()).toBe('/')
 })
 
 test('someone made a moderator while the app runs opens the reports', async () => {
