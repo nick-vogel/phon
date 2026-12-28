@@ -2,7 +2,10 @@ import { runInDurableObject } from 'cloudflare:test'
 import { env, exports } from 'cloudflare:workers'
 import type { Member } from '@phon/api-types'
 import { describe, expect, it } from 'vitest'
-import { enterBirthdate as storeEntry } from '../src/birthdates.ts'
+import {
+  approveBirthdate as approveStored,
+  enterBirthdate as storeEntry,
+} from '../src/birthdates.ts'
 import {
   approveBirthdate,
   asMember,
@@ -692,6 +695,62 @@ describe('a birthdate a person enters that makes them 18 or older', () => {
       const response = await exports.default.fetch(`https://phon.test${path}`, { method })
       expect(response.status, path).toBe(401)
     }
+  })
+})
+
+describe('a birthdate entered while an approval waits on Planning Center', () => {
+  /** A church whose member Ned waits for an admin to approve `seen`. */
+  async function churchWithRequest(seen: string) {
+    fakeExpoPush()
+    const { people, churchId } = await syncedChurch()
+    expect((await enterBirthdate(churchId, 'ned', seen)).status).toBe(200)
+    return { people, churchId }
+  }
+
+  it('refuses the approval of the earlier adult date and keeps the new one waiting', async () => {
+    const [seen, entered] = [birthdateFor(30), birthdateFor(31)]
+    const { churchId, people } = await churchWithRequest(seen)
+    // Not through the route: an answer held inside another request stalls the entry beside it.
+    const held = network.holdNextPath('GET', `${PLANNING_CENTER}/people/v2/people/ned`)
+    const approval = approveStored(env, { churchId, personId: 'ada' }, 'ned', seen)
+    await held.reached
+    const entry = await enterBirthdate(churchId, 'ned', entered)
+    held.release()
+    const result = {
+      entry: entry.status,
+      approval: await approval,
+      writes: people.writes().map((write) => write.birthdate),
+      status: await readBirthdate(churchId, 'ned'),
+      requests: (await readBirthdateRequests(churchId, 'ada')).requests.length,
+    }
+    expect(result).toEqual({
+      entry: 200,
+      approval: 'changed',
+      writes: [],
+      status: { birthdate: null, pendingBirthdate: entered, ageGroup: 'minor' },
+      requests: 1,
+    })
+  })
+
+  it('never writes the adult date over an under-18 one the person has entered since', async () => {
+    const [seen, entered] = [birthdateFor(30), birthdateFor(15)]
+    const { churchId, people } = await churchWithRequest(seen)
+    // Not through the route: an answer held inside another request stalls the entry beside it.
+    const held = network.holdNextPath('GET', `${PLANNING_CENTER}/people/v2/people/ned`)
+    const approval = approveStored(env, { churchId, personId: 'ada' }, 'ned', seen)
+    await held.reached
+    const entry = await enterBirthdate(churchId, 'ned', entered)
+    held.release()
+    await approval
+    expect({
+      entry: entry.status,
+      writes: people.writes().map((write) => write.birthdate),
+      status: await readBirthdate(churchId, 'ned'),
+    }).toEqual({
+      entry: 200,
+      writes: [entered],
+      status: { birthdate: entered, pendingBirthdate: null, ageGroup: 'minor' },
+    })
   })
 })
 
