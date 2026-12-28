@@ -416,7 +416,7 @@ describe('the history read again once the socket opens', () => {
   it("replaces the copy an earlier read brought in with the later read's copy", () => {
     const reactions = [{ emoji: '🙏', personIds: ['cy'] }]
     const stale = message('m1', 'ben', { pinned: pin, reactions })
-    const fresh = message('m1', 'ben')
+    const fresh = message('m1', 'ben', { deleted })
     assert.deepEqual(mergeHistory([stale], [fresh], emptyFrameRecord()), [fresh])
   })
 
