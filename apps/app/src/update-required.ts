@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { store, useStore } from './store.ts'
 
 /**
  * The app-wide update-required state (phon#46). The Worker answers 426 to an app below the minimum
@@ -7,30 +7,20 @@ import { useSyncExternalStore } from 'react'
  * clears it while the app runs: only an update, which starts a new app, ends it.
  */
 
-let required = false
-const listeners = new Set<() => void>()
+const required = store(false)
 
 export function requireUpdate(): void {
-  if (required) return
-  required = true
-  for (const listener of listeners) listener()
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => {
-    listeners.delete(listener)
-  }
+  if (!required.get()) required.set(true)
 }
 
 /** Whether the app must be updated, for the layout that shows the update screen by it. */
 export function useUpdateRequired(): boolean {
-  return useSyncExternalStore(subscribe, () => required)
+  return useStore(required)
 }
 
 /** Whether the app must be updated, read once. */
 export function isUpdateRequired(): boolean {
-  return required
+  return required.get()
 }
 
 /**

@@ -1,7 +1,9 @@
 import { router } from 'expo-router'
 import { fireEvent, screen } from 'expo-router/testing-library'
 import { act } from 'react'
+import { Appearance } from 'react-native'
 import { channelsChanged } from '../../src/api/client'
+import { bearerToken, clearSession, saveSession, subscribeSession } from '../../src/api/session'
 import type * as Push from '../../src/push'
 import { alertAnswers, answerServer, holdServer, openLink, planningCenterAnswers } from './fakes'
 import { signIn } from './signed-in'
@@ -74,6 +76,30 @@ test('a member who opened the sync account screen before signing in lands on the
   await fireEvent.press(await screen.findByRole('button', { name: 'Sign out' }))
 
   expect(await findSignInButton()).toBeOnTheScreen()
+})
+
+// phon#10: the notice is asked for once per session, so a reset without a new one would never load it.
+test('the same session saved again leaves the member on their channels', async () => {
+  await signIn()
+  await startApp({ initialUrl: '/' })
+  await screen.findByRole('button', { name: /^Welcome/ })
+
+  await act(async () => saveSession('test-session'))
+
+  expect(screen.getByRole('button', { name: /^Welcome/ })).toBeOnTheScreen()
+})
+
+// phon#10: every server call reads the token at once, so neither waits for the phone's storage.
+test('a session saved, saved again and cleared is heard each time, before the phone has stored it', async () => {
+  const heard: (string | null)[] = []
+  const unsubscribe = subscribeSession(() => heard.push(bearerToken()))
+
+  const stored = [saveSession('test-session'), saveSession('test-session'), clearSession()]
+  const atOnce = [...heard]
+  await Promise.all(stored)
+  unsubscribe()
+
+  expect(atOnce).toEqual(['test-session', 'test-session', null])
 })
 
 // phon#117: the number the member's channel list put on the app icon goes with their session. The
@@ -163,4 +189,23 @@ describe("the app icon's number", () => {
     expect(await findSignInButton()).toBeOnTheScreen()
     expect(asked).toEqual([0])
   })
+})
+
+// The store's order, the style before the choice, cannot be seen here: React renders after both.
+test("a choice of Dark in Settings sets the app's own style, and System gives it back to the phone", async () => {
+  const setStyle = jest.spyOn(Appearance, 'setColorScheme')
+  await signIn()
+  await startApp({ initialUrl: '/settings' })
+  const control = await screen.findByTestId('appearance')
+  const choose = (selectedSegmentIndex: number) =>
+    fireEvent(control, 'change', { nativeEvent: { selectedSegmentIndex } })
+  setStyle.mockClear()
+
+  await choose(2)
+  await choose(0)
+
+  const styles = setStyle.mock.calls.flat()
+  setStyle.mockRestore()
+
+  expect(styles).toEqual(['dark', 'auto'])
 })

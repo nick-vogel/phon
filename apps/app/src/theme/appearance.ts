@@ -1,6 +1,6 @@
 import * as SecureStore from 'expo-secure-store'
-import { useSyncExternalStore } from 'react'
 import { Appearance } from 'react-native'
+import { store, useStore } from '../store.ts'
 import { colorSchemeOverride, parseAppearanceChoice } from './appearance-choices.ts'
 import type { AppearanceChoice } from './theme.ts'
 
@@ -23,19 +23,17 @@ export interface AppearanceState {
 
 const STORAGE_KEY = 'phon.appearance'
 
-let state: AppearanceState = { loaded: false, choice: 'system' }
+const state = store<AppearanceState>({ loaded: false, choice: 'system' })
 let loading = false
-const listeners = new Set<() => void>()
 
 function set(next: AppearanceState): void {
   Appearance.setColorScheme(colorSchemeOverride(next.choice))
-  state = next
-  for (const listener of listeners) listener()
+  state.set(next)
 }
 
 /** Reads the stored choice once. A missing, unknown or unreadable value is System. */
 export function loadAppearance(): void {
-  if (loading || state.loaded) return
+  if (loading || state.get().loaded) return
   loading = true
   SecureStore.getItemAsync(STORAGE_KEY)
     .then((stored) => set({ loaded: true, choice: parseAppearanceChoice(stored) }))
@@ -57,13 +55,5 @@ export async function setAppearance(choice: AppearanceChoice): Promise<void> {
 
 /** The stored choice, re-rendering when it changes. */
 export function useAppearance(): AppearanceState {
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
-    },
-    () => state,
-  )
+  return useStore(state)
 }
