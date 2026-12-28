@@ -9,11 +9,10 @@ import {
   postFrame,
   postImage,
   readHistory,
-  registerDevice,
   seedChurch,
   setAlertLevel,
 } from './support/church.ts'
-import { fakeExpoPush, tokenOf } from './support/expo-push.ts'
+import { seedWithDevices, tokenOf } from './support/expo-push.ts'
 
 const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
 const ben = { personId: 'ben', name: 'Ben Okafor' }
@@ -234,13 +233,8 @@ describe('posting an image marked urgent or as a team announcement', () => {
   const fay = { personId: 'fay', name: 'Fay Lindqvist' }
   const PEOPLE = [ana, ben, cy, dee, fay]
 
-  async function churchWithDevices() {
-    const expo = fakeExpoPush()
-    const { churchId } = await seedChurch({ people: PEOPLE, channels: [general, setup] })
-    for (const { personId } of PEOPLE) {
-      expect((await registerDevice(churchId, personId, tokenOf(personId))).status).toBe(204)
-    }
-    return { expo, churchId }
+  function churchWithDevices() {
+    return seedWithDevices({ people: PEOPLE, channels: [general, setup] })
   }
 
   /** A text message after the image, whose push says every push for the image has arrived. */

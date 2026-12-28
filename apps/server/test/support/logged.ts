@@ -1,7 +1,7 @@
 import { vi } from 'vitest'
 
 /** Runs `work` with `console.error` quiet, and answers every line it logged. */
-export async function loggedWhile(work: () => Promise<void>): Promise<string[]> {
+export async function loggedWhile(work: () => Promise<unknown>): Promise<string[]> {
   const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
   try {
     await work()

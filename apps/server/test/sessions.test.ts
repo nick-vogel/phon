@@ -16,7 +16,7 @@ import {
   seedChurch,
 } from './support/church.ts'
 import { fetchDeployed, runScheduled } from './support/deployed.ts'
-import { fakeExpoPush, tokenOf } from './support/expo-push.ts'
+import { fakeExpoPush, staffPushedTo, tokenOf } from './support/expo-push.ts'
 import {
   asSession,
   connectedOrganization,
@@ -336,20 +336,6 @@ async function seededChurch(planningCenter = fakePlanningCenter()) {
 async function registerWith(token: string, deviceToken: string): Promise<void> {
   const response = await asSession(token, '/devices', json('POST', { token: deviceToken }))
   expect(response.status).toBe(204)
-}
-
-/**
- * The devices a staff post by a person pushes to, sorted. A marker post follows it, so an answer
- * without a device means the post did not push to it.
- */
-async function staffPushedTo(
-  expo: ReturnType<typeof fakeExpoPush>,
-  churchId: string,
-  personId: string,
-): Promise<string[]> {
-  const message = await postMessage(churchId, personId, 'staff', 'Staff only')
-  const marker = await postMessage(churchId, personId, 'staff', 'Marker')
-  return (await expo.pushesFor(message.id, { after: marker.id })).map((p) => p.to).sort()
 }
 
 /** `POST /me/sign-out` with a session and a raw body, or none. */

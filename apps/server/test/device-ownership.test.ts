@@ -5,8 +5,8 @@ import { pushMessages, sendPushes } from '../src/expo-push.ts'
 import type { Identity } from '../src/identity.ts'
 import { REGISTRY_NAME } from '../src/registry-name.ts'
 import { envWithDirectory, envWithFailingClaim, registerDeviceWith } from './support/bindings.ts'
-import { postMessage, registerDevice, seedChurch } from './support/church.ts'
-import { fakeExpoPush, tokenOf } from './support/expo-push.ts'
+import { registerDevice, seedChurch } from './support/church.ts'
+import { fakeExpoPush, staffPushedTo, tokenOf } from './support/expo-push.ts'
 
 const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
 const ben = { personId: 'ben', name: 'Ben Okafor' }
@@ -33,16 +33,6 @@ async function threeChurches() {
   return { a, b, c }
 }
 
-/**
- * The devices a staff post in a church pushes to, sorted. A marker post follows it, so an answer
- * without the shared phone means the post did not push to it.
- */
-async function pushedTo(expo: ReturnType<typeof fakeExpoPush>, churchId: string) {
-  const message = await postMessage(churchId, 'ana', 'staff', 'Staff only')
-  const marker = await postMessage(churchId, 'ana', 'staff', 'Marker')
-  return (await expo.pushesFor(message.id, { after: marker.id })).map((p) => p.to).sort()
-}
-
 describe('a move that does not finish', () => {
   it("leaves the phone with church A when church B's claim fails before it lands, until B registers again", async () => {
     const expo = fakeExpoPush()
@@ -53,12 +43,12 @@ describe('a move that does not finish', () => {
     await expect(
       registerDeviceWith(envWithFailingClaim('before'), b.churchId, 'cy', shared),
     ).rejects.toThrow()
-    expect(await pushedTo(expo, a.churchId)).toEqual([tokenOf('ben-a'), shared].sort())
-    expect(await pushedTo(expo, b.churchId)).toEqual([tokenOf('ben-b')])
+    expect(await staffPushedTo(expo, a.churchId)).toEqual([tokenOf('ben-a'), shared].sort())
+    expect(await staffPushedTo(expo, b.churchId)).toEqual([tokenOf('ben-b')])
 
     expect((await registerDevice(b.churchId, 'cy', shared)).status).toBe(204)
-    expect(await pushedTo(expo, a.churchId)).toEqual([tokenOf('ben-a')])
-    expect(await pushedTo(expo, b.churchId)).toEqual([tokenOf('ben-b'), shared].sort())
+    expect(await staffPushedTo(expo, a.churchId)).toEqual([tokenOf('ben-a')])
+    expect(await staffPushedTo(expo, b.churchId)).toEqual([tokenOf('ben-b'), shared].sort())
   })
 
   it("moves the phone to church B when B's claim fails after it lands", async () => {
@@ -71,8 +61,8 @@ describe('a move that does not finish', () => {
       registerDeviceWith(envWithFailingClaim('after'), b.churchId, 'cy', shared),
     ).rejects.toThrow()
 
-    expect(await pushedTo(expo, a.churchId)).toEqual([tokenOf('ben-a')])
-    expect(await pushedTo(expo, b.churchId)).toEqual([tokenOf('ben-b'), shared].sort())
+    expect(await staffPushedTo(expo, a.churchId)).toEqual([tokenOf('ben-a')])
+    expect(await staffPushedTo(expo, b.churchId)).toEqual([tokenOf('ben-b'), shared].sort())
   })
 })
 
@@ -89,7 +79,7 @@ describe('a refused registration has no side effects', () => {
     })
     expect((await registerDeviceWith(leftMeanwhile, b.churchId, 'cy', shared)).status).toBe(404)
 
-    expect(await pushedTo(expo, a.churchId)).toEqual([tokenOf('ben-a'), shared].sort())
+    expect(await staffPushedTo(expo, a.churchId)).toEqual([tokenOf('ben-a'), shared].sort())
   })
 })
 
@@ -109,8 +99,8 @@ describe('a registration that throws leaves the phone where it was', () => {
     })
     await expect(registerDeviceWith(throwing, b.churchId, 'cy', shared)).rejects.toThrow()
 
-    expect(await pushedTo(expo, a.churchId)).toEqual([tokenOf('ben-a'), shared].sort())
-    expect(await pushedTo(expo, b.churchId)).toEqual([tokenOf('ben-b')])
+    expect(await staffPushedTo(expo, a.churchId)).toEqual([tokenOf('ben-a'), shared].sort())
+    expect(await staffPushedTo(expo, b.churchId)).toEqual([tokenOf('ben-b')])
   })
 })
 

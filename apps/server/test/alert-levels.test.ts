@@ -6,11 +6,10 @@ import {
   json,
   postMessage,
   readAlerts,
-  registerDevice,
   seedChurch,
   setAlertLevel,
 } from './support/church.ts'
-import { fakeExpoPush, tokenOf } from './support/expo-push.ts'
+import { type fakeExpoPush, seedWithDevices, tokenOf } from './support/expo-push.ts'
 
 const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
 const ben = { personId: 'ben', name: 'Ben Okafor', role: 'chat-admin' as const }
@@ -42,38 +41,22 @@ const tuesdayGroup = {
 const CHANNELS = [announcements, general, worship, worshipLeads, staff, tuesdayGroup]
 
 /** A church with one channel of each kind, everyone a member, and every device registered. */
-async function churchWithDevices() {
-  const expo = fakeExpoPush()
-  const { churchId } = await seedChurch({ people: PEOPLE, channels: CHANNELS })
-  for (const personId of EVERYONE) {
-    expect((await registerDevice(churchId, personId, tokenOf(personId))).status).toBe(204)
-  }
-  return { expo, churchId }
+function churchWithDevices() {
+  return seedWithDevices({ people: PEOPLE, channels: CHANNELS })
 }
 
 /**
- * Posts a plain message as Ana, then one in the same channel that @mentions Dee, and waits for
- * Dee's push for the second. Pushes leave a channel in message order, so once Dee's has arrived
- * every push for the plain message has too. Answers the tokens the plain message pushed to.
+ * Posts a plain message as Ana, then one in the same channel that @mentions Dee as its marker, and
+ * answers the tokens the plain message pushed to.
  */
 async function plainMessagePushes(
   churchId: string,
   expo: ReturnType<typeof fakeExpoPush>,
   channelId: string,
-  author = 'ana',
 ): Promise<string[]> {
-  const plain = await postMessage(churchId, author, channelId, 'A plain message')
-  const marker = await postMessage(churchId, author, channelId, 'Dee?', ['dee'])
-  const arrived = (id: string) => expo.pushes().some((push) => push.data.messageId === id)
-  const deadline = Date.now() + 2000
-  while (!arrived(marker.id)) {
-    if (Date.now() > deadline) throw new Error(`No push for the marker in ${channelId}`)
-    await expo.waitForPushes(expo.pushes().length + 1, Math.max(1, deadline - Date.now()))
-  }
-  return expo
-    .pushes()
-    .filter((push) => push.data.messageId === plain.id)
-    .map((push) => push.to)
+  const plain = await postMessage(churchId, 'ana', channelId, 'A plain message')
+  const marker = await postMessage(churchId, 'ana', channelId, 'Dee?', ['dee'])
+  return (await expo.pushesFor(plain.id, { after: marker.id })).map((push) => push.to)
 }
 
 describe('the default alert level of each channel kind', () => {

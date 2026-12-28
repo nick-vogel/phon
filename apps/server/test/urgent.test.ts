@@ -3,13 +3,12 @@ import {
   postFrame,
   postMessage,
   readHistory,
-  registerDevice,
   seedChurch,
   setAlertLevel,
   setQuietHours,
   setRole,
 } from './support/church.ts'
-import { fakeExpoPush, tokenOf } from './support/expo-push.ts'
+import { seedWithDevices, tokenOf } from './support/expo-push.ts'
 import { quietWindowAround, zoneAhead } from './support/time-zones.ts'
 
 const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
@@ -41,13 +40,8 @@ const CHANNELS = [general, staff, worship]
 
 const NOT_URGENT_SENDER = 'Only admins and chat admins mark a message urgent.'
 
-async function churchWithDevices() {
-  const expo = fakeExpoPush()
-  const { churchId } = await seedChurch({ people: PEOPLE, channels: CHANNELS })
-  for (const personId of EVERYONE) {
-    expect((await registerDevice(churchId, personId, tokenOf(personId))).status).toBe(204)
-  }
-  return { expo, churchId }
+function churchWithDevices() {
+  return seedWithDevices({ people: PEOPLE, channels: CHANNELS })
 }
 
 /** Posts a frame as a person and fails unless it comes back stored. */

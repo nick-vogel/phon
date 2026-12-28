@@ -5,10 +5,9 @@ import {
   postMessage,
   readChannelPeople,
   readHistory,
-  registerDevice,
   seedChurch,
 } from './support/church.ts'
-import { fakeExpoPush, tokenOf } from './support/expo-push.ts'
+import { seedWithDevices, tokenOf } from './support/expo-push.ts'
 
 const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
 const ben = { personId: 'ben', name: 'Ben Okafor' }
@@ -32,13 +31,8 @@ const staff = {
 }
 
 /** A church whose people all have a registered device. */
-async function churchWithDevices(channels = [general, worship, staff]) {
-  const expo = fakeExpoPush()
-  const { churchId } = await seedChurch({ people: PEOPLE, channels })
-  for (const { personId } of PEOPLE) {
-    expect((await registerDevice(churchId, personId, tokenOf(personId))).status).toBe(204)
-  }
-  return { expo, churchId }
+function churchWithDevices() {
+  return seedWithDevices({ people: PEOPLE, channels: [general, worship, staff] })
 }
 
 describe('an @mention', () => {

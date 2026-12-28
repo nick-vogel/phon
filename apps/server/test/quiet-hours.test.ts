@@ -4,11 +4,10 @@ import {
   asMember,
   postMessage,
   readQuietHours,
-  registerDevice,
   seedChurch,
   setQuietHours,
 } from './support/church.ts'
-import { fakeExpoPush, tokenOf } from './support/expo-push.ts'
+import { type fakeExpoPush, seedWithDevices, tokenOf } from './support/expo-push.ts'
 import { quietWindowAround, quietWindowAway, zoneAhead } from './support/time-zones.ts'
 
 const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
@@ -28,13 +27,8 @@ const staff = { channelId: 'staff', name: 'Staff', kind: 'private' as const, mem
 const CHANNELS = [announcements, general, staff]
 
 /** A church with every device registered. */
-async function churchWithDevices() {
-  const expo = fakeExpoPush()
-  const { churchId } = await seedChurch({ people: PEOPLE, channels: CHANNELS })
-  for (const personId of EVERYONE) {
-    expect((await registerDevice(churchId, personId, tokenOf(personId))).status).toBe(204)
-  }
-  return { expo, churchId }
+function churchWithDevices() {
+  return seedWithDevices({ people: PEOPLE, channels: CHANNELS })
 }
 
 /** Sets a person's quiet hours and fails unless the route answers 204. */

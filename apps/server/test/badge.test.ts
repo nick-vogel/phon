@@ -3,26 +3,22 @@ import { env } from 'cloudflare:workers'
 import { describe, expect, it, vi } from 'vitest'
 import { type Channel, channelObjectName } from '../src/channel.ts'
 import type { ChurchDirectory } from '../src/church-directory.ts'
-import type { ExpoPushMessage } from '../src/expo-push.ts'
 import {
-  asMember,
   breakSummaries,
   deleteMessage,
   enterBirthdate,
-  json,
   listChannels,
   markRead,
   postFrame,
   postMessage,
-  registerDevice,
   removeMessage,
   reportMessage,
   seedChurch,
   setAlertLevel,
   setChannelMembers,
+  setRole,
 } from './support/church.ts'
-import { EXPO_PUSH_ENDPOINT, fakeExpoPush, tokenOf } from './support/expo-push.ts'
-import { network } from './support/network.ts'
+import { fakeExpoPush, registerAll, seedWithDevices, tokenOf } from './support/expo-push.ts'
 import { ADULT_BIRTHDATE } from './support/people.ts'
 
 const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
@@ -39,17 +35,13 @@ const staff = {
 }
 
 /** A church of Ana, Ben, Cy and Dee, in `general` and `staff`, with every device registered. */
-async function church() {
-  const { churchId } = await seedChurch({ people: [ana, ben, cy, dee], channels: [general, staff] })
-  for (const personId of ['ana', 'ben', 'cy', 'dee']) {
-    expect((await registerDevice(churchId, personId, tokenOf(personId))).status).toBe(204)
-  }
-  return churchId
+function church() {
+  return seedWithDevices({ people: [ana, ben, cy, dee], channels: [general, staff] })
 }
 
 /** The badge on one person's push for a message, once the push has arrived. */
 async function badgeFor(
-  expo: { pushesTo(token: string): ExpoPushMessage[] },
+  expo: ReturnType<typeof fakeExpoPush>,
   personId: string,
   messageId: string,
 ): Promise<number | undefined> {
@@ -66,8 +58,7 @@ async function badgeFor(
 
 describe('a mention', () => {
   it("adds one to the mentioned member's badge, and every other recipient carries their own total", async () => {
-    const expo = fakeExpoPush()
-    const churchId = await church()
+    const { expo, churchId } = await church()
 
     const first = await postMessage(churchId, 'ana', 'staff', 'Cy, the budget?', ['cy'])
     expect(await badgeFor(expo, 'cy', first.id)).toBe(1)
@@ -78,8 +69,7 @@ describe('a mention', () => {
   })
 
   it('adds one even when no push goes, as with alerts off', async () => {
-    const expo = fakeExpoPush()
-    const churchId = await church()
+    const { expo, churchId } = await church()
     expect((await setAlertLevel(churchId, 'cy', 'general', 'off')).status).toBe(204)
 
     const silent = await postMessage(churchId, 'ana', 'general', 'Cy, the keys?', ['cy'])
@@ -92,8 +82,7 @@ describe('a mention', () => {
 
 describe('a read marker', () => {
   it('takes away the mentions it passes, and one that moves back takes nothing', async () => {
-    const expo = fakeExpoPush()
-    const churchId = await church()
+    const { expo, churchId } = await church()
     const first = await postMessage(churchId, 'ana', 'staff', 'Cy, one', ['cy'])
     const second = await postMessage(churchId, 'ana', 'staff', 'Cy, two', ['cy'])
     expect(await badgeFor(expo, 'cy', second.id)).toBe(2)
@@ -114,8 +103,7 @@ describe('a read marker', () => {
 
 describe('a deleted message', () => {
   it('takes its mention away, whether its author deletes it or a moderator removes it, and one already read takes nothing', async () => {
-    const expo = fakeExpoPush()
-    const churchId = await church()
+    const { expo, churchId } = await church()
     const first = await postMessage(churchId, 'ana', 'staff', 'Cy, one', ['cy'])
     const second = await postMessage(churchId, 'ana', 'staff', 'Cy, two', ['cy'])
     expect(await badgeFor(expo, 'cy', second.id)).toBe(2)
@@ -137,8 +125,7 @@ describe('a deleted message', () => {
 
 describe('a message deleted while its alert waits in the queue', () => {
   it('takes away no mention, since its alert never counted one', async () => {
-    const expo = heldExpoPush()
-    const churchId = await church()
+    const { expo, churchId } = await church()
     const earlier = await postMessage(churchId, 'ana', 'general', 'Cy, the keys?', ['cy'])
     expect(await badgeFor(expo, 'cy', earlier.id)).toBe(1)
 
@@ -157,8 +144,7 @@ describe('a message deleted while its alert waits in the queue', () => {
 
 describe('a mention whose alert waits in the queue', () => {
   it("is taken away once by the mentioned member's removal from the channel", async () => {
-    const expo = heldExpoPush()
-    const churchId = await church()
+    const { expo, churchId } = await church()
     const earlier = await postMessage(churchId, 'ana', 'general', 'Cy, the keys?', ['cy'])
     expect(await badgeFor(expo, 'cy', earlier.id)).toBe(1)
 
@@ -175,8 +161,7 @@ describe('a mention whose alert waits in the queue', () => {
   })
 
   it('is counted once when a channel list load comes before its alert', async () => {
-    const expo = heldExpoPush()
-    const churchId = await church()
+    const { expo, churchId } = await church()
     const earlier = await postMessage(churchId, 'ana', 'general', 'Cy, the keys?', ['cy'])
     expect(await badgeFor(expo, 'cy', earlier.id)).toBe(1)
 
@@ -195,8 +180,7 @@ describe('a mention whose alert waits in the queue', () => {
 
 describe("a member's removal from a channel", () => {
   it('takes away their unread mentions there', async () => {
-    const expo = fakeExpoPush()
-    const churchId = await church()
+    const { expo, churchId } = await church()
     await postMessage(churchId, 'ana', 'staff', 'Cy, the budget?', ['cy'])
     const kept = await postMessage(churchId, 'ana', 'general', 'Cy, the keys?', ['cy'])
     expect(await badgeFor(expo, 'cy', kept.id)).toBe(2)
@@ -211,8 +195,7 @@ describe("a member's removal from a channel", () => {
 
 describe('a channel list load', () => {
   it('sets the total to the sum of the mentions it lists, and with no drift changes nothing', async () => {
-    const expo = fakeExpoPush()
-    const churchId = await church()
+    const { expo, churchId } = await church()
     const first = await postMessage(churchId, 'ana', 'staff', 'Cy, the budget?', ['cy'])
     expect(await badgeFor(expo, 'cy', first.id)).toBe(1)
     // A total out of step with the channels, as a missed update would leave it. No route does this.
@@ -241,8 +224,7 @@ describe('a channel list load', () => {
 
   // phon#99: the sum is short when a channel cannot count its mentions.
   it('leaves the total as it was when one channel cannot give its summary', async () => {
-    const expo = fakeExpoPush()
-    const churchId = await church()
+    const { expo, churchId } = await church()
     await postMessage(churchId, 'ana', 'staff', 'Cy, the budget?', ['cy'])
     await breakSummaries(churchId, 'staff')
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -271,9 +253,7 @@ describe('every push', () => {
       people: [ana, ben, cy, dee, fay, gil],
       channels: [general, staff, worship],
     })
-    for (const personId of ['ana', 'ben', 'cy', 'dee', 'fay', 'gil']) {
-      expect((await registerDevice(churchId, personId, tokenOf(personId))).status).toBe(204)
-    }
+    await registerAll(churchId, ['ana', 'ben', 'cy', 'dee', 'fay', 'gil'])
 
     const mention = await postMessage(churchId, 'ben', 'staff', 'Ana, Cy: the budget?', [
       'ana',
@@ -321,8 +301,7 @@ describe('every push', () => {
 
 describe('the badge', () => {
   it('comes back with the alert targets, with no other call to the directory per push', async () => {
-    const expo = fakeExpoPush()
-    const churchId = await church()
+    const { expo, churchId } = await church()
     const holder = { churchId, channelId: 'general', personId: 'ana' }
     // The church directory as the channel sees it: only the post check and the alert targets.
     // Any other call fails, and the push never leaves.
@@ -355,43 +334,6 @@ describe('the badge', () => {
   })
 })
 
-/**
- * A fake Expo push service that, once `hold()` is called, holds every batch until `release()`, so
- * the alerts of the next messages wait in the channel's queue behind the held one.
- */
-function heldExpoPush() {
-  const received: ExpoPushMessage[] = []
-  let held = false
-  let waiting = 0
-  network.stub('POST', EXPO_PUSH_ENDPOINT, async (request) => {
-    const batch = (await request.json()) as ExpoPushMessage[]
-    waiting += 1
-    while (held) await new Promise((resolve) => setTimeout(resolve, 5))
-    waiting -= 1
-    received.push(...batch)
-    return Response.json({ data: batch.map(() => ({ status: 'ok', id: crypto.randomUUID() })) })
-  })
-  return {
-    hold() {
-      held = true
-    },
-    release() {
-      held = false
-    },
-    /** Resolves once a batch is held at Expo. */
-    async waitUntilHeld(timeoutMs = 2000) {
-      const deadline = Date.now() + timeoutMs
-      while (waiting === 0) {
-        if (Date.now() >= deadline) throw new Error(`No batch held within ${timeoutMs}ms`)
-        await new Promise((resolve) => setTimeout(resolve, 5))
-      }
-    },
-    pushesTo(token: string): ExpoPushMessage[] {
-      return received.filter((push) => push.to === token)
-    },
-  }
-}
-
 describe('losing oversight after leaving a channel', () => {
   it('leaves a lost membership queued when an oversight-only eviction of the same channel clears', async () => {
     const { churchId } = await seedChurch({ people: [ana], channels: [general] })
@@ -417,28 +359,11 @@ describe('losing oversight after leaving a channel', () => {
   })
 
   it('keeps unread mentions in other channels when a demoted admin loses oversight of a channel they already left', async () => {
-    const expo = fakeExpoPush()
-    const { churchId } = await seedChurch({
-      people: [
-        { personId: 'ana', name: 'Ana Ortiz', role: 'admin' },
-        { personId: 'boss', name: 'Boss Admin', role: 'admin' },
-        { personId: 'ben', name: 'Ben Okafor' },
-        { personId: 'cy', name: 'Cy Park' },
-        { personId: 'dee', name: 'Dee Mensah' },
-      ],
-      channels: [
-        { channelId: 'general', name: 'general', kind: 'open' },
-        {
-          channelId: 'staff',
-          name: 'Staff',
-          kind: 'private',
-          members: ['ana', 'ben', 'cy', 'dee'],
-        },
-      ],
+    const boss = { personId: 'boss', name: 'Boss Admin', role: 'admin' as const }
+    const { expo, churchId } = await seedWithDevices({
+      people: [ana, boss, ben, cy, dee],
+      channels: [general, staff],
     })
-    for (const personId of ['ana', 'boss', 'ben', 'cy', 'dee']) {
-      expect((await registerDevice(churchId, personId, tokenOf(personId))).status).toBe(204)
-    }
     expect((await setAlertLevel(churchId, 'ana', 'general', 'every-message')).status).toBe(204)
 
     await postMessage(churchId, 'ben', 'general', 'Ana, general ping', ['ana'])
@@ -451,13 +376,7 @@ describe('losing oversight after leaving a channel', () => {
     const afterRemoval = await postMessage(churchId, 'ben', 'general', 'Hello everyone 1')
     expect(await badgeFor(expo, 'ana', afterRemoval.id)).toBe(1)
 
-    const demoted = await asMember(
-      churchId,
-      'boss',
-      '/people/ana/role',
-      json('PUT', { role: 'member' }),
-    )
-    expect(demoted.status).toBe(204)
+    expect((await setRole(churchId, 'boss', 'ana', 'member')).status).toBe(204)
 
     const afterDemotion = await postMessage(churchId, 'ben', 'general', 'Hello everyone 2')
     expect(await badgeFor(expo, 'ana', afterDemotion.id)).toBe(1)

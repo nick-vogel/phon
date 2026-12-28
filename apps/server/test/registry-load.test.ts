@@ -16,7 +16,7 @@ import {
 } from './support/bindings.ts'
 import { withCaller } from './support/callers.ts'
 import { postMessage, registerDevice, seedChurch } from './support/church.ts'
-import { fakeExpoPush, tokenOf } from './support/expo-push.ts'
+import { fakeExpoPush, registerAll, tokenOf } from './support/expo-push.ts'
 import { connectSyncAccount, pcoChurchId } from './support/flows.ts'
 import { refusingMailer } from './support/mailer.ts'
 import { fakePlanningCenter, newOrganizationId } from './support/planning-center.ts'
@@ -166,9 +166,7 @@ describe('the registry load of one push batch', () => {
 
   it('is one ownedBy call for every push a report sends', async () => {
     const { churchId } = await seedChurch({ people: [ana, ben, cy, fay], channels: [general] })
-    for (const personId of ['ana', 'ben', 'cy', 'fay']) {
-      expect((await registerDevice(churchId, personId, tokenOf(personId))).status).toBe(204)
-    }
+    await registerAll(churchId, ['ana', 'ben', 'cy', 'fay'])
     const expo = fakeExpoPush()
     const message = await postMessage(churchId, 'ben', 'general', 'Something unkind')
     const { bindings, calls } = countingRegistry()

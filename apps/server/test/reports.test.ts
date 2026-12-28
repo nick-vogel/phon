@@ -16,7 +16,7 @@ import {
   setAlertLevel,
   setQuietHours,
 } from './support/church.ts'
-import { fakeExpoPush, tokenOf } from './support/expo-push.ts'
+import { type fakeExpoPush, seedWithDevices, tokenOf } from './support/expo-push.ts'
 import { quietWindowAround, zoneAhead } from './support/time-zones.ts'
 
 const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
@@ -38,12 +38,8 @@ const staff = {
 const EVERYONE = [ana, ben, cy, dee, fay, gus, hal]
 
 /** Seeds a church of everyone, with every person's device registered. */
-async function churchWithDevices(channels: Parameters<typeof seedChurch>[0]['channels']) {
-  const { churchId } = await seedChurch({ people: EVERYONE, channels })
-  for (const { personId } of EVERYONE) {
-    expect((await registerDevice(churchId, personId, tokenOf(personId))).status).toBe(204)
-  }
-  return churchId
+function churchWithDevices(channels: Parameters<typeof seedChurch>[0]['channels']) {
+  return seedWithDevices({ people: EVERYONE, channels })
 }
 
 /**
@@ -56,9 +52,8 @@ function reportPushes(expo: ReturnType<typeof fakeExpoPush>) {
 
 describe('reporting a message', () => {
   it('pushes every admin and chat admin of the church, and no one else', async () => {
-    const churchId = await churchWithDevices([general])
+    const { expo, churchId } = await churchWithDevices([general])
     const message = await postMessage(churchId, 'ben', 'general', 'Something unkind')
-    const expo = fakeExpoPush()
 
     const response = await reportMessage(churchId, 'cy', 'general', message.id)
 
@@ -89,14 +84,13 @@ describe('reporting a message', () => {
   })
 
   it('pushes a moderator inside their quiet hours, and one who turned the channel off, as urgent', async () => {
-    const churchId = await churchWithDevices([general])
+    const { expo, churchId } = await churchWithDevices([general])
     const message = await postMessage(churchId, 'ben', 'general', 'Something unkind')
     const zone = zoneAhead(0)
     const quiet = { quietHours: { ...quietWindowAround(zone), timeZone: zone } }
     expect((await setQuietHours(churchId, 'ana', quiet)).status).toBe(204)
     expect((await setQuietHours(churchId, 'fay', quiet)).status).toBe(204)
     expect((await setAlertLevel(churchId, 'gus', 'general', 'off')).status).toBe(204)
-    const expo = fakeExpoPush()
 
     expect((await reportMessage(churchId, 'cy', 'general', message.id)).status).toBe(204)
 
@@ -110,11 +104,10 @@ describe('reporting a message', () => {
   })
 
   it("pushes no device the registry now lists for another church, though this church's row of it is left", async () => {
-    const churchId = await churchWithDevices([general])
+    const { expo, churchId } = await churchWithDevices([general])
     const other = await seedChurch({ people: [ana], channels: [general] })
     expect((await registerDevice(other.churchId, 'ana', tokenOf('ana'))).status).toBe(204)
     const message = await postMessage(churchId, 'ben', 'general', 'Something unkind')
-    const expo = fakeExpoPush()
 
     expect((await reportMessage(churchId, 'cy', 'general', message.id)).status).toBe(204)
 
@@ -126,9 +119,8 @@ describe('reporting a message', () => {
   })
 
   it("pushes no one, and logs it, when the registry cannot say which devices are the church's, and still files the report", async () => {
-    const churchId = await churchWithDevices([general])
+    const { expo, churchId } = await churchWithDevices([general])
     const message = await postMessage(churchId, 'ben', 'general', 'Something unkind')
-    const expo = fakeExpoPush()
     const unreachable = envWithRegistry({
       ownedBy: async () => {
         throw new Error('Durable Object reset')
@@ -157,9 +149,8 @@ describe('reporting a message', () => {
 
 describe('who a report alerts', () => {
   it('pushes an admin or chat admin who wrote the message, and never the reporter', async () => {
-    const churchId = await churchWithDevices([general])
+    const { expo, churchId } = await churchWithDevices([general])
     const message = await postMessage(churchId, 'fay', 'general', 'A chat admin can slip too')
-    const expo = fakeExpoPush()
 
     expect((await reportMessage(churchId, 'ana', 'general', message.id)).status).toBe(204)
 
@@ -171,14 +162,13 @@ describe('who a report alerts', () => {
   })
 
   it("never pushes another church's admins of the same person IDs", async () => {
-    const churchId = await churchWithDevices([general])
+    const { expo, churchId } = await churchWithDevices([general])
     const other = await seedChurch({ people: EVERYONE, channels: [general] })
     for (const { personId } of EVERYONE) {
       const token = `ExponentPushToken[other-${personId}]`
       expect((await registerDevice(other.churchId, personId, token)).status).toBe(204)
     }
     const message = await postMessage(churchId, 'ben', 'general', 'Something unkind')
-    const expo = fakeExpoPush()
 
     expect((await reportMessage(churchId, 'cy', 'general', message.id)).status).toBe(204)
 
@@ -192,9 +182,8 @@ describe('who a report alerts', () => {
   })
 
   it('files a repeat by the same reporter as nothing, and pushes no one again', async () => {
-    const churchId = await churchWithDevices([general])
+    const { expo, churchId } = await churchWithDevices([general])
     const message = await postMessage(churchId, 'ben', 'general', 'Something unkind')
-    const expo = fakeExpoPush()
     expect((await reportMessage(churchId, 'cy', 'general', message.id)).status).toBe(204)
     const first = expo.pushes()
 
@@ -205,8 +194,7 @@ describe('who a report alerts', () => {
   })
 
   it('pushes every admin, and only the chat admins in a private channel', async () => {
-    const churchId = await churchWithDevices([staff])
-    const expo = fakeExpoPush()
+    const { expo, churchId } = await churchWithDevices([staff])
     const message = await postMessage(churchId, 'ben', 'staff', 'Staff only, and unkind')
     // Its own alert, to Cy, Dee and Fay, the members but the author.
     await expo.waitForPushes(3)
@@ -227,12 +215,11 @@ describe('who a report alerts', () => {
 
 describe('a report the server refuses', () => {
   it('answers 404 for an unknown, deleted or removed message, and pushes no one', async () => {
-    const churchId = await churchWithDevices([general])
+    const { expo, churchId } = await churchWithDevices([general])
     const deleted = await postMessage(churchId, 'ben', 'general', 'Deleted by Ben')
     const removed = await postMessage(churchId, 'ben', 'general', 'Removed by Fay')
     expect((await deleteMessage(churchId, 'ben', 'general', deleted.id)).status).toBe(204)
     expect((await removeMessage(churchId, 'fay', 'general', removed.id)).status).toBe(204)
-    const expo = fakeExpoPush()
 
     expect((await reportMessage(churchId, 'cy', 'general', 'no-such-message')).status).toBe(404)
     expect((await reportMessage(churchId, 'cy', 'general', deleted.id)).status).toBe(404)
@@ -243,8 +230,7 @@ describe('a report the server refuses', () => {
   })
 
   it('answers 404 to a person outside a private channel, and pushes no one', async () => {
-    const churchId = await churchWithDevices([staff])
-    const expo = fakeExpoPush()
+    const { expo, churchId } = await churchWithDevices([staff])
     const message = await postMessage(churchId, 'ben', 'staff', 'Staff only')
     await expo.waitForPushes(3)
 
@@ -255,10 +241,9 @@ describe('a report the server refuses', () => {
   })
 
   it("answers 404 for another church's message of the same IDs", async () => {
-    const churchId = await churchWithDevices([general])
+    const { expo, churchId } = await churchWithDevices([general])
     const other = await seedChurch({ people: EVERYONE, channels: [general] })
     const message = await postMessage(churchId, 'ben', 'general', 'Church A')
-    const expo = fakeExpoPush()
 
     expect((await reportMessage(other.churchId, 'cy', 'general', message.id)).status).toBe(404)
 
@@ -266,7 +251,7 @@ describe('a report the server refuses', () => {
   })
 
   it('answers 401 without an identity, and 405 for a method other than POST', async () => {
-    const churchId = await churchWithDevices([general])
+    const { churchId } = await churchWithDevices([general])
     const message = await postMessage(churchId, 'ben', 'general', 'Still here')
     const path = `/channels/general/messages/${message.id}/reports`
 
@@ -280,10 +265,9 @@ describe('a report the server refuses', () => {
 
 describe('the open reports list', () => {
   it('lists open reports newest first, with names and the message', async () => {
-    const churchId = await churchWithDevices([general])
+    const { churchId } = await seedChurch({ people: EVERYONE, channels: [general] })
     const first = await postMessage(churchId, 'ben', 'general', 'First unkind thing')
     const second = await postMessage(churchId, 'dee', 'general', 'Second unkind thing')
-    fakeExpoPush()
     expect((await reportMessage(churchId, 'cy', 'general', first.id)).status).toBe(204)
     expect((await reportMessage(churchId, 'ben', 'general', second.id)).status).toBe(204)
 
@@ -315,9 +299,8 @@ describe('the open reports list', () => {
   })
 
   it('shows an admin a message removed since, marked, and a chat admin none', async () => {
-    const churchId = await churchWithDevices([general])
+    const { churchId } = await seedChurch({ people: EVERYONE, channels: [general] })
     const message = await postMessage(churchId, 'ben', 'general', 'Something unkind')
-    fakeExpoPush()
     expect((await reportMessage(churchId, 'cy', 'general', message.id)).status).toBe(204)
 
     expect((await removeMessage(churchId, 'fay', 'general', message.id)).status).toBe(204)
@@ -331,10 +314,8 @@ describe('the open reports list', () => {
   })
 
   it('records an admin reading a report from a private channel they are not in', async () => {
-    const churchId = await churchWithDevices([staff, general])
-    const expo = fakeExpoPush()
+    const { churchId } = await seedChurch({ people: EVERYONE, channels: [staff, general] })
     const staffOnly = await postMessage(churchId, 'ben', 'staff', 'Staff only, and unkind')
-    await expo.waitForPushes(3)
     const open = await postMessage(churchId, 'ben', 'general', 'Open, and unkind')
     expect((await reportMessage(churchId, 'cy', 'staff', staffOnly.id)).status).toBe(204)
     expect((await reportMessage(churchId, 'cy', 'general', open.id)).status).toBe(204)
@@ -363,10 +344,8 @@ describe('the open reports list', () => {
   })
 
   it('records nothing for a chat admin in the private channel, or a list with none from it', async () => {
-    const churchId = await churchWithDevices([staff, general])
-    const expo = fakeExpoPush()
+    const { churchId } = await seedChurch({ people: EVERYONE, channels: [staff, general] })
     const staffOnly = await postMessage(churchId, 'ben', 'staff', 'Staff only, and unkind')
-    await expo.waitForPushes(3)
     const open = await postMessage(churchId, 'ben', 'general', 'Open, and unkind')
     expect((await reportMessage(churchId, 'cy', 'general', open.id)).status).toBe(204)
 
@@ -379,7 +358,7 @@ describe('the open reports list', () => {
   })
 
   it('answers 403 to a member', async () => {
-    const churchId = await churchWithDevices([general])
+    const { churchId } = await seedChurch({ people: EVERYONE, channels: [general] })
 
     expect((await asMember(churchId, 'cy', '/reports')).status).toBe(403)
   })
@@ -397,9 +376,8 @@ describe('who reported a message', () => {
   ])(
     'is kept from %s who wrote it, and shown to every other moderator',
     async (_label, authorId) => {
-      const churchId = await churchWithDevices([general])
+      const { churchId } = await seedChurch({ people: EVERYONE, channels: [general] })
       const message = await postMessage(churchId, authorId, 'general', 'Something unkind')
-      fakeExpoPush()
       expect((await reportMessage(churchId, 'cy', 'general', message.id)).status).toBe(204)
 
       const answer = await asMember(churchId, authorId, '/reports')
@@ -418,10 +396,9 @@ describe('who reported a message', () => {
   )
 
   it('is kept from an admin who wrote it once the report is closed, on that report alone', async () => {
-    const churchId = await churchWithDevices([general])
+    const { churchId } = await seedChurch({ people: EVERYONE, channels: [general] })
     const halsMessage = await postMessage(churchId, 'hal', 'general', 'Something unkind')
     const bensMessage = await postMessage(churchId, 'ben', 'general', 'Something else')
-    fakeExpoPush()
     for (const { id } of [halsMessage, bensMessage]) {
       expect((await reportMessage(churchId, 'cy', 'general', id)).status).toBe(204)
     }
@@ -444,9 +421,8 @@ describe('closing a report about your own message', () => {
     ['a chat admin', 'fay'],
     ['an admin', 'hal'],
   ])('is refused to %s, and the report stays open for everyone', async (_label, authorId) => {
-    const churchId = await churchWithDevices([general])
+    const { churchId } = await seedChurch({ people: EVERYONE, channels: [general] })
     const message = await postMessage(churchId, authorId, 'general', 'Something unkind')
-    fakeExpoPush()
     expect((await reportMessage(churchId, 'cy', 'general', message.id)).status).toBe(204)
     const [report] = (await readReports(churchId, authorId)).reports
 
@@ -464,10 +440,9 @@ describe('closing a report about your own message', () => {
 
 describe('the closed reports list', () => {
   it('lets an admin read each closed report and who closed it, newest closed first', async () => {
-    const churchId = await churchWithDevices([general])
+    const { churchId } = await seedChurch({ people: EVERYONE, channels: [general] })
     const first = await postMessage(churchId, 'ben', 'general', 'First unkind thing')
     const second = await postMessage(churchId, 'dee', 'general', 'Second unkind thing')
-    fakeExpoPush()
     expect((await reportMessage(churchId, 'cy', 'general', first.id)).status).toBe(204)
     expect((await reportMessage(churchId, 'cy', 'general', second.id)).status).toBe(204)
     const [newest, oldest] = (await readReports(churchId, 'ana')).reports
@@ -506,10 +481,8 @@ describe('the closed reports list', () => {
   })
 
   it("shows an admin a private channel's message removed since, marked, and records the look", async () => {
-    const churchId = await churchWithDevices([staff, general])
-    const expo = fakeExpoPush()
+    const { churchId } = await seedChurch({ people: EVERYONE, channels: [staff, general] })
     const message = await postMessage(churchId, 'ben', 'staff', 'Staff only, and unkind')
-    await expo.waitForPushes(3)
     expect((await reportMessage(churchId, 'cy', 'staff', message.id)).status).toBe(204)
     const [report] = (await readReports(churchId, 'fay')).reports
     expect((await removeMessage(churchId, 'fay', 'staff', message.id)).status).toBe(204)
@@ -529,9 +502,8 @@ describe('the closed reports list', () => {
   })
 
   it('answers 403 to a chat admin and a member, and lists no open report', async () => {
-    const churchId = await churchWithDevices([general])
+    const { churchId } = await seedChurch({ people: EVERYONE, channels: [general] })
     const message = await postMessage(churchId, 'ben', 'general', 'Something unkind')
-    fakeExpoPush()
     expect((await reportMessage(churchId, 'cy', 'general', message.id)).status).toBe(204)
 
     expect((await closedReports(churchId, 'fay')).status).toBe(403)
@@ -542,10 +514,9 @@ describe('the closed reports list', () => {
 
 describe('closing a report', () => {
   it('takes it off the list for every moderator', async () => {
-    const churchId = await churchWithDevices([general])
+    const { churchId } = await seedChurch({ people: EVERYONE, channels: [general] })
     const first = await postMessage(churchId, 'ben', 'general', 'First unkind thing')
     const second = await postMessage(churchId, 'dee', 'general', 'Second unkind thing')
-    fakeExpoPush()
     expect((await reportMessage(churchId, 'cy', 'general', first.id)).status).toBe(204)
     expect((await reportMessage(churchId, 'cy', 'general', second.id)).status).toBe(204)
     const [newest, oldest] = (await readReports(churchId, 'ana')).reports
@@ -558,9 +529,8 @@ describe('closing a report', () => {
   })
 
   it('lets the reporter report the message again once their report is closed', async () => {
-    const churchId = await churchWithDevices([general])
+    const { expo, churchId } = await churchWithDevices([general])
     const message = await postMessage(churchId, 'ben', 'general', 'Something unkind')
-    const expo = fakeExpoPush()
     expect((await reportMessage(churchId, 'cy', 'general', message.id)).status).toBe(204)
     const [report] = (await readReports(churchId, 'ana')).reports
     expect((await closeReport(churchId, 'ana', report?.reportId ?? '')).status).toBe(204)
@@ -572,10 +542,8 @@ describe('closing a report', () => {
   })
 
   it('answers 403 to a member, 404 for an unknown report or one a chat admin cannot see', async () => {
-    const churchId = await churchWithDevices([staff])
-    const expo = fakeExpoPush()
+    const { churchId } = await seedChurch({ people: EVERYONE, channels: [staff] })
     const message = await postMessage(churchId, 'ben', 'staff', 'Staff only')
-    await expo.waitForPushes(3)
     expect((await reportMessage(churchId, 'cy', 'staff', message.id)).status).toBe(204)
     const [report] = (await readReports(churchId, 'ana')).reports
     const reportId = report?.reportId ?? ''

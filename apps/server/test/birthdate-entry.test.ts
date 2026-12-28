@@ -21,7 +21,7 @@ import {
   setRole,
 } from './support/church.ts'
 import { runScheduled } from './support/deployed.ts'
-import { EXPO_PUSH_ENDPOINT, fakeExpoPush, tokenOf } from './support/expo-push.ts'
+import { EXPO_PUSH_ENDPOINT, fakeExpoPush, registerAll, tokenOf } from './support/expo-push.ts'
 import { connectedOrganization, signIn } from './support/flows.ts'
 import { network } from './support/network.ts'
 import { birthdateFor, fakePeople } from './support/people.ts'
@@ -85,9 +85,7 @@ async function syncedChurch(
     channels: [],
   })
   await runScheduled()
-  for (const personId of personIds) {
-    expect((await registerDevice(churchId, personId, tokenOf(personId))).status).toBe(204)
-  }
+  await registerAll(churchId, personIds)
   return { planningCenter, services, people, organizationId, churchId }
 }
 
