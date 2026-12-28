@@ -4,7 +4,7 @@
 **Reviewed at:** HEAD `d5dfaedc780c5c74c47948cd491babb8c0672664` (phon#156 Private check: a path that holds a term is not printed), with no uncommitted changes and no untracked files. 2 files, +28 / −6
 **Reviewed against:** the task brief `brief-mask.md` (its three criteria are quoted under "The brief" below), epic phon#156, `AGENTS.md` and `.claude/rules/`
 **Date:** 2026-12-28
-**Reviewer:** Claude Opus 5.6 (high), 1 code-review agent + verify pass ()
+**Reviewer:** Claude Opus 5.6 (high), 1 code-review agent + verify pass
 
 This doc is number 5 because the unmerged branch `phon-156-sign-out` already holds numbers 1 to 4 in this folder.
 
