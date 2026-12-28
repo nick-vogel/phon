@@ -10,7 +10,8 @@ import { Button } from '../src/ui/button'
 import { headerlessPadding, type VerticalInsets } from '../src/ui/screen-padding'
 import { useAnnounced } from '../src/use-announced'
 
-type Outcome = SignInOutcome | ConnectOutcome
+/** How a flow ended. A connect that failed has a line of its own, so it is told from a sign-in. */
+type Outcome = SignInOutcome | ConnectOutcome | 'connect-failed'
 
 /** What the screen says after a sign-in or a connect that did not finish. */
 const OUTCOME_TEXT: Record<Exclude<Outcome, 'signed-in'>, string> = {
@@ -21,6 +22,7 @@ const OUTCOME_TEXT: Record<Exclude<Outcome, 'signed-in'>, string> = {
   'not-eligible': 'Phon cannot add you as an admin of this church.',
   cancelled: 'Sign-in was cancelled.',
   failed: 'Could not sign in. Please try again.',
+  'connect-failed': 'Could not connect your church. Please try again.',
 }
 
 /** What the screen says when the sync account screen returns after a connect that finished. */
@@ -65,7 +67,11 @@ export default function SignIn() {
     setBusy(false)
   }
   const start = () => run(signIn)
-  const connect = () => run(connectChurch)
+  const connect = () =>
+    run(async () => {
+      const result = await connectChurch().catch(() => 'failed' as const)
+      return result === 'failed' ? 'connect-failed' : result
+    })
   const navigateClearingSyncLine = (href: Href) => {
     // The line only hides an earlier outcome, which would show again without it.
     if (syncConnected) setOutcome(null)

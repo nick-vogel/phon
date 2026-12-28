@@ -588,7 +588,8 @@ export type ConnectRequest = SignInRequest
 
 /**
  * Why connecting the sync account was refused: the account is not a Planning Center organization
- * administrator, or the connect itself failed and can be tried again.
+ * administrator, or the connect itself failed, a check of that which Planning Center did not
+ * answer included, and can be tried again.
  */
 export interface ConnectRefusal {
   problem: 'not-administrator' | 'connect-failed'
@@ -677,8 +678,8 @@ export interface EmailSignInRefusal {
 /**
  * Why connecting a church (`POST /auth/connect`, which adds the person as an admin) was refused:
  * the person is not a Planning Center organization administrator (`not-administrator`), the age
- * rule keeps them out of Phon (`not-eligible`), or the sign-in itself failed and can be tried
- * again.
+ * rule keeps them out of Phon (`not-eligible`), or the sign-in itself failed, a check of the first
+ * that Planning Center did not answer included, and can be tried again.
  */
 export interface ChurchConnectRefusal {
   problem: 'not-administrator' | 'not-eligible' | 'sign-in-failed'
