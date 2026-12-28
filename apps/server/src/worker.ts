@@ -784,8 +784,8 @@ function birthdateChanged(): Response {
 }
 
 /**
- * The birthdate an approval or a decline names, the one the admin saw. Undefined for no body at all, as an older
- * app sends, and null for a body that names none.
+ * The birthdate an approval or a decline names, the one the admin saw. Undefined for no body at all,
+ * as an older app sends, and null for a body that names none.
  */
 async function birthdateSeen(request: Request): Promise<string | undefined | null> {
   const text = await request.text()
