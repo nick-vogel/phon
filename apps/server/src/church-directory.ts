@@ -479,9 +479,8 @@ export class ChurchDirectory extends DurableObject<Env> {
     if (!mayAssignRoles(caller.role)) return 'forbidden'
     const target = this.currentPerson({ churchId: identity.churchId, personId })
     if (target === null) return 'not-found'
-    if (target.role === 'admin' && role !== 'admin' && this.adminCount(identity.churchId) <= 1) {
-      return 'conflict'
-    }
+    const demotesAdmin = target.role === 'admin' && role !== 'admin'
+    if (demotesAdmin && this.adminIds(identity.churchId).length <= 1) return 'conflict'
     if (role !== 'member' && role !== target.role && target.minor) return 'invalid'
     const sql = this.ctx.storage.sql
     this.ctx.storage.transactionSync(() => {
@@ -580,10 +579,9 @@ export class ChurchDirectory extends DurableObject<Env> {
   }
 
   /**
-   * Creates a channel, as a chat admin (open) or an admin (open or private); an open one only by
-   * someone who serves, so its creator can open it. Its ID is minted here, never taken from the
-   * request. A private channel names at least three current people of the church, so it is never
-   * a direct message; an open channel names none.
+   * Creates a channel, as a chat admin (open) or an admin (open or private). Its ID is minted here,
+   * never taken from the request. A private channel names at least three current people of the
+   * church, so it is never a direct message; an open channel names none.
    */
   createChannel(identity: Identity, channel: NewChannel): ChannelSummary | Refusal {
     const caller = this.currentPerson(identity)
@@ -902,19 +900,13 @@ export class ChurchDirectory extends DurableObject<Env> {
     channelId: string,
     message: { authorId: string; mentions: string[]; teamAnnouncement?: boolean; urgent?: boolean },
   ): PushContext & { pushes: PushTarget[] } {
-    const kind = this.kindOf(churchId, channelId)
-    const channelName =
-      this.ctx.storage.sql
-        .exec<{ name: string }>(
-          'SELECT name FROM channels WHERE church_id = ? AND channel_id = ?',
-          churchId,
-          channelId,
-        )
-        .toArray()[0]?.name ?? channelId
+    const channel = this.channelOf(churchId, channelId)
+    const channelName = channel?.name ?? channelId
     const authorName =
       this.currentPerson({ churchId, personId: message.authorId })?.name ?? message.authorId
-    if (kind === null) return { channelName, authorName, pushes: [] }
+    if (channel === null) return { channelName, authorName, pushes: [] }
 
+    const { kind } = channel
     const mentioned = new Set(message.mentions)
     const members = this.channelMemberPeople(churchId, channelId, kind)
     // One clock reading per message, so every recipient is judged at the same moment.
@@ -1013,8 +1005,7 @@ export class ChurchDirectory extends DurableObject<Env> {
   ): ChannelOpener[] {
     const kind = this.kindOf(churchId, channelId)
     if (kind === null) return []
-    const memberCount = this.memberCountOf(churchId, channelId)
-    const peopleCount = this.peopleCountOf(churchId, channelId)
+    const counts = this.countsOf(churchId, channelId)
     return [...new Set(personIds)].flatMap((personId) => {
       const identity = { churchId, personId }
       const person = this.currentPerson(identity)
@@ -1023,8 +1014,7 @@ export class ChurchDirectory extends DurableObject<Env> {
         isMember: this.isMember(identity, channelId),
         serves: person.serves,
         minor: person.minor,
-        memberCount,
-        peopleCount,
+        ...counts,
       }
       if (!mayOpen(person.role, kind, standing)) return []
       const endedSessions = sessions
@@ -2905,8 +2895,7 @@ export class ChurchDirectory extends DurableObject<Env> {
     level: AlertLevel | null
     quietHours: QuietHours | null
   }> {
-    const memberCount = this.memberCountOf(churchId, channelId)
-    const peopleCount = this.peopleCountOf(churchId, channelId)
+    const counts = this.countsOf(churchId, channelId)
     return this.ctx.storage.sql
       .exec<{
         person_id: string
@@ -2941,8 +2930,7 @@ export class ChurchDirectory extends DurableObject<Env> {
           isMember: row.is_member === 1,
           serves: countsAsServing(toRole(row.role), row.serves === 1),
           minor: isMinor(row.birthdate),
-          memberCount,
-          peopleCount,
+          ...counts,
         }),
       )
       .map((row) => ({
@@ -3031,20 +3019,7 @@ export class ChurchDirectory extends DurableObject<Env> {
   }
 
   private kindOf(churchId: string, channelId: string): ChannelKind | null {
-    if (!this.tablesExist()) return null
-    const row = this.ctx.storage.sql
-      .exec<{ kind: string }>(
-        'SELECT kind FROM channels WHERE church_id = ? AND channel_id = ?',
-        churchId,
-        channelId,
-      )
-      .toArray()[0]
-    return row === undefined ? null : (row.kind as ChannelKind)
-  }
-
-  /** How many current admins the church has. */
-  private adminCount(churchId: string): number {
-    return this.adminIds(churchId).length
+    return this.channelOf(churchId, channelId)?.kind ?? null
   }
 
   /** The church's current admins, by person ID. */
@@ -3093,16 +3068,7 @@ export class ChurchDirectory extends DurableObject<Env> {
    * device route asks this before it takes a push token from another church.
    */
   knows(identity: Identity): boolean {
-    return (
-      this.tablesExist() &&
-      this.ctx.storage.sql
-        .exec(
-          'SELECT 1 FROM people WHERE church_id = ? AND person_id = ? AND left_at IS NULL',
-          identity.churchId,
-          identity.personId,
-        )
-        .toArray().length > 0
-    )
+    return this.currentPerson(identity) !== null
   }
 
   /**
@@ -3118,38 +3084,25 @@ export class ChurchDirectory extends DurableObject<Env> {
       isMember: this.isMember(identity, channelId),
       serves: person.serves,
       minor: person.minor,
-      memberCount: this.memberCountOf(identity.churchId, channelId),
-      peopleCount: this.peopleCountOf(identity.churchId, channelId),
+      ...this.countsOf(identity.churchId, channelId),
     }
   }
 
-  /** How many current adults are members of a channel (`MEMBER_COUNT`). */
-  private memberCountOf(churchId: string, channelId: string): number {
-    return (
-      this.ctx.storage.sql
-        .exec<{ member_count: number }>(
-          `SELECT ${MEMBER_COUNT} AS member_count FROM channels c
-           WHERE c.church_id = ? AND c.channel_id = ?`,
-          adultCutoff(),
-          churchId,
-          channelId,
-        )
-        .toArray()[0]?.member_count ?? 0
-    )
-  }
-
-  /** How many current people, minors included, are members of a channel (`PEOPLE_COUNT`). */
-  private peopleCountOf(churchId: string, channelId: string): number {
-    return (
-      this.ctx.storage.sql
-        .exec<{ people_count: number }>(
-          `SELECT ${PEOPLE_COUNT} AS people_count FROM channels c
-           WHERE c.church_id = ? AND c.channel_id = ?`,
-          churchId,
-          channelId,
-        )
-        .toArray()[0]?.people_count ?? 0
-    )
+  /** How many current adults (`MEMBER_COUNT`) and people (`PEOPLE_COUNT`) are members of a channel. */
+  private countsOf(
+    churchId: string,
+    channelId: string,
+  ): Pick<Standing, 'memberCount' | 'peopleCount'> {
+    const row = this.ctx.storage.sql
+      .exec<{ member_count: number; people_count: number }>(
+        `SELECT ${MEMBER_COUNT} AS member_count, ${PEOPLE_COUNT} AS people_count FROM channels c
+         WHERE c.church_id = ? AND c.channel_id = ?`,
+        adultCutoff(),
+        churchId,
+        channelId,
+      )
+      .toArray()[0]
+    return { memberCount: row?.member_count ?? 0, peopleCount: row?.people_count ?? 0 }
   }
 
   /**
@@ -3342,8 +3295,7 @@ export class ChurchDirectory extends DurableObject<Env> {
 
   /** Every current admin and chat admin who may open a channel, by the full grant rule. */
   private moderatorsOf(churchId: string, channelId: string, kind: ChannelKind): string[] {
-    const memberCount = this.memberCountOf(churchId, channelId)
-    const peopleCount = this.peopleCountOf(churchId, channelId)
+    const counts = this.countsOf(churchId, channelId)
     return this.ctx.storage.sql
       .exec<{
         person_id: string
@@ -3368,8 +3320,7 @@ export class ChurchDirectory extends DurableObject<Env> {
           isMember: row.is_member === 1,
           serves: countsAsServing(role, row.serves === 1),
           minor: isMinor(row.birthdate),
-          memberCount,
-          peopleCount,
+          ...counts,
         }
         return mayModerate(role) && mayOpen(role, kind, standing)
       })
@@ -3483,7 +3434,7 @@ export class ChurchDirectory extends DurableObject<Env> {
         group_type_id TEXT NOT NULL,
         PRIMARY KEY (church_id, channel_id)
       );
-      -- One row per time an admin opened a private channel they are not a member of.
+      -- One row per look by oversight at a private channel, and per admin added to one as a member.
       CREATE TABLE IF NOT EXISTS oversight_views (
         church_id TEXT NOT NULL,
         view_id TEXT NOT NULL,
@@ -3749,27 +3700,11 @@ function mayOpenAsMember(kind: string, standing: Standing): boolean {
 }
 
 /**
- * The kinds a person may create: the kinds their role allows, less an open channel when the member
- * rule would not let them open it, so no one makes a channel they cannot see as a member. A minor
- * creates none: they can open neither an open nor a private channel (phon#17).
+ * The kinds a person may create: the kinds their role allows. A minor creates none: they can open
+ * neither an open nor a private channel (phon#17).
  */
-function creatableFor(person: {
-  role: Role
-  serves: boolean
-  minor: boolean
-}): CreatableChannelKind[] {
-  if (person.minor) return []
-  return creatableKinds(person.role).filter(
-    (kind) =>
-      kind !== 'open' ||
-      mayOpenAsMember(kind, {
-        isMember: false,
-        serves: person.serves,
-        minor: person.minor,
-        memberCount: 0,
-        peopleCount: 0,
-      }),
-  )
+function creatableFor(person: { role: Role; minor: boolean }): CreatableChannelKind[] {
+  return person.minor ? [] : creatableKinds(person.role)
 }
 
 /**
@@ -3805,7 +3740,6 @@ const KNOWN_KINDS: ReadonlySet<string> = new Set<ChannelKind>([
   'team-leads',
 ])
 
-/** The most people one message may @mention. */
 const MINUTE_MS = 60 * 1000
 const HOUR_MS = 60 * MINUTE_MS
 const DAY_MS = 24 * HOUR_MS
@@ -3847,6 +3781,7 @@ const EMAIL_LOOKUP_PERIOD_MS = 20 * 1000
  */
 const EMAIL_CODE_MISSES_PER_HOUR = 100
 
+/** The most people one message may @mention. */
 const MAX_MENTIONS = 50
 
 /**
