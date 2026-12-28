@@ -1,6 +1,6 @@
 import { ReadableStream, type ReadableStreamDefaultController } from 'node:stream/web'
 import { TextEncoder } from 'node:util'
-import type { ChannelList, Member, Report } from '@phon/api-types'
+import type { Report } from '@phon/api-types'
 import { fireEvent, screen, testRouter } from 'expo-router/testing-library'
 import { act } from 'react'
 import {
@@ -22,6 +22,7 @@ import {
   planningCenterAnswers,
   serverRequests,
 } from './fakes'
+import { CHANNELS, MEMBER } from './signed-in'
 import { startApp } from './start-app'
 import { findSignInButton } from './steps'
 
@@ -32,20 +33,6 @@ import { findSignInButton } from './steps'
 // frame with nothing in it stands for it, and its preset mocks `AccessibilityInfo`, so VoiceOver and
 // TalkBack are for that walk too.
 
-const MEMBER: Member = {
-  personId: 'person-1',
-  name: 'Ada Example',
-  role: 'member',
-  canCreate: [],
-  canAssignRoles: false,
-  canReadOversight: false,
-  canMarkUrgent: false,
-  canManageBirthdates: false,
-  canModerate: false,
-}
-const CHANNELS: ChannelList = {
-  channels: [{ id: 'channel-1', name: 'Welcome', kind: 'open', canPost: true }],
-}
 const NOTICE_PATH = '/me/oversight-notice'
 const LIST_FAILED = 'Channels could not be loaded. Pull down to try again.'
 const failure = { status: 500, body: { error: 'transient' } }

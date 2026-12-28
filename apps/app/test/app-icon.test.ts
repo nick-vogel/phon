@@ -72,7 +72,7 @@ describe('the app icon', () => {
     )
     // A hex colour or a colour function anywhere, as the colour check finds one; `phon#251` is not.
     assert.doesNotMatch(svg, /(?<![\w#])#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?![0-9a-z_])/i)
-    assert.doesNotMatch(svg, /\b(?:rgba?|hsla?)\(|style=/)
+    assert.doesNotMatch(svg, /\b(?:rgba?|hsla?|hwb)\(|style=/)
   })
 })
 

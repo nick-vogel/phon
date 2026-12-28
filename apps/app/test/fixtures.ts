@@ -16,7 +16,7 @@ export function member(overrides: Partial<Member> = {}): Member {
   }
 }
 
-/** A text message from someone else; each test sets what it reads. */
+/** A text message from someone else. `report-rows.test.ts` reads this body. */
 export function message(overrides: Partial<Message> = {}): Message {
   return {
     id: 'message-1',
