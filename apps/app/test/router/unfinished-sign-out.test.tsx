@@ -26,16 +26,20 @@ const sentSignOuts = () =>
 /**
  * Starts the app's session and sign-out modules afresh, as a new launch does. The modules take the
  * secure store's functions as they load, so `failing` names the ones that fail in this launch alone,
- * and `failingRead` the key whose first read does.
+ * `failingRead` the key whose first read does, and `cutOffDelete` starts deletes that never end.
  */
 async function launch({
   failing = [],
   failingRead,
+  cutOffDelete = false,
 }: {
   failing?: ('setItemAsync' | 'deleteItemAsync')[]
   failingRead?: string
+  cutOffDelete?: boolean
 } = {}) {
-  let app!: typeof import('../../src/sign-out') & typeof import('../../src/api/session')
+  let app!: typeof import('../../src/sign-out') &
+    typeof import('../../src/api/session') &
+    Pick<typeof import('../../src/api/client'), 'getChannels'>
   jest.isolateModules(() => {
     const secureStore = require('expo-secure-store')
     const working = { ...secureStore }
@@ -44,12 +48,14 @@ async function launch({
         throw new Error('keychain locked')
       }
     }
+    if (cutOffDelete) secureStore.deleteItemAsync = () => new Promise(() => {})
     let reads = 0
     secureStore.getItemAsync = async (key: string) => {
       if (key === failingRead && reads++ === 0) throw new Error('keychain locked')
       return working.getItemAsync(key)
     }
-    app = { ...require('../../src/sign-out'), ...require('../../src/api/session') }
+    const { getChannels } = require('../../src/api/client')
+    app = { ...require('../../src/sign-out'), ...require('../../src/api/session'), getChannels }
     Object.assign(secureStore, working)
   })
   await app.loadSession()
@@ -209,6 +215,19 @@ test('an app stopped in the middle of a sign-out starts signed out', async () =>
   await app.saveSession('leaving-session')
   void app.signOutOnThisPhone()
   await act(async () => {})
+
+  expect((await launch()).bearerToken()).toBeNull()
+})
+
+test('a session refused while its sign-out runs does not come back when the phone never deleted it', async () => {
+  const request = holdServer('POST', '/me/sign-out')
+  answerServer('GET', '/channels', { status: 401 })
+  const app = await launch({ cutOffDelete: true })
+  await app.saveSession('church-1.left')
+  void app.signOutOnThisPhone()
+  await act(async () => {})
+  await expect(app.getChannels()).rejects.toThrow()
+  await request.answer(0, { status: 204 })
 
   expect((await launch()).bearerToken()).toBeNull()
 })

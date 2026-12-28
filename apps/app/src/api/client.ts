@@ -498,7 +498,8 @@ export async function signOut(readDeviceToken: () => Promise<string | null>): Pr
   const over = await endSession(token, readDeviceToken)
   try {
     await clearSession(token)
-    if (over) await signOutsToFinish.remove(token)
+    // A refusal of another request may have cleared it first, and failed to delete it.
+    if (over && (await forgetStoredSession(token))) await signOutsToFinish.remove(token)
   } catch {
     // The phone is signed out in memory, and the list keeps the session from coming back.
   }
