@@ -32,8 +32,16 @@ import { SESSION_STORAGE_KEY } from '../../src/api/session'
 
 const mockSecureStore = new Map<string, string>()
 
+const mockSecureStoreReads: string[] = []
+
+/** The key of every read of the fake device's secure store since the last reset, in order. */
+export const secureStoreReads: readonly string[] = mockSecureStoreReads
+
 jest.mock('expo-secure-store', () => ({
-  getItemAsync: async (key: string) => mockSecureStore.get(key) ?? null,
+  getItemAsync: async (key: string) => {
+    mockSecureStoreReads.push(key)
+    return mockSecureStore.get(key) ?? null
+  },
   setItemAsync: async (key: string, value: string) => {
     mockSecureStore.set(key, value)
   },
@@ -224,6 +232,7 @@ jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons?: Alert
 /** Resets all router test fakes between tests so multiple flows can share a Jest suite. */
 export function resetFakes(): void {
   mockSecureStore.clear()
+  mockSecureStoreReads.length = 0
   serverAnswers.clear()
   serverRequests.length = 0
   urlListeners.clear()
