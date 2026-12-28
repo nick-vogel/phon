@@ -3,6 +3,7 @@ import { readFlag } from './flags.ts'
 import { badRequest, methodNotAllowed, notFound } from './http.ts'
 import type { Identity } from './identity.ts'
 import { MAX_IMAGE_BYTES } from './images.ts'
+import { sha256 } from './session.ts'
 
 /**
  * GIF search, proxied through KLIPY (phon#15) so the KLIPY key never leaves the Worker.
@@ -82,12 +83,8 @@ export async function answerGifs(
  * The stable, anonymous ID KLIPY asks for: the hex SHA-256 of `<churchId>:<personId>`, so KLIPY
  * gets no name, no email and no Planning Center ID.
  */
-async function customerId(identity: Identity): Promise<string> {
-  const digest = await crypto.subtle.digest(
-    'SHA-256',
-    new TextEncoder().encode(`${identity.churchId}:${identity.personId}`),
-  )
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+function customerId(identity: Identity): Promise<string> {
+  return sha256(`${identity.churchId}:${identity.personId}`)
 }
 
 /** Phon's answer from KLIPY's, or null when KLIPY's is not the documented shape. */

@@ -94,7 +94,7 @@ export const NO_LONGER_A_MEMBER = 4403
  * oversight. The app opens a socket again after any close but `NO_LONGER_A_MEMBER`, through the
  * Worker's read gate, which records the look.
  */
-export const OPEN_AGAIN = 4409
+const OPEN_AGAIN = 4409
 
 /**
  * One church channel: its stored messages and its open sockets. One object per church channel,

@@ -42,6 +42,7 @@ import {
 } from './alerts.ts'
 import type { BadgedDevice, PushContext, PushTarget } from './expo-push.ts'
 import type { Identity } from './identity.ts'
+import { CODE_MINUTES } from './mailer.ts'
 import { byName } from './name-order.ts'
 import {
   countsAsServing,
@@ -3815,7 +3816,7 @@ const DAY_MS = 24 * HOUR_MS
  */
 const SESSION_LIFETIME_MS = 90 * DAY_MS
 /** How long an email sign-in code works. */
-const EMAIL_CODE_LIFETIME_MS = 10 * MINUTE_MS
+const EMAIL_CODE_LIFETIME_MS = CODE_MINUTES * MINUTE_MS
 /** How long a name choice works after the right code for a shared address. */
 const EMAIL_CHOICE_LIFETIME_MS = 5 * MINUTE_MS
 /** How long a name choice still signs in the person it signed in, for a retry after a lost answer. */

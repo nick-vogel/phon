@@ -31,10 +31,10 @@ import { newSession } from './session.ts'
  */
 
 /** What connecting a church asks for: who the person is, and People for the administrator check. */
-export const CHURCH_CONNECT_SCOPE = 'openid people'
+const CHURCH_CONNECT_SCOPE = 'openid people'
 
 /** Where the callback sends the browser: the app's own scheme, never a URL the caller names. */
-export const APP_RETURN_URL = 'phon://sign-in'
+const APP_RETURN_URL = 'phon://sign-in'
 
 /** An S256 PKCE challenge: the base64url SHA-256 of the verifier, 43 characters. */
 const CODE_CHALLENGE = /^[A-Za-z0-9_-]{43}$/
@@ -57,13 +57,21 @@ export async function signInRoute(
   const url = new URL(request.url)
   switch (url.pathname) {
     case '/auth/start':
-      return request.method === 'GET' ? start(url, env) : methodNotAllowed()
+      return request.method === 'GET'
+        ? start(url, env, { name: 'sign-in', redirectUri: callbackUrl(url) })
+        : methodNotAllowed()
     case '/auth/callback':
       return request.method === 'GET' ? callback(url) : methodNotAllowed()
     case '/auth/session':
       return request.method === 'POST' ? session(request, url, env) : methodNotAllowed()
     case '/auth/connect/start':
-      return request.method === 'GET' ? start(url, env, CHURCH_CONNECT_SCOPE) : methodNotAllowed()
+      return request.method === 'GET'
+        ? start(url, env, {
+            name: 'sign-in',
+            redirectUri: callbackUrl(url),
+            scope: CHURCH_CONNECT_SCOPE,
+          })
+        : methodNotAllowed()
     case '/auth/connect':
       return request.method === 'POST'
         ? connectChurch(request, url, env, closeLost)
@@ -73,30 +81,16 @@ export async function signInRoute(
   }
 }
 
-function start(url: URL, env: Env, scope?: string): Response {
-  const parameters = readStartParameters(url)
-  if (parameters === null) {
-    return new Response('A sign-in needs a code_challenge, a state and a nonce', { status: 400 })
-  }
-  return redirect(
-    authorizeUrl({
-      clientId: env.PCO_CLIENT_ID,
-      redirectUri: callbackUrl(url),
-      ...parameters,
-      ...(scope === undefined ? {} : { scope }),
-    }),
-  )
-}
-
-/** What the app sends to a start route: its PKCE challenge, its state and its nonce. */
-export interface StartParameters {
-  codeChallenge: string
-  state: string
-  nonce: string
-}
-
-/** A start route's PKCE challenge, state and nonce, or null when any is missing or malformed. */
-export function readStartParameters(url: URL): StartParameters | null {
+/**
+ * Sends the browser to Planning Center's authorize page with the PKCE challenge, the state and the
+ * nonce the app sent, or answers 400 when any is missing or malformed. With no `scope` it asks only
+ * who the person is.
+ */
+export function start(
+  url: URL,
+  env: Env,
+  flow: { name: 'sign-in' | 'connect'; redirectUri: string; scope?: string },
+): Response {
   const codeChallenge = url.searchParams.get('code_challenge') ?? ''
   const state = url.searchParams.get('state') ?? ''
   const nonce = url.searchParams.get('nonce') ?? ''
@@ -105,9 +99,14 @@ export function readStartParameters(url: URL): StartParameters | null {
     !OPAQUE_VALUE.test(state) ||
     !OPAQUE_VALUE.test(nonce)
   ) {
-    return null
+    return new Response(`A ${flow.name} needs a code_challenge, a state and a nonce`, {
+      status: 400,
+    })
   }
-  return { codeChallenge, state, nonce }
+  const { redirectUri, scope } = flow
+  return redirect(
+    authorizeUrl({ clientId: env.PCO_CLIENT_ID, redirectUri, scope, codeChallenge, state, nonce }),
+  )
 }
 
 function callback(url: URL): Response {
@@ -259,6 +258,6 @@ function callbackUrl(url: URL): string {
   return `${url.origin}/auth/callback`
 }
 
-export function redirect(location: string): Response {
+function redirect(location: string): Response {
   return new Response(null, { status: 302, headers: { location, ...NO_STORE } })
 }

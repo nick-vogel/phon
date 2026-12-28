@@ -1,6 +1,6 @@
 import { createExecutionContext } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
-import { REGISTRY_NAME } from '../../src/church-registry.ts'
+import { REGISTRY_NAME } from '../../src/registry-name.ts'
 import { createWorker } from '../../src/worker.ts'
 import { withCaller } from './callers.ts'
 import { testIdentity } from './church.ts'

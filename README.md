@@ -141,7 +141,7 @@ A person who may open a channel as a member reacts to any message in it, in anno
 
 A member posts an image with `POST /channels/:channelId/images`, a `multipart/form-data` body with one `image` file part, an optional `body` caption, and an optional `teamAnnouncement` or `urgent` part set to `true`. It goes through the same post gate as a text message, those two options included. The server takes JPEG, PNG, WebP and GIF up to 10 MiB, checks each file's first bytes against its type, takes its metadata out (where and when a photo was taken, the phone, any text in the file, and a second picture or video after the end), keeps it in R2 under `<churchId>/<channelId>/<imageId>`, and posts the message, which every open socket receives. `GET /channels/:channelId/images/:imageId` serves it to whoever may read the channel's history, admins included, and to no one else. An image stored before the server took the metadata out has it taken out each time it is served. Of a photo's Exif data only the orientation stays, and the picture itself is never drawn again (`apps/server/src/image-metadata.ts`). The image of a deleted message is hidden from members, as the message is.
 
-The Worker binds the bucket `phon-images` as `IMAGES` (`apps/server/wrangler.jsonc`). The bucket has to exist on the Cloudflare account before the first deploy.
+The Worker binds the bucket `phon-images` as `IMAGES` (`apps/server/wrangler.jsonc`). The bucket has to exist on the Cloudflare account.
 
 ### GIFs
 

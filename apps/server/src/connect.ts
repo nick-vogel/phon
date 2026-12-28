@@ -1,19 +1,12 @@
 import type { ConnectRefusal } from '@phon/api-types'
-import { REGISTRY_NAME } from './church-registry.ts'
 import { methodNotAllowed, NO_STORE } from './http.ts'
 import {
-  authorizeUrl,
   exchangeCodeForTokens,
   isOrganizationAdministrator,
   readOrganizationName,
 } from './planning-center.ts'
-import {
-  churchIdFor,
-  readCodeRequest,
-  readStartParameters,
-  redirect,
-  returnToApp,
-} from './sign-in.ts'
+import { REGISTRY_NAME } from './registry-name.ts'
+import { churchIdFor, readCodeRequest, returnToApp, start } from './sign-in.ts'
 
 /**
  * The routes that connect a church's sync account: the dedicated Planning Center account whose
@@ -26,20 +19,26 @@ import {
  */
 
 /** Where the connect callback sends the browser: the app's own scheme, fixed. */
-export const CONNECT_RETURN_URL = 'phon://connect'
+const CONNECT_RETURN_URL = 'phon://connect'
 
 /**
  * What the sync account grants: Services now, Groups for small groups (phon#7), and People for
  * birthdates and the administrator check.
  */
-export const SYNC_SCOPE = 'openid people services groups'
+const SYNC_SCOPE = 'openid people services groups'
 
 /** Answers a connect route, or null when the request is for no connect route. */
 export async function connectRoute(request: Request, env: Env): Promise<Response | null> {
   const url = new URL(request.url)
   switch (url.pathname) {
     case '/connect/start':
-      return request.method === 'GET' ? start(url, env) : methodNotAllowed()
+      return request.method === 'GET'
+        ? start(url, env, {
+            name: 'connect',
+            redirectUri: connectCallbackUrl(url),
+            scope: SYNC_SCOPE,
+          })
+        : methodNotAllowed()
     case '/connect/callback':
       return request.method === 'GET' ? returnToApp(CONNECT_RETURN_URL, url) : methodNotAllowed()
     case '/connect':
@@ -47,21 +46,6 @@ export async function connectRoute(request: Request, env: Env): Promise<Response
     default:
       return null
   }
-}
-
-function start(url: URL, env: Env): Response {
-  const parameters = readStartParameters(url)
-  if (parameters === null) {
-    return new Response('A connect needs a code_challenge, a state and a nonce', { status: 400 })
-  }
-  return redirect(
-    authorizeUrl({
-      clientId: env.PCO_CLIENT_ID,
-      redirectUri: connectCallbackUrl(url),
-      scope: SYNC_SCOPE,
-      ...parameters,
-    }),
-  )
 }
 
 /**

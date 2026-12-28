@@ -2,7 +2,6 @@ import { ageGroup, utcToday } from './age.ts'
 import { syncedAvatar } from './avatar.ts'
 import { channelObjectName } from './channel.ts'
 import type { PendingEviction, SyncedRoster } from './church-directory.ts'
-import { REGISTRY_NAME } from './church-registry.ts'
 import {
   type Collection,
   isOrganizationAdministrator,
@@ -12,6 +11,7 @@ import {
   type Resource,
   readOrganizationName,
 } from './planning-center.ts'
+import { REGISTRY_NAME } from './registry-name.ts'
 import {
   readGroups,
   readGroupTypes,

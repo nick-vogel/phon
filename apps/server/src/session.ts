@@ -16,7 +16,7 @@ export const CHURCH_ID = /^[A-Za-z0-9-]{1,64}$/
 /** A new session token for a church, and the hash its directory stores. */
 export async function newSession(churchId: string): Promise<{ token: string; tokenHash: string }> {
   const token = `${churchId}.${base64url(crypto.getRandomValues(new Uint8Array(32)))}`
-  return { token, tokenHash: await hashToken(token) }
+  return { token, tokenHash: await sha256(token) }
 }
 
 /**
@@ -25,13 +25,16 @@ export async function newSession(churchId: string): Promise<{ token: string; tok
  */
 export async function newChoiceToken(): Promise<{ token: string; tokenHash: string }> {
   const token = base64url(crypto.getRandomValues(new Uint8Array(32)))
-  return { token, tokenHash: await hashToken(token) }
+  return { token, tokenHash: await sha256(token) }
 }
 
-/** The SHA-256 of a session token, hex encoded. */
-export async function hashToken(token: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+/** The SHA-256 of a text, such as a session token, hex encoded. */
+export async function sha256(text: string): Promise<string> {
+  return hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))
+}
+
+export function hex(bytes: ArrayBuffer): string {
+  return [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
 /**
@@ -47,7 +50,7 @@ async function sessionToken(
   const dot = token.lastIndexOf('.')
   const churchId = token.slice(0, dot)
   if (dot < 0 || !CHURCH_ID.test(churchId) || !SECRET.test(token.slice(dot + 1))) return null
-  return { churchId, tokenHash: await hashToken(token) }
+  return { churchId, tokenHash: await sha256(token) }
 }
 
 /**

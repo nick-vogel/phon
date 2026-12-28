@@ -9,7 +9,7 @@ import type {
 import { methodNotAllowed, NO_STORE, readJsonObject } from './http.ts'
 import { type Mailer, signInCodeEmail } from './mailer.ts'
 import { findEmailOwners } from './planning-center.ts'
-import { CHOICE_TOKEN, CHURCH_ID, hashToken, newChoiceToken, newSession } from './session.ts'
+import { CHOICE_TOKEN, CHURCH_ID, hex, newChoiceToken, newSession, sha256 } from './session.ts'
 
 /**
  * Email code sign-in, for a person whose only Planning Center login is Church Center, which
@@ -180,7 +180,7 @@ async function choosePerson(request: Request, env: Env): Promise<Response> {
   const { token, tokenHash } = await newSession(churchId)
   const chosen = await env.CHURCH_DIRECTORY.getByName(churchId).chooseEmailPerson(
     churchId,
-    await hashToken(choiceToken),
+    await sha256(choiceToken),
     personId,
     tokenHash,
   )
@@ -241,8 +241,7 @@ async function keyedHash(env: Env, text: string): Promise<string> {
     false,
     ['sign'],
   )
-  const signature = await crypto.subtle.sign('HMAC', key, encoder.encode(text))
-  return [...new Uint8Array(signature)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+  return hex(await crypto.subtle.sign('HMAC', key, encoder.encode(text)))
 }
 
 /**

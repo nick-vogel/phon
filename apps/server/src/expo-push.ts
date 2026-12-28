@@ -3,7 +3,7 @@ import type { InterruptionLevel } from './alerts.ts'
 import { REGISTRY_NAME } from './registry-name.ts'
 
 /** Expo's push service. Every push Phon sends goes here. */
-export const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send'
+const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send'
 
 /** The most messages Expo takes in one request. */
 const EXPO_BATCH_LIMIT = 100
@@ -39,7 +39,7 @@ export interface PushContext {
 }
 
 /** What a channel message's push carries for the app: the message it is for. */
-export interface MessagePushData {
+interface MessagePushData {
   channelId: string
   messageId: string
 }
