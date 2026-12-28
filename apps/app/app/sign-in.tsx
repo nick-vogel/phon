@@ -1,5 +1,5 @@
 import { type Href, useRouter } from 'expo-router'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { type ConnectOutcome, connectChurch, type SignInOutcome, signIn } from '../src/api/sign-in'
@@ -38,7 +38,7 @@ const SYNC_CONNECTED_TEXT =
  * then connect the church's sync account. A finished sign-in or church connect saves the session,
  * and the layout's guards then show the channels.
  * Back from a sync account connect that finished, it says so in place of any earlier outcome,
- * until the person starts another sign-in or connect.
+ * until the person starts another sign-in or connect, or one already under way ends.
  */
 export default function SignIn() {
   const router = useRouter()
@@ -49,26 +49,28 @@ export default function SignIn() {
   const [outcome, setOutcome] = useState<Outcome | null>(null)
   const syncConnected = useSyncAccountConnected()
 
-  const outcomeText = outcome === null || outcome === 'signed-in' ? null : OUTCOME_TEXT[outcome]
+  // The connect that finished is the newest result, so an earlier outcome does not sit beside it.
+  const outcomeText =
+    syncConnected || outcome === null || outcome === 'signed-in' ? null : OUTCOME_TEXT[outcome]
   useAnnounced(syncConnected ? SYNC_CONNECTED_TEXT : null)
   useAnnounced(outcomeText)
-
-  // The connect that finished is the newest result, so an earlier outcome does not sit beside it.
-  useEffect(() => {
-    if (syncConnected) setOutcome(null)
-  }, [syncConnected])
 
   const run = async (flow: () => Promise<Outcome>) => {
     clearSyncAccountConnected()
     setBusy(true)
     setOutcome(null)
     const result = await flow().catch((): Outcome => 'failed')
+    // A slow sync account connect can land while the flow runs, and its line would hide this
+    // newer outcome.
+    clearSyncAccountConnected()
     setOutcome(result)
     setBusy(false)
   }
   const start = () => run(signIn)
   const connect = () => run(connectChurch)
   const navigateClearingSyncLine = (href: Href) => {
+    // The line only hides an earlier outcome, which would show again without it.
+    if (syncConnected) setOutcome(null)
     clearSyncAccountConnected()
     router.navigate(href)
   }

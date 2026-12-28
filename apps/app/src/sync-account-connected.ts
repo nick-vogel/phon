@@ -3,7 +3,8 @@ import { useSyncExternalStore } from 'react'
 /**
  * Whether the sign-in screen says the sync account is connected. The sync account screen sets it
  * on a connect that succeeds, then returns to the sign-in screen, which shows the line until the
- * person starts another sign-in or connect there. It lives in memory only: a new launch has no line.
+ * person starts another sign-in or connect there, or one already under way ends. It lives in memory
+ * only: a new launch has no line.
  */
 
 let connected = false
@@ -19,7 +20,7 @@ export function showSyncAccountConnected(): void {
   set(true)
 }
 
-/** Takes the line away, once the person starts another sign-in or connect. */
+/** Takes the line away, once a sign-in or connect that follows it starts or ends. */
 export function clearSyncAccountConnected(): void {
   if (connected) set(false)
 }
