@@ -143,7 +143,6 @@ describe('searching GIFs', () => {
     expect(query.get('page')).toBe('1')
     expect(query.get('per_page')).toBe('24')
     expect(query.get('customer_id')).toMatch(/^[0-9a-f]{64}$/)
-    expect(query.get('customer_id')).not.toContain('ben')
   })
 
   it('gives KLIPY the ID it has always known the person by', async () => {

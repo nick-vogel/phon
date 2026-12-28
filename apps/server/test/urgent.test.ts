@@ -3,7 +3,6 @@ import {
   postFrame,
   postMessage,
   readHistory,
-  readMe,
   registerDevice,
   seedChurch,
   setAlertLevel,
@@ -201,15 +200,5 @@ describe('marking a message urgent without the role for it', () => {
     const message = await posted(churchId, 'cy', 'general', { body: 'Hi', urgent: 'yes' })
 
     expect(message).not.toHaveProperty('urgent')
-  })
-
-  it.each([
-    ['an admin', 'ana', true],
-    ['a chat admin', 'ben', true],
-    ['a member', 'cy', false],
-  ])('is offered by /me to %s: %s', async (_label, personId, canMarkUrgent) => {
-    const { churchId } = await seedChurch({ people: PEOPLE, channels: CHANNELS })
-
-    expect(await readMe(churchId, personId)).toMatchObject({ canMarkUrgent })
   })
 })

@@ -382,15 +382,6 @@ describe('starting to connect a church', () => {
       nonce,
     })
   })
-
-  it('refuses a start with no PKCE challenge', async () => {
-    const response = await fetchDeployed(
-      `/auth/connect/start?state=${randomPart()}&nonce=${randomPart()}`,
-    )
-
-    expect(response.status).toBe(400)
-    expect(response.headers.get('location')).toBeNull()
-  })
 })
 
 /** The church's view of a person through a Phon session: who `/me` says they are. */
@@ -542,12 +533,6 @@ describe('connecting a church, which names its first admin', () => {
     const inB = await signIn(planningCenter, { organizationId: b, personId: 'ana' })
     const { token } = JSON.parse(inB.sessionBody) as SignInSession
     expect(await meWith(token)).toMatchObject({ name: 'Ana in church B', role: 'member' })
-    const bAdmin = await connectChurch(planningCenter, {
-      organizationId: b,
-      personId: 'bea',
-      administrator: true,
-    })
-    expect(bAdmin.session.status).toBe(200)
   })
 
   it('never shows the app a Planning Center token, and sends the User-Agent on every call', async () => {
@@ -571,24 +556,23 @@ describe('connecting a church, which names its first admin', () => {
     for (const call of calls) expect(call.headers['user-agent']).toBe('Phon (https://phon.chat)')
   })
 
-  it('refuses a refused exchange with sign-in-failed, and grants nothing', async () => {
+  it.each([
+    ['a verifier that does not match the challenge', { codeVerifier: 'x'.repeat(43) }],
+    ['a nonce that does not match the ID token', { nonce: 'another-nonce-value' }],
+  ])('refuses %s with sign-in-failed, and grants nothing', async (_label, change) => {
     const planningCenter = fakePlanningCenter()
     const organizationId = newOrganizationId()
 
     const run = await connectChurch(
       planningCenter,
       { organizationId, personId: 'ana', administrator: true },
-      (request) => ({ ...request, codeVerifier: 'x'.repeat(43) }),
+      (request) => ({ ...request, ...change }),
     )
-    const later = await connectChurch(planningCenter, {
-      organizationId,
-      personId: 'bea',
-      administrator: true,
-    })
 
     expect(run.session.status).toBe(400)
     expect(JSON.parse(run.sessionBody)).toEqual({ problem: 'sign-in-failed' })
-    expect(later.session.status).toBe(200)
+    // The church answers 403 to a person it does not know.
+    expect(await roleOf(planningCenter, organizationId, 'ana')).toBe(403)
   })
 
   it('answers 405 for a method other than POST', async () => {

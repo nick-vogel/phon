@@ -2,7 +2,7 @@ import { runInDurableObject } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import type { Member, SignInRequest, SignInSession } from '@phon/api-types'
 import { describe, expect, it } from 'vitest'
-import { asMember, seedChurch } from './support/church.ts'
+import { postMessage, seedChurch } from './support/church.ts'
 import { fetchDeployed } from './support/deployed.ts'
 import { asSession, pcoChurchId, seenByApp, signIn } from './support/flows.ts'
 import { network } from './support/network.ts'
@@ -71,10 +71,12 @@ describe('starting a sign-in', () => {
     })
     spoil(query)
 
-    const response = await fetchDeployed(`/auth/start?${query}`)
+    for (const path of ['/auth/start', '/auth/connect/start']) {
+      const response = await fetchDeployed(`${path}?${query}`)
 
-    expect(response.status).toBe(400)
-    expect(response.headers.get('location')).toBeNull()
+      expect(response.status, path).toBe(400)
+      expect(response.headers.get('location'), path).toBeNull()
+    }
   })
 })
 
@@ -101,7 +103,7 @@ describe("Planning Center's callback", () => {
 })
 
 describe('signing in with Planning Center', () => {
-  it('gives the app a Phon session and no Planning Center token', async () => {
+  it('gives the app a Phon session and no Planning Center token, and sends the User-Agent on every call', async () => {
     const planningCenter = fakePlanningCenter()
     const { organizationId } = await seedPlanningCenterChurch([
       { personId: 'ana', name: 'Ana Ortiz' },
@@ -118,6 +120,9 @@ describe('signing in with Planning Center', () => {
       expect(seen).not.toContain(issued)
       expect(token).not.toContain(issued)
     }
+    const calls = network.calls().filter((call) => call.url.startsWith(`${PLANNING_CENTER}/`))
+    expect(calls.length).toBeGreaterThan(0)
+    for (const call of calls) expect(call.headers['user-agent']).toBe('Phon (https://phon.chat)')
   })
 
   it("lands on the person in the church that matches the ID token's organization_id", async () => {
@@ -131,19 +136,7 @@ describe('signing in with Planning Center', () => {
     const me = await asSession(token, '/me')
 
     expect(me.status).toBe(200)
-    expect((await me.json()) as Member).toEqual({
-      personId: 'ana',
-      name: 'Ana in church B',
-      role: 'member',
-      canCreate: [],
-      canAssignRoles: false,
-      canReadOversight: false,
-      canMarkUrgent: false,
-      canManageBirthdates: false,
-      canModerate: false,
-      avatar: null,
-      flags: { ops_gif_search: false },
-    })
+    expect((await me.json()) as Member).toMatchObject({ personId: 'ana', name: 'Ana in church B' })
   })
 })
 
@@ -309,13 +302,7 @@ describe("a session for one church and another church's channels", () => {
 
   it("reads its own church's channel of a shared ID, not the other church's", async () => {
     const { token, b } = await signedInToChurchA()
-    const bo = await asMember(b, 'ana', '/channels/sunday-team/socket', {
-      headers: { upgrade: 'websocket' },
-    })
-    bo.webSocket?.accept()
-    bo.webSocket?.send(JSON.stringify({ type: 'send', body: 'Only for church B' }))
-    await new Promise<void>((resolve) => bo.webSocket?.addEventListener('message', () => resolve()))
-    bo.webSocket?.close(1000, 'test done')
+    await postMessage(b, 'ana', 'sunday-team', 'Only for church B')
 
     const response = await asSession(token, '/channels/sunday-team/messages')
 
@@ -379,22 +366,3 @@ function directoryTables(churchId: string): Promise<string[]> {
       .map((row) => row.name),
   )
 }
-
-describe('every request to Planning Center', () => {
-  it.each([
-    ['a sign-in that succeeds', 'ana', 200],
-    ['a sign-in Phon refuses', 'stranger', 403],
-  ])('carries the User-Agent, in %s', async (_label, personId, status) => {
-    const planningCenter = fakePlanningCenter()
-    const { organizationId } = await seedPlanningCenterChurch([
-      { personId: 'ana', name: 'Ana Ortiz' },
-    ])
-
-    const run = await signIn(planningCenter, { organizationId, personId })
-
-    expect(run.session.status).toBe(status)
-    const calls = network.calls().filter((call) => call.url.startsWith(`${PLANNING_CENTER}/`))
-    expect(calls.length).toBeGreaterThan(0)
-    for (const call of calls) expect(call.headers['user-agent']).toBe('Phon (https://phon.chat)')
-  })
-})

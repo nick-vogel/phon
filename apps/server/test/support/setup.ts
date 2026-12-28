@@ -4,6 +4,7 @@ import { afterEach, beforeEach } from 'vitest'
 import { churchListCache } from '../../src/church-list.ts'
 import { clearMinimumAppVersion } from './app-version.ts'
 import { clearTurnedFlags } from './flags.ts'
+import { refusedEmails } from './mailer.ts'
 import { network } from './network.ts'
 
 beforeEach(() => {
@@ -13,9 +14,11 @@ beforeEach(() => {
 afterEach(async () => {
   try {
     network.verify()
+    refusedEmails.verify()
   } finally {
     network.reset()
     network.uninstall()
+    refusedEmails.reset()
     // Storage outlives a test, so the next test's sync would otherwise also sync every church this
     // test connected, against a fake that no longer exists, and a token this test registered would
     // still be listed for this test's church.

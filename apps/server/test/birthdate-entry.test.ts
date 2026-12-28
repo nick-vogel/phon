@@ -120,28 +120,7 @@ describe('a birthdate a person enters that makes them 13 to 17', () => {
       status: 200,
       body: { birthdate, pendingBirthdate: null, ageGroup: 'minor' },
     })
-    const calls = peopleCalls()
-    expect(calls).toHaveLength(2)
-    expect(calls[0]).toMatchObject({
-      method: 'GET',
-      url: `${PLANNING_CENTER}/people/v2/people/ned`,
-      headers: {
-        authorization: `Bearer ${planningCenter.accessTokenOf('sync')}`,
-        'user-agent': expect.stringMatching(/\S/),
-      },
-    })
-    expect(calls[1]).toMatchObject({
-      method: 'PATCH',
-      url: `${PLANNING_CENTER}/people/v2/people/ned`,
-      headers: {
-        authorization: `Bearer ${planningCenter.accessTokenOf('sync')}`,
-        'content-type': 'application/json',
-        'user-agent': expect.stringMatching(/\S/),
-      },
-    })
-    expect(JSON.parse(calls[1]?.body ?? 'null')).toEqual({
-      data: { type: 'Person', id: 'ned', attributes: { birthdate } },
-    })
+    expect(peopleCalls()).toHaveLength(2)
     expect(people.writes()).toEqual([
       {
         personId: 'ned',

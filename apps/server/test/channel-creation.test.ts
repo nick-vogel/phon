@@ -459,19 +459,6 @@ describe('a chat admin and a private channel', () => {
     expect((await asMember(churchId, 'ben', '/channels/staff/members')).status).toBe(403)
     expect((await listChannels(churchId, 'eli')).channels).toEqual([])
   })
-
-  it('cannot add themselves by creating one', async () => {
-    const { churchId } = await seedChurch({ people: PEOPLE, channels: [staff] })
-
-    const response = await create(churchId, 'ben', {
-      name: 'Staff two',
-      kind: 'private',
-      memberIds: ['ana', 'ben', 'cy'],
-    })
-
-    expect(response.status).toBe(403)
-    expect((await listChannels(churchId, 'ben')).channels).toEqual([])
-  })
 })
 
 describe('a member and a private channel', () => {

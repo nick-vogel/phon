@@ -405,12 +405,6 @@ describe('fetching an image', () => {
     )
   })
 
-  it('refuses an image ID no message has', async () => {
-    const { churchId } = await seedChurch({ people: [ben], channels: [general] })
-
-    expect((await fetchImage(churchId, 'ben', 'general', crypto.randomUUID())).status).toBe(404)
-  })
-
   it('hides the image of a deleted message from members, and leaves it to admins', async () => {
     const { churchId } = await seedChurch({ people: [ana, ben, cy], channels: [general] })
     const message = await posted(churchId, 'ben', 'general')

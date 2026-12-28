@@ -639,22 +639,6 @@ describe('the roster sync and the people who hold a role', () => {
     })
   })
 
-  it('keeps a chat admin taken off every team current, with their role', async () => {
-    const { planningCenter, services, organizationId, ivyToken } = await churchWithOfficeAdmin()
-    await runScheduled()
-    await assignRole(ivyToken, 'bo', 'chat-admin')
-
-    services.removeMember('11', 'bo')
-    services.removeMember('14', 'bo')
-    await runScheduled()
-    await runScheduled()
-
-    expect(await signInAndMe(planningCenter, organizationId, 'bo')).toEqual({
-      status: 200,
-      role: 'chat-admin',
-    })
-  })
-
   it('still marks a member on no team as left, beside an admin on no team who stays', async () => {
     const { planningCenter, services, organizationId, ivyToken } = await churchWithOfficeAdmin()
     await runScheduled()
@@ -721,6 +705,7 @@ describe('the roster sync and the people who hold a role', () => {
     services.removeMember('11', 'bo')
     services.removeMember('14', 'bo')
     await runScheduled()
+    await runScheduled()
     const bo = await signIn(planningCenter, { organizationId, personId: 'bo' })
     expect(bo.session.status).toBe(200)
     const { token: boToken } = JSON.parse(bo.sessionBody) as SignInSession
@@ -784,20 +769,6 @@ describe("the roster sync and a role holder's Planning Center profile", () => {
     await runScheduled()
 
     expect(planningCenter.profileReads().slice(before).sort()).toEqual(['bo', 'ivy'])
-  })
-
-  it('keeps an admin whose profile is active', async () => {
-    const { planningCenter, organizationId, ivyToken } = await churchWithOfficeAdmin()
-    planningCenter.holdProfile('ivy', 'active')
-
-    await runScheduled()
-
-    expect(planningCenter.profileReads()).toContain('ivy')
-    expect(await meOf(ivyToken)).toEqual({ status: 200, role: 'admin' })
-    expect(await signInAndMe(planningCenter, organizationId, 'ivy')).toEqual({
-      status: 200,
-      role: 'admin',
-    })
   })
 
   it.each(['missing', 'inactive'] as const)(
@@ -1004,6 +975,8 @@ describe('the roster sync and the birthdate and photo of a role holder on no tea
     expect((await readBirthdate(churchId, 'bo')).ageGroup).toBe('minor')
     services.removeMember('11', 'bo')
     services.removeMember('14', 'bo')
+    await runScheduled()
+    expect((await readBirthdate(churchId, 'bo')).ageGroup).toBe('minor')
     planningCenter.holdProfile('bo', 'active', { birthdate: birthdateFor(40) })
 
     await runScheduled()

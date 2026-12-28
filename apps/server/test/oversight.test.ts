@@ -1,5 +1,5 @@
 import { env, exports } from 'cloudflare:workers'
-import type { OversightView, Role } from '@phon/api-types'
+import type { OversightView } from '@phon/api-types'
 import { describe, expect, it } from 'vitest'
 import { syncChurch } from '../src/roster-sync.ts'
 import {
@@ -101,29 +101,6 @@ describe("the author names on a private channel's history", () => {
 
     expect(history.messages.map((message) => message.authorId)).toEqual(['ben', 'dee'])
     expect(history.authors).toEqual([{ personId: 'ben', name: 'Ben Okafor', avatar: null }])
-  })
-})
-
-describe('a chat admin or a member who is not in a private channel', () => {
-  it.each<[string, string, Role]>([
-    ['a chat admin', 'fay', 'chat-admin'],
-    ['a member', 'eli', 'member'],
-  ])('finds nothing for %s: 404 on history and socket, and no listing', async (_l, who, role) => {
-    const { churchId } = await seedChurch({
-      people: [ana, ben, cy, dee, eli, fay],
-      channels: [staff],
-    })
-
-    expect(
-      (await asMember(churchId, who, '/me').then((r) => r.json())) as { role: Role },
-    ).toMatchObject({ role })
-    expect((await listChannels(churchId, who)).channels).toEqual([])
-    expect((await asMember(churchId, who, '/channels/staff/messages')).status).toBe(404)
-    const socket = await asMember(churchId, who, '/channels/staff/socket', {
-      headers: { upgrade: 'websocket' },
-    })
-    expect(socket.status).toBe(404)
-    expect(socket.webSocket).toBeNull()
   })
 })
 

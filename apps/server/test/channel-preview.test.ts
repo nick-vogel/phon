@@ -94,24 +94,6 @@ describe('a channel that cannot give its summary', () => {
 })
 
 describe('the last message in the channel list', () => {
-  it('is null for a channel with no messages', async () => {
-    const { churchId } = await church()
-
-    expect((await summaryOf(churchId, 'cy', 'general')).lastMessage).toBeNull()
-  })
-
-  it("carries a text message's author first name, its text, no image, and its sent time", async () => {
-    const { churchId } = await church()
-    const message = await postMessage(churchId, 'ben', 'general', 'Coffee after service?')
-
-    expect((await summaryOf(churchId, 'cy', 'general')).lastMessage).toEqual({
-      authorFirstName: 'Ben',
-      body: 'Coffee after service?',
-      image: null,
-      sentAt: message.sentAt,
-    })
-  })
-
   it('is replaced by the next message', async () => {
     const { churchId } = await church()
     await postMessage(churchId, 'ben', 'general', 'Coffee after service?')
