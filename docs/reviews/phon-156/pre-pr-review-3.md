@@ -243,3 +243,15 @@ const downloaded = await download(new File(directory, `${name}.part`))
 ## Verdict
 
 Not ready: 2 MEDIUM and 3 LOW breaks, no CRITICAL and no HIGH. Findings 1 and 2 block the merge. Findings 3, 4 and 5 are follow-ups.
+
+## Remediation
+
+| Finding | State | Commit    | Proof                                                                                                                                             |
+| ------- | ----- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1       | Fixed | `d3cd6e1` | "a session refused while its sign-out runs does not come back when the phone never deleted it" failed first and passes                            |
+| 2       | Fixed | `aa5bae5` | "an app stopped in the middle of a sign-out starts signed out" now also starts with a list it cannot read. It failed first and passes             |
+| 3       | Open  |           | Alerts return at the next good start. The fix for finding 2 adds a second way in: a start that cannot read the list shows no one signed in either |
+| 4       | Open  |           | The same as finding 4 of review 1                                                                                                                 |
+| 5       | Open  |           | Older than the branch                                                                                                                             |
+
+A list that could never be read would show the sign-in screen at every start. The lasting failures that expo-secure-store 58 recognises on Android (a lost, invalidated or changed key) are answered as "nothing stored", not as a failed read. At `aa5bae5`, on Node 24: lint and type check pass, 969 and 29 server tests pass, and 332 and 199 app tests pass. `repro/` is not committed.
