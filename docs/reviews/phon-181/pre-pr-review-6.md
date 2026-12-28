@@ -102,3 +102,11 @@ Cloudflare's [lifecycle page](https://developers.cloudflare.com/durable-objects/
 ## Verdict
 
 One finding, the open part of finding 1 of review 5: 0 CRITICAL, 0 HIGH, 1 MEDIUM, 0 LOW. It is a merge blocker. No regression was found.
+
+## Remediation
+
+| Finding | Commit    | What changed                                                                                                                                                                                                                               |
+| ------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1       | `93bc81b` | A timer runs for as long as the hold lasts, at most a minute, so the directory stays in memory. The test forces an eviction during the write, and fails without the timer: the entry is then answered as if no approval was being written. |
+
+The full suite passes at the fix: server 986 and 30, app 333 and 183, lint and types. The recommended `clearTimeout(... ?? null)` did not pass the type check under the Node types the tests load, so the fix checks that the hold is there first.
