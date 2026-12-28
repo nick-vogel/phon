@@ -224,3 +224,13 @@ The earlier review docs in this folder were not used as a source of attacks. Whi
 ## Verdict
 
 Three proven breaks: 0 CRITICAL, 0 HIGH, 1 MEDIUM, 2 LOW. Finding 1 is a merge blocker. Findings 2 and 3 are follow-ups.
+
+## Remediation
+
+| Finding | State | Commit    | Proof                                                                                                                                                                                                                          |
+| ------- | ----- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1       | Fixed | `fb9725f` | Two tests in `birthdate-entry.test.ts` failed first and pass: an entry during the write is refused and changes nothing, and is taken again once the last approval still writing has failed. A third holds the one-minute limit |
+| 2       | Open  |           | The same as finding 1 of review 4                                                                                                                                                                                              |
+| 3       | Open  |           | The same as finding 4 of review 1, older than the branch                                                                                                                                                                       |
+
+Each approval has its own hold, so two at once do not clear each other's. The hold is in the directory's memory, so review 4's "no claim, lock or table" now means no stored one. At `fb9725f`, on Node 24: lint and type check pass, 985 and 30 server tests pass, and 333 and 183 app tests pass. `repro/` is not committed.
