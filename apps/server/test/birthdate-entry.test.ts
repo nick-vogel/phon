@@ -636,6 +636,27 @@ describe('a birthdate a person enters that makes them 18 or older', () => {
     expect(people.writes().map((write) => write.birthdate)).toEqual([entered])
   })
 
+  it('is declined only as the date the admin saw, and a decline of an earlier one keeps it waiting', async () => {
+    fakeExpoPush()
+    const { churchId } = await syncedChurch()
+    const [seen, entered] = [birthdateFor(30), birthdateFor(31)]
+    expect((await enterBirthdate(churchId, 'ned', seen)).status).toBe(200)
+    expect((await enterBirthdate(churchId, 'ned', entered)).status).toBe(200)
+
+    const refused = await declineBirthdate(churchId, 'ada', 'ned', { birthdate: seen })
+
+    expect(refused.status).toBe(409)
+    expect(await refused.json()).toEqual({ problem: 'birthdate-changed' })
+    expect((await declineBirthdate(churchId, 'ada', 'ned', { birthdate: null })).status).toBe(400)
+    expect((await readBirthdateRequests(churchId, 'ada')).requests).toMatchObject([
+      { personId: 'ned', birthdate: entered },
+    ])
+
+    const declined = await declineBirthdate(churchId, 'ada', 'ned', { birthdate: entered })
+    expect(declined.status).toBe(204)
+    expect(await readBirthdateRequests(churchId, 'ada')).toEqual({ requests: [] })
+  })
+
   it('answers 502 to an approval Planning Center refuses, and keeps the request', async () => {
     fakeExpoPush()
     const { people, churchId } = await syncedChurch()
