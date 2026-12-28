@@ -1,4 +1,5 @@
 import { waitFor } from '@testing-library/react-native'
+import type { NotificationPermissionsRequest } from 'expo-notifications'
 import type * as Session from '../../src/api/session'
 import { bearerToken, clearSession, saveSession, subscribeSession } from '../../src/api/session'
 import type * as Push from '../../src/push'
@@ -67,14 +68,14 @@ jest.mock('expo-notifications/build/ServerRegistrationModule', () => ({
 
 const mockPermission = {
   granted: true,
-  asked: false,
+  asked: null as NotificationPermissionsRequest | null,
   answer: null as Promise<{ granted: boolean; canAskAgain: boolean }> | null,
 }
 
 jest.mock('expo-notifications/build/NotificationPermissions', () => ({
   getPermissionsAsync: async () => ({ granted: mockPermission.granted, canAskAgain: true }),
-  requestPermissionsAsync: async () => {
-    mockPermission.asked = true
+  requestPermissionsAsync: async (request: NotificationPermissionsRequest) => {
+    mockPermission.asked = request
     return mockPermission.answer ?? { granted: true, canAskAgain: true }
   },
 }))
@@ -149,7 +150,7 @@ beforeEach(() => {
   slowExpoAnswers.clear()
   heldExpoAnswers.clear()
   mockPermission.granted = true
-  mockPermission.asked = false
+  mockPermission.asked = null
   mockPermission.answer = null
   mockNative.token = 'device-1'
   mockNative.calls = 0
@@ -347,7 +348,7 @@ test('a session that ends while the permission prompt is open asks the phone for
   })
   await saveSession('session-a')
   const stop = startSession(realPush())
-  await waitFor(() => expect(mockPermission.asked).toBe(true))
+  await waitFor(() => expect(mockPermission.asked?.ios?.allowBadge).toBe(true))
   stop()
   await clearSession()
   answerPrompt({ granted: true, canAskAgain: true })

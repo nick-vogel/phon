@@ -1,42 +1,18 @@
-import type { ChannelHistory, ChannelList, ChannelPeople, Member, Message } from '@phon/api-types'
+import type { ChannelHistory, ChannelPeople, Message } from '@phon/api-types'
 import { act, screen } from 'expo-router/testing-library'
-import { saveSession } from '../../src/api/session'
-import { markUrgentSetupSeen } from '../../src/urgent-setup'
+import { message } from '../fixtures'
 import { installChannelSocket } from './channel-socket'
 import { layOutChat } from './chat-layout'
 import { answerServer } from './fakes'
+import { signIn } from './signed-in'
 import { startApp } from './start-app'
 
 // A channel's connection that dies without closing (phon#95). What this test cannot observe, and
 // the Simulator walk that covers it: see `startApp` and `chat-layout.ts`.
 
-const MEMBER: Member = {
-  personId: 'person-1',
-  name: 'Ada Example',
-  role: 'member',
-  canCreate: [],
-  canAssignRoles: false,
-  canReadOversight: false,
-  canMarkUrgent: false,
-  canManageBirthdates: false,
-  canModerate: false,
-}
-const CHANNELS: ChannelList = {
-  channels: [{ id: 'channel-1', name: 'Welcome', kind: 'open', canPost: true }],
-}
 const PEOPLE: ChannelPeople = { people: [{ personId: 'person-2', name: 'Bea Example' }] }
-const QUESTION: Message = {
-  id: 'message-1',
-  churchId: 'church-1',
-  channelId: 'channel-1',
-  authorId: 'person-2',
-  body: 'Who is bringing the coffee?',
-  sentAt: '2026-12-01T09:01:00.000Z',
-  mentions: [],
-  image: null,
-  reactions: [],
-}
-const MISSED: Message = { ...QUESTION, id: 'message-2', body: 'Doors open at 8:30' }
+const QUESTION = message({ body: 'Who is bringing the coffee?' })
+const MISSED = message({ id: 'message-2', body: 'Doors open at 8:30' })
 
 function serverHolds(messages: Message[]) {
   const body: ChannelHistory = {
@@ -47,12 +23,7 @@ function serverHolds(messages: Message[]) {
 }
 
 async function openChannel() {
-  await saveSession('test-session')
-  await markUrgentSetupSeen()
-  answerServer('GET', '/me/oversight-notice', { status: 200, body: { seen: true } })
-  answerServer('GET', '/me', { status: 200, body: MEMBER })
-  answerServer('GET', '/channels', { status: 200, body: CHANNELS })
-  answerServer('GET', '/channels/channel-1/people', { status: 200, body: PEOPLE })
+  await signIn({ people: PEOPLE })
   serverHolds([QUESTION])
   await startApp({ initialUrl: '/channels/channel-1' })
   await screen.findByRole('button', { name: 'Send' })

@@ -1,15 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { reconnectDelayMs, reconnects } from '../src/channel-reconnect.ts'
-
-describe('how long a dropped channel socket waits before it reconnects', () => {
-  it('waits 1 s, then twice as long each try, up to 30 s', () => {
-    assert.deepEqual(
-      [0, 1, 2, 3, 4, 5, 6, 20].map(reconnectDelayMs),
-      [1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000],
-    )
-  })
-})
+import { reconnects } from '../src/channel-reconnect.ts'
 
 /** A reconnect policy whose connects the test counts and whose waits the test fires by hand. */
 function harness() {

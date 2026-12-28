@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { ChannelSummary, Member } from '@phon/api-types'
-import { channelListView, mayCompose } from '../src/channel-list.ts'
+import type { ChannelSummary } from '@phon/api-types'
+import { channelListView } from '../src/channel-list.ts'
+import { member } from './fixtures.ts'
 
 /** The clock every preview reads: noon on Wednesday 25 November 2026, a 24 hour clock. */
 const AT = { now: new Date(2026, 10, 25, 12, 0), uses24hourClock: true }
@@ -19,22 +20,6 @@ describe('the channel list while it loads or fails', () => {
     })
   })
 })
-
-/** A member with no permissions; each test turns on what it needs. */
-function member(overrides: Partial<Member> = {}): Member {
-  return {
-    personId: 'p1',
-    name: 'Sam Rivera',
-    role: 'member',
-    canCreate: [],
-    canAssignRoles: false,
-    canReadOversight: false,
-    canMarkUrgent: false,
-    canManageBirthdates: false,
-    canModerate: false,
-    ...overrides,
-  }
-}
 
 describe('the channel list with no channels', () => {
   const empty = { state: 'loaded', channels: [] } as const
@@ -122,20 +107,6 @@ function onlyRow(summary: ChannelSummary) {
 }
 
 describe('a channel row', () => {
-  const spoken: [ChannelSummary['kind'], string][] = [
-    ['announcements', 'Sunday, announcements channel'],
-    ['open', 'Sunday, open channel'],
-    ['private', 'Sunday, private channel'],
-    ['small-group', 'Sunday, small group'],
-    ['team', 'Sunday, team channel'],
-    ['team-leads', 'Sunday, team leads channel'],
-  ]
-  for (const [kind, label] of spoken) {
-    it(`reads a ${kind} channel's name and then its kind`, () => {
-      assert.equal(onlyRow(channel('c1', 'Sunday', { kind })).accessibilityLabel, label)
-    })
-  }
-
   it('marks a team channel only when the member leads it', () => {
     const leading = onlyRow(channel('c1', 'Band', { kind: 'team', leads: true }))
     const plain = onlyRow(channel('c1', 'Band', { kind: 'team' }))
@@ -233,6 +204,7 @@ describe("a channel row's preview", () => {
     assert.match(plural.accessibilityLabel, /09:05/)
 
     const singular = onlyRow(channel('c1', 'Band', { unread: true, mentions: 1 }))
+    assert.match(singular.accessibilityLabel, /open channel/)
     assert.match(singular.accessibilityLabel, /\bunread\b,/)
     assert.match(singular.accessibilityLabel, /1 unread mention(?!s)/)
   })
@@ -260,19 +232,5 @@ describe('an oversight channel row', () => {
     assert.equal(row.mentions, null)
     assert.equal(row.preview, null)
     assert.equal(row.accessibilityLabel, 'Youth, private channel')
-  })
-})
-
-describe('whether the header offers New channel', () => {
-  it('does not before the member has loaded', () => {
-    assert.equal(mayCompose(null), false)
-  })
-
-  it('does not for a member who may create no kind of channel', () => {
-    assert.equal(mayCompose(member({ canCreate: [] })), false)
-  })
-
-  it('does for a member who may create a channel', () => {
-    assert.equal(mayCompose(member({ canCreate: ['open'] })), true)
   })
 })

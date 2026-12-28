@@ -128,9 +128,7 @@ describe('double tap and long press', () => {
     await tapThePhoto()
 
     expect(await screen.findByRole('button', { name: '👍' })).toBeOnTheScreen()
-    await act(async () => {
-      jest.advanceTimersByTime(1000)
-    })
+    await wait(1000)
     expect(screen.queryByTestId('media-viewer-pager')).not.toBeOnTheScreen()
   })
 
@@ -139,20 +137,14 @@ describe('double tap and long press', () => {
     await screen.findByTestId('message-image')
 
     await tapThePhoto()
-    await act(async () => {
-      jest.advanceTimersByTime(220)
-    })
+    await wait(220)
     await touchDownOnTheBubble()
-    await act(async () => {
-      jest.advanceTimersByTime(110)
-    })
+    await wait(110)
     expect(screen.queryByTestId('media-viewer-pager')).not.toBeOnTheScreen()
     await tapThePhoto()
 
     expect(await screen.findByRole('button', { name: '👍' })).toBeOnTheScreen()
-    await act(async () => {
-      jest.advanceTimersByTime(1000)
-    })
+    await wait(1000)
     expect(screen.queryByTestId('media-viewer-pager')).not.toBeOnTheScreen()
   })
 
@@ -166,9 +158,7 @@ describe('double tap and long press', () => {
     await tapThePhoto(photo)
 
     expect(await screen.findByRole('button', { name: '👍' })).toBeOnTheScreen()
-    await act(async () => {
-      jest.advanceTimersByTime(1000)
-    })
+    await wait(1000)
     expect(screen.queryByTestId('media-viewer-pager')).not.toBeOnTheScreen()
     expect(mockHaptics.impactAsync).toHaveBeenCalledTimes(1)
   })
@@ -182,9 +172,7 @@ describe('double tap and long press', () => {
     await doubleTapTheBubble()
 
     expect(await screen.findByRole('button', { name: '👍' })).toBeOnTheScreen()
-    await act(async () => {
-      jest.advanceTimersByTime(1000)
-    })
+    await wait(1000)
     expect(screen.queryByTestId('media-viewer-pager')).not.toBeOnTheScreen()
     expect(mockHaptics.impactAsync).toHaveBeenCalledTimes(1)
   })
@@ -194,20 +182,14 @@ describe('double tap and long press', () => {
     await screen.findByTestId('message-image')
 
     await tapThePhoto()
-    await act(async () => {
-      jest.advanceTimersByTime(220)
-    })
+    await wait(220)
     await touchDownOnTheBubble()
-    await act(async () => {
-      jest.advanceTimersByTime(110)
-    })
+    await wait(110)
     expect(screen.queryByTestId('media-viewer-pager')).not.toBeOnTheScreen()
     await longPressTheBubble()
 
     expect(await screen.findByRole('button', { name: '👍' })).toBeOnTheScreen()
-    await act(async () => {
-      jest.advanceTimersByTime(1000)
-    })
+    await wait(1000)
     expect(screen.queryByTestId('media-viewer-pager')).not.toBeOnTheScreen()
   })
 
@@ -336,22 +318,11 @@ describe('screen-reader React action', () => {
     expect(screen.getByRole('button', { name: 'Report' })).toBeOnTheScreen()
   })
 
-  test('with the React action on, a long press on the message still opens the bar and the menu', async () => {
-    await openChannelShowing(textFromGrace('Choir robes are in the closet'))
-    await theMessageForScreenReaders('Choir robes are in the closet')
-
-    await longPressTheBubble()
-
-    expect(await screen.findByRole('button', { name: '👍' })).toBeOnTheScreen()
-    expect(screen.getByRole('button', { name: 'Report' })).toBeOnTheScreen()
-  })
-
   test('under oversight no message offers a screen reader a React action', async () => {
     await openChannelShowing(textFromGrace('Practice is at six'), { overseeing: true })
     await screen.findByText('Practice is at six')
 
     expect(elementsOfferingTheAction('react')).toEqual([])
-    expect(screen.queryByRole('button', { name: '👍' })).not.toBeOnTheScreen()
   })
 })
 

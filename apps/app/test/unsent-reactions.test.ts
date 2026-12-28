@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { Member, Message, Reaction } from '@phon/api-types'
 import { toChatMessages } from '../src/channel-messages.ts'
 import {
   type ReactionTry,
@@ -10,32 +9,9 @@ import {
   tried,
   withUnsentReactions,
 } from '../src/unsent-reactions.ts'
+import { member, message } from './fixtures.ts'
 
-const ME: Member = {
-  personId: 'person-1',
-  name: 'Ada Example',
-  role: 'member',
-  canCreate: [],
-  canAssignRoles: false,
-  canReadOversight: false,
-  canMarkUrgent: false,
-  canManageBirthdates: false,
-  canModerate: false,
-}
-
-function message(reactions: Reaction[]): Message {
-  return {
-    id: 'message-1',
-    churchId: 'church-1',
-    channelId: 'channel-1',
-    authorId: 'person-2',
-    body: 'Who is bringing the coffee?',
-    sentAt: '2026-12-01T09:01:00.000Z',
-    mentions: [],
-    image: null,
-    reactions,
-  }
-}
+const ME = member()
 
 function reaction(fields: Partial<ReactionTry> = {}): ReactionTry {
   return { messageId: 'message-1', emoji: '👍', wanted: true, state: 'not-sent', ...fields }
@@ -74,14 +50,14 @@ describe("the member's reactions that were not sent", () => {
   // phon#25: the server refuses a try on a deleted message too, so its pill could only fail again.
   it('shows no pill for one on a message marked as deleted', () => {
     const gone = { at: '2026-12-01T09:05:00.000Z', by: 'person-2' }
-    const rows = toChatMessages([{ ...message([]), deleted: gone }], ME)
+    const rows = toChatMessages([message({ deleted: gone })], ME)
     const [shown] = withUnsentReactions(rows, [reaction()], ME.personId)
     assert.deepEqual(shown?.reactions, [])
   })
 
   it("settles a reaction once the server's set agrees with it, whichever way it went", () => {
-    const mine = [message([{ emoji: '👍', personIds: ['person-1'] }])]
-    const none = [message([])]
+    const mine = [message({ reactions: [{ emoji: '👍', personIds: ['person-1'] }] })]
+    const none = [message()]
     assert.deepEqual(settleReactions([reaction()], mine, 'person-1'), [])
     assert.deepEqual(settleReactions([reaction()], none, 'person-1'), [reaction()])
     const takenOff = reaction({ wanted: false })
@@ -94,7 +70,10 @@ describe("the member's reactions that were not sent", () => {
   })
 
   it('adds a pill nobody is under for an unsent emoji, and marks one already there', () => {
-    const rows = toChatMessages([message([{ emoji: '❤️', personIds: ['person-2'] }])], ME)
+    const rows = toChatMessages(
+      [message({ reactions: [{ emoji: '❤️', personIds: ['person-2'] }] })],
+      ME,
+    )
     const [row] = withUnsentReactions(rows, [reaction(), reaction({ emoji: '❤️' })], 'person-1')
     assert.deepEqual(row?.reactions, [
       { emoji: '❤️', userIds: ['person-2'] },
@@ -104,7 +83,10 @@ describe("the member's reactions that were not sent", () => {
   })
 
   it('marks nothing while a reaction is on its way, or once the row already shows it', () => {
-    const rows = toChatMessages([message([{ emoji: '👍', personIds: ['person-1'] }])], ME)
+    const rows = toChatMessages(
+      [message({ reactions: [{ emoji: '👍', personIds: ['person-1'] }] })],
+      ME,
+    )
     assert.deepEqual(withUnsentReactions(rows, [reaction()], 'person-1'), rows)
     const waiting = reaction({ emoji: '❤️', state: 'sending' })
     assert.deepEqual(withUnsentReactions(rows, [waiting], 'person-1'), rows)

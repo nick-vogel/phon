@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { keepsAsPicked, LONG_SIDE, uploadSize } from '../src/photo-size.ts'
+import { keepsAsPicked, uploadSize } from '../src/photo-size.ts'
 
 describe('the size a picked photo uploads at', () => {
   it('scales a 4032x3024 photo to 2048x1536', () => {
@@ -16,7 +16,6 @@ describe('the size a picked photo uploads at', () => {
   })
 
   it('keeps a photo whose long side is already 2048', () => {
-    assert.equal(LONG_SIDE, 2048)
     assert.deepEqual(uploadSize(2048, 1536), { width: 2048, height: 1536 })
   })
 })

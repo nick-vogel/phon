@@ -4,11 +4,11 @@ import { NO_LONGER_A_MEMBER } from '../../src/channel-close'
 
 /**
  * The channel's WebSocket for a router test: `fakes.ts` leaves it to the test that reaches it, and
- * this is the stand-in the reaction tests share. A test calls `installChannelSocket` before it
- * starts the app; every socket the channel screen opens from then on is a fake that opens, so the
- * screen reads its history and sends frames, until the test drops the connection, after which no
- * socket opens and a send finds none open. Each frame the screen sends is recorded as the server
- * would read it.
+ * this is the stand-in every router test of a channel shares. A test calls `installChannelSocket`
+ * before it starts the app; every socket the channel screen opens from then on is a fake that
+ * opens, so the screen reads its history and sends frames, until the test drops the connection,
+ * after which no socket opens and a send finds none open. Each frame the screen sends is recorded
+ * as the server would read it.
  */
 
 /** What a test reads and does through the installed fake. */

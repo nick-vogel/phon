@@ -2,22 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { Member } from '@phon/api-types'
 import { settingsSections } from '../src/settings-sections.ts'
-
-/** A member with no permissions; each test turns on what it needs. */
-function member(overrides: Partial<Member> = {}): Member {
-  return {
-    personId: 'p1',
-    name: 'Sam Rivera',
-    role: 'member',
-    canCreate: [],
-    canAssignRoles: false,
-    canReadOversight: false,
-    canMarkUrgent: false,
-    canManageBirthdates: false,
-    canModerate: false,
-    ...overrides,
-  }
-}
+import { member } from './fixtures.ts'
 
 function sectionKeys(me: Member | null): string[] {
   return settingsSections(me).map((section) => section.key)

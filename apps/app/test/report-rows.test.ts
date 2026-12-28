@@ -1,25 +1,11 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { Message, Report } from '@phon/api-types'
+import type { Report } from '@phon/api-types'
 import { reportRows } from '../src/report-rows.ts'
+import { message } from './fixtures.ts'
 
 /** A fixed clock face, so the reported row does not depend on the machine's locale. */
 const formatTime = (iso: string) => `at ${iso}`
-
-function message(overrides: Partial<Message> = {}): Message {
-  return {
-    id: 'm1',
-    churchId: 'church',
-    channelId: 'c1',
-    authorId: 'author',
-    body: 'See you Sunday',
-    sentAt: '2026-11-01T09:00:00.000Z',
-    mentions: [],
-    image: null,
-    reactions: [],
-    ...overrides,
-  }
-}
 
 function report(overrides: Partial<Report> = {}): Report {
   return {

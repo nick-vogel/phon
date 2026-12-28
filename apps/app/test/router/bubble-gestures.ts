@@ -1,10 +1,9 @@
-import type { ChannelHistory, ChannelList, Member, Message } from '@phon/api-types'
+import type { ChannelList, Message } from '@phon/api-types'
 import { act, fireEvent, screen, waitFor } from 'expo-router/testing-library'
-import type { SharedValue } from 'react-native-reanimated'
-import { saveSession } from '../../src/api/session'
-import { markUrgentSetupSeen } from '../../src/urgent-setup'
+import { member, message } from '../fixtures'
 import { installChannelSocket } from './channel-socket'
-import { answerServer } from './fakes'
+import './shared-value-modify'
+import { signIn } from './signed-in'
 import { startApp } from './start-app'
 
 export type HostElement = NonNullable<typeof screen.root>
@@ -30,23 +29,6 @@ const { State } = jest.requireActual<typeof import('react-native-gesture-handler
 const TOUCHES_DOWN = 1
 const TOUCHES_UP = 3
 const TOUCHES_CANCEL = 4
-
-// Reanimated's mock (4.7.1) gives a shared value no `modify`, which the chat library's floating
-// day header calls once the message list is laid out. This adds it, as the real one behaves.
-type UseSharedValue = <Value>(initial: Value) => SharedValue<Value>
-const reanimated = jest.requireMock<{ useSharedValue: UseSharedValue }>('react-native-reanimated')
-const mockedUseSharedValue = reanimated.useSharedValue
-reanimated.useSharedValue = <Value>(initial: Value) => {
-  const shared = mockedUseSharedValue(initial)
-  return new Proxy(shared, {
-    get(target, property) {
-      if (property === 'modify') {
-        return (modifier: (value: Value) => Value) => target.set(modifier(target.get()))
-      }
-      return Reflect.get(target, property)
-    },
-  })
-}
 
 // The device's file system, where the app downloads a posted image before the chat shows it
 // (`src/api/images.ts`). The download lands at once, and the chat shows the file's URI.
@@ -86,17 +68,7 @@ const GRACE = { personId: 'person-2', name: 'Grace Example' }
 
 /** A text message from Grace, who is not the reader, so its menu offers Report. */
 export function textFromGrace(body: string): Message {
-  return {
-    id: 'message-1',
-    churchId: 'church-1',
-    channelId: CHANNEL_ID,
-    authorId: GRACE.personId,
-    body,
-    sentAt: '2026-12-01T09:00:00.000Z',
-    mentions: [],
-    image: null,
-    reactions: [],
-  }
+  return message({ authorId: GRACE.personId, body })
 }
 
 /** A photo from Grace, with no caption. */
@@ -110,21 +82,11 @@ export function photoFromGrace(): Message {
  * so the channel shows one message.
  */
 export async function openChannelShowing(
-  message: Message,
+  shown: Message,
   { overseeing = false }: { overseeing?: boolean } = {},
 ): Promise<void> {
   installChannelSocket()
-  const me: Member = {
-    personId: 'person-1',
-    name: 'Ada Example',
-    role: overseeing ? 'admin' : 'member',
-    canCreate: [],
-    canAssignRoles: false,
-    canReadOversight: overseeing,
-    canMarkUrgent: false,
-    canManageBirthdates: false,
-    canModerate: false,
-  }
+  const me = member({ role: overseeing ? 'admin' : 'member', canReadOversight: overseeing })
   const channels: ChannelList = {
     channels: [
       {
@@ -136,14 +98,7 @@ export async function openChannelShowing(
       },
     ],
   }
-  const history: ChannelHistory = { messages: [message], authors: [GRACE] }
-  await saveSession('test-session')
-  await markUrgentSetupSeen()
-  answerServer('GET', '/me/oversight-notice', { status: 200, body: { seen: true } })
-  answerServer('GET', '/me', { status: 200, body: me })
-  answerServer('GET', '/channels', { status: 200, body: channels })
-  answerServer('GET', `/channels/${CHANNEL_ID}/messages`, { status: 200, body: history })
-  answerServer('GET', `/channels/${CHANNEL_ID}/people`, { status: 200, body: { people: [] } })
+  await signIn({ me, channels, history: { messages: [shown], authors: [GRACE] } })
   await startApp({ initialUrl: '/' })
   await fireEvent.press(await screen.findByText('Welcome'))
   await layOutTheMessageList()

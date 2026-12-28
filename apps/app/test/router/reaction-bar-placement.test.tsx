@@ -86,6 +86,21 @@ const makeSharedValue = reanimated.useSharedValue
 ;(reanimated as { useSharedValue: unknown }).useSharedValue = (init: unknown) =>
   useState(() => makeSharedValue(init))[0]
 
+/** Opens the menu of a short message whose bubble is at `frame`, with a long press on it. */
+async function openTheMenuOn(frame: Frame): Promise<void> {
+  await openChannelShowing(textFromGrace('This is a short message'))
+  await screen.findByText('This is a short message')
+  measureTheBubbleAs(frame)
+  await longPressTheBubble({ absoluteX: 299, absoluteY: frame.pageY + 15 })
+}
+
+/** The keyboard goes, and the open menu measures its message again. */
+function keyboardLeaves(): Promise<void> {
+  return act(async () => {
+    DeviceEventEmitter.emit('keyboardDidHide', null)
+  })
+}
+
 /**
  * Presses a button in the popup. On a phone the popup's `Modal` is its own window, but Jest draws
  * it inside the lifted message's hidden row, whose `pointerEvents` of `none` stops
@@ -169,12 +184,8 @@ function liftedMessageTop(text: string): number | undefined {
 // one-line bubble the bar opened 40 points below the message, over the next ones. The bar sits
 // just above the bubble, and the menu below it, so neither covers the message.
 test('a long press on a one-line bubble opens the bar just above it and the menu below it', async () => {
-  await openChannelShowing(textFromGrace('This is a short message'))
-  await screen.findByText('This is a short message')
   const bubble = { pageX: 205, pageY: 286, width: 188, height: 30 }
-  measureTheBubbleAs(bubble)
-
-  await longPressTheBubble({ absoluteX: 299, absoluteY: 301 })
+  await openTheMenuOn(bubble)
 
   const barTop = placedTop(await screen.findByRole('button', { name: '👍' }))
   const barBottom = barTop + BAR_HEIGHT
@@ -185,12 +196,8 @@ test('a long press on a one-line bubble opens the bar just above it and the menu
 })
 
 test('with no room above the bubble, the bar opens just below it', async () => {
-  await openChannelShowing(textFromGrace('This is a short message'))
-  await screen.findByText('This is a short message')
   const bubble = { pageX: 205, pageY: 60, width: 188, height: 30 }
-  measureTheBubbleAs(bubble)
-
-  await longPressTheBubble({ absoluteX: 299, absoluteY: 75 })
+  await openTheMenuOn(bubble)
 
   const barTop = placedTop(await screen.findByRole('button', { name: '👍' }))
   const bubbleBottom = bubble.pageY + bubble.height
@@ -201,18 +208,13 @@ test('with no room above the bubble, the bar opens just below it', async () => {
 // Opened with no room above the message, the bar and card stack below it. Once the keyboard leaves
 // and the message drops, there is room above, so the card's distance from the bar has to change.
 test('when the message moves while the menu is open, the bar and card take the new placement', async () => {
-  await openChannelShowing(textFromGrace('This is a short message'))
-  await screen.findByText('This is a short message')
   const opened = { pageX: 205, pageY: 60, width: 188, height: 30 }
-  measureTheBubbleAs(opened)
-  await longPressTheBubble({ absoluteX: 299, absoluteY: 75 })
+  await openTheMenuOn(opened)
   await screen.findByRole('button', { name: '👍' })
 
   const moved = { ...opened, pageY: opened.pageY + 300 }
   measureTheBubbleAs(moved)
-  await act(async () => {
-    DeviceEventEmitter.emit('keyboardDidHide', null)
-  })
+  await keyboardLeaves()
   await act(async () => {
     jest.advanceTimersByTime(KEYBOARD_SETTLE_MS)
   })
@@ -228,17 +230,12 @@ test('when the message moves while the menu is open, the bar and card take the n
 // Opened above the middle of the screen, the bar sits above the message. Once the keyboard leaves
 // and the message drops near the bottom, the expanded emoji panel must still fit on the screen.
 test('when the message moves while the menu is open, the expanded emoji panel stays on screen', async () => {
-  await openChannelShowing(textFromGrace('This is a short message'))
-  await screen.findByText('This is a short message')
   const opened = { pageX: 205, pageY: 900, width: 188, height: 30 }
-  measureTheBubbleAs(opened)
-  await longPressTheBubble({ absoluteX: 299, absoluteY: 915 })
+  await openTheMenuOn(opened)
   await screen.findByRole('button', { name: '👍' })
 
   measureTheBubbleAs({ ...opened, pageY: opened.pageY + 300 })
-  await act(async () => {
-    DeviceEventEmitter.emit('keyboardDidHide', null)
-  })
+  await keyboardLeaves()
   await act(async () => {
     jest.advanceTimersByTime(KEYBOARD_SETTLE_MS)
   })
@@ -277,18 +274,13 @@ test('the lifted message shows its reaction pills under it, and the menu opens c
 // there is room above it, so the card's distance from the bar changes while the popup glides. The
 // glide has to start from where the card was drawn (phon#38).
 test('when the message moves while the menu is open, the menu card does not jump before it glides', async () => {
-  await openChannelShowing(textFromGrace('This is a short message'))
-  await screen.findByText('This is a short message')
   const opened = { pageX: 205, pageY: 60, width: 188, height: 30 }
-  measureTheBubbleAs(opened)
-  await longPressTheBubble({ absoluteX: 299, absoluteY: 75 })
+  await openTheMenuOn(opened)
   const cardTop = placedTop(await screen.findByRole('button', { name: 'Report' }))
 
   stopGlidesAt(0)
   measureTheBubbleAs({ ...opened, pageY: opened.pageY + 300 })
-  await act(async () => {
-    DeviceEventEmitter.emit('keyboardDidHide', null)
-  })
+  await keyboardLeaves()
 
   expect(placedTop(screen.getByRole('button', { name: 'Report' }))).toBe(cardTop)
 })
@@ -296,26 +288,19 @@ test('when the message moves while the menu is open, the menu card does not jump
 // The lifted message used to be at its new place at once, in the way of the card still gliding
 // there. The two set off together, so the card stays clear of the message all the way (phon#38).
 test('when the message moves while the menu is open, the lifted message glides with the card', async () => {
-  await openChannelShowing(textFromGrace('This is a short message'))
-  await screen.findByText('This is a short message')
   const opened = { pageX: 205, pageY: 60, width: 188, height: 30 }
-  measureTheBubbleAs(opened)
-  await longPressTheBubble({ absoluteX: 299, absoluteY: 75 })
+  await openTheMenuOn(opened)
   await screen.findByRole('button', { name: 'Report' })
   const moved = { ...opened, pageY: opened.pageY + 300 }
   measureTheBubbleAs(moved)
 
   stopGlidesAt(0)
-  await act(async () => {
-    DeviceEventEmitter.emit('keyboardDidHide', null)
-  })
+  await keyboardLeaves()
   expect(liftedMessageTop('This is a short message')).toBe(opened.pageY)
 
   ;(reanimated as { withTiming: unknown }).withTiming = withTiming
   measureTheBubbleAs({ ...moved, pageY: moved.pageY + 1 })
-  await act(async () => {
-    DeviceEventEmitter.emit('keyboardDidHide', null)
-  })
+  await keyboardLeaves()
   expect(liftedMessageTop('This is a short message')).toBe(moved.pageY + 1)
 })
 
@@ -328,19 +313,14 @@ test.each([
 ])(
   'when a %s message drops to where the card fits only above it, the card does not cross it (phon#38)',
   async (_, opened) => {
-    await openChannelShowing(textFromGrace('This is a short message'))
-    await screen.findByText('This is a short message')
-    measureTheBubbleAs(opened)
-    await longPressTheBubble({ absoluteX: 299, absoluteY: opened.pageY + 15 })
+    await openTheMenuOn(opened)
     const card = await screen.findByRole('button', { name: 'Report' })
     expect(placedTop(card)).toBeGreaterThanOrEqual(opened.pageY + opened.height)
 
     stopGlidesAt(0.5)
     const moved = { ...opened, pageY: opened.pageY + 300 }
     measureTheBubbleAs(moved)
-    await act(async () => {
-      DeviceEventEmitter.emit('keyboardDidHide', null)
-    })
+    await keyboardLeaves()
 
     expect(liftedMessageTop('This is a short message')).toBe(moved.pageY)
     const cardTop = placedTop(screen.getByRole('button', { name: 'Report' }))
@@ -351,20 +331,15 @@ test.each([
 // With the emoji panel already open, a message that drops near the bottom moves the panel to a new
 // place. The glide there has to start from where the panel was drawn (phon#42).
 test('when the message moves while the emoji panel is open, the panel does not jump before it glides', async () => {
-  await openChannelShowing(textFromGrace('This is a short message'))
-  await screen.findByText('This is a short message')
   const opened = { pageX: 205, pageY: 900, width: 188, height: 30 }
-  measureTheBubbleAs(opened)
-  await longPressTheBubble({ absoluteX: 299, absoluteY: 915 })
+  await openTheMenuOn(opened)
   await pressInThePopup(await screen.findByRole('button', { name: 'more reactions' }))
   const panel = placedFrame(screen.getByRole('button', { name: 'more reactions' }))
   expect(panel.height).toBeGreaterThan(BAR_HEIGHT)
 
   stopGlidesAt(0)
   measureTheBubbleAs({ ...opened, pageY: opened.pageY + 300 })
-  await act(async () => {
-    DeviceEventEmitter.emit('keyboardDidHide', null)
-  })
+  await keyboardLeaves()
 
   expect(placedTop(screen.getByRole('button', { name: 'more reactions' }))).toBe(panel.top)
 })

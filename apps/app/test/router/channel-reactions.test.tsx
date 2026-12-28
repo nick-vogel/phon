@@ -2,13 +2,12 @@ import type { ChannelHistory, ChannelList, ChannelPeople, Member, Message } from
 import { render } from '@testing-library/react-native'
 import { fireEvent, screen, within } from 'expo-router/testing-library'
 import { StyleSheet } from 'react-native'
-import { saveSession } from '../../src/api/session'
 import { toChatMessages } from '../../src/channel-messages'
 import { reactionsDisplay } from '../../src/chat-reactions'
-import { markUrgentSetupSeen } from '../../src/urgent-setup'
+import { message as textMessage } from '../fixtures'
 import { installChannelSocket } from './channel-socket'
 import { layOutChat } from './chat-layout'
-import { answerServer } from './fakes'
+import { MEMBER, signIn } from './signed-in'
 import { startApp } from './start-app'
 
 // What these tests cannot observe, and the Simulator walk that covers them: see `startApp` and
@@ -17,18 +16,6 @@ import { startApp } from './start-app'
 // reactors sheet's look and placement, long-press timing, the Android back gesture, VoiceOver and
 // TalkBack reading the pills or listing the pill's action in their own menus, and VoiceOver's
 // escape gesture are for the Simulator walk. They observe the accessibility tree and Modal props.
-
-const MEMBER: Member = {
-  personId: 'person-1',
-  name: 'Ada Example',
-  role: 'member',
-  canCreate: [],
-  canAssignRoles: false,
-  canReadOversight: false,
-  canMarkUrgent: false,
-  canManageBirthdates: false,
-  canModerate: false,
-}
 
 const ADMIN: Member = {
   personId: 'person-9',
@@ -42,26 +29,12 @@ const ADMIN: Member = {
   canModerate: true,
 }
 
-const CHANNELS: ChannelList = {
-  channels: [{ id: 'channel-1', name: 'Welcome', kind: 'open', canPost: true }],
-}
-
 const OVERSIGHT_CHANNELS: ChannelList = {
   channels: [{ id: 'channel-1', name: 'Elders', kind: 'private', canPost: false, oversight: true }],
 }
 
 function message(id: string, authorId: string, body: string, minute: number): Message {
-  return {
-    id,
-    churchId: 'church-1',
-    channelId: 'channel-1',
-    authorId,
-    body,
-    sentAt: `2026-12-01T09:0${minute}:00.000Z`,
-    mentions: [],
-    image: null,
-    reactions: [],
-  }
+  return textMessage({ id, authorId, body, sentAt: `2026-12-01T09:0${minute}:00.000Z` })
 }
 
 const PEOPLE: ChannelPeople = {
@@ -69,6 +42,17 @@ const PEOPLE: ChannelPeople = {
     { personId: 'person-2', name: 'Bea Example' },
     { personId: 'person-3', name: 'Cal Example' },
   ],
+}
+
+/** Opens the channel on this history, as the member unless the test names someone else. */
+async function openChannel(history: ChannelHistory, me = MEMBER) {
+  const socket = installChannelSocket()
+  await signIn({ me, history, people: PEOPLE })
+  await startApp({ initialUrl: '/' })
+  await fireEvent.press(await screen.findByText('Welcome'))
+  await screen.findByRole('button', { name: 'Send' })
+  await layOutChat()
+  return socket
 }
 
 // phon#14: Phon's own pills under the bubble, in place of the chat library's.
@@ -89,18 +73,7 @@ test("a message's reactions show as pills under it, and a tap on one adds or tak
     ],
     authors: [{ personId: 'person-2', name: 'Bea Example', avatar: null }],
   }
-  const socket = installChannelSocket()
-  await saveSession('test-session')
-  await markUrgentSetupSeen()
-  answerServer('GET', '/me/oversight-notice', { status: 200, body: { seen: true } })
-  answerServer('GET', '/me', { status: 200, body: MEMBER })
-  answerServer('GET', '/channels', { status: 200, body: CHANNELS })
-  answerServer('GET', '/channels/channel-1/messages', { status: 200, body: history })
-  answerServer('GET', '/channels/channel-1/people', { status: 200, body: PEOPLE })
-  await startApp({ initialUrl: '/' })
-  await fireEvent.press(await screen.findByText('Welcome'))
-  await screen.findByRole('button', { name: 'Send' })
-  await layOutChat()
+  const socket = await openChannel(history)
   expect(screen.getByText('I will')).toBeTruthy()
 
   const mine = screen.getByRole('button', { name: '👍, 2 people, including you' })
@@ -156,15 +129,11 @@ test('an admin reading by oversight sees the pills, and a tap on one sends nothi
     authors: [{ personId: 'person-2', name: 'Bea Example', avatar: null }],
   }
   const socket = installChannelSocket()
-  await saveSession('test-session')
-  await markUrgentSetupSeen()
-  answerServer('GET', '/me/oversight-notice', { status: 200, body: { seen: true } })
-  answerServer('GET', '/me', { status: 200, body: ADMIN })
-  answerServer('GET', '/channels', { status: 200, body: OVERSIGHT_CHANNELS })
-  answerServer('GET', '/channels/channel-1/messages', { status: 200, body: history })
-  answerServer('GET', '/channels/channel-1/people', {
-    status: 200,
-    body: { people: [{ personId: 'person-2', name: 'Bea Example' }] },
+  await signIn({
+    me: ADMIN,
+    channels: OVERSIGHT_CHANNELS,
+    history,
+    people: { people: [{ personId: 'person-2', name: 'Bea Example' }] },
   })
   await startApp({ initialUrl: '/' })
   await fireEvent.press(await screen.findByText('Elders'))
@@ -209,18 +178,7 @@ test('a long press on a reaction pill, or its screen-reader action, opens a shee
     expect(shown.getByRole('header', { name: '❤️, 1 person' })).toBeTruthy()
   }
 
-  const socket = installChannelSocket()
-  await saveSession('test-session')
-  await markUrgentSetupSeen()
-  answerServer('GET', '/me/oversight-notice', { status: 200, body: { seen: true } })
-  answerServer('GET', '/me', { status: 200, body: MEMBER })
-  answerServer('GET', '/channels', { status: 200, body: CHANNELS })
-  answerServer('GET', '/channels/channel-1/messages', { status: 200, body: history })
-  answerServer('GET', '/channels/channel-1/people', { status: 200, body: PEOPLE })
-  await startApp({ initialUrl: '/' })
-  await fireEvent.press(await screen.findByText('Welcome'))
-  await screen.findByRole('button', { name: 'Send' })
-  await layOutChat()
+  const socket = await openChannel(history)
   expect(screen.getByText('Who is bringing the coffee?')).toBeTruthy()
   expect(screen.queryByLabelText('Who reacted')).toBeNull()
 
@@ -280,18 +238,7 @@ test('an open who-reacted sheet closes when its message is marked deleted', asyn
     messages: [reacted],
     authors: [{ personId: 'person-2', name: 'Bea Example', avatar: null }],
   }
-  const socket = installChannelSocket()
-  await saveSession('test-session')
-  await markUrgentSetupSeen()
-  answerServer('GET', '/me/oversight-notice', { status: 200, body: { seen: true } })
-  answerServer('GET', '/me', { status: 200, body: ADMIN })
-  answerServer('GET', '/channels', { status: 200, body: CHANNELS })
-  answerServer('GET', '/channels/channel-1/messages', { status: 200, body: history })
-  answerServer('GET', '/channels/channel-1/people', { status: 200, body: PEOPLE })
-  await startApp({ initialUrl: '/' })
-  await fireEvent.press(await screen.findByText('Welcome'))
-  await screen.findByRole('button', { name: 'Send' })
-  await layOutChat()
+  const socket = await openChannel(history, ADMIN)
   await fireEvent(screen.getByRole('button', { name: '👍, 1 person' }), 'longPress')
   expect(screen.getByLabelText('Who reacted')).toBeTruthy()
 
@@ -358,18 +305,7 @@ test('the avatar beside a message is raised above its reaction pills, however ma
       { personId: 'person-3', name: 'Cal Example', avatar: null },
     ],
   }
-  installChannelSocket()
-  await saveSession('test-session')
-  await markUrgentSetupSeen()
-  answerServer('GET', '/me/oversight-notice', { status: 200, body: { seen: true } })
-  answerServer('GET', '/me', { status: 200, body: MEMBER })
-  answerServer('GET', '/channels', { status: 200, body: CHANNELS })
-  answerServer('GET', '/channels/channel-1/messages', { status: 200, body: history })
-  answerServer('GET', '/channels/channel-1/people', { status: 200, body: PEOPLE })
-  await startApp({ initialUrl: '/' })
-  await fireEvent.press(await screen.findByText('Welcome'))
-  await screen.findByRole('button', { name: 'Send' })
-  await layOutChat()
+  await openChannel(history)
 
   const pillRow = screen.getByRole('button', { name: '👍, 1 person' }).parent
   if (pillRow === null) throw new Error('The pill is in no row')

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { Gif } from '@phon/api-types'
-import { appendPage, GIF_SEARCH_PLACEHOLDER } from '../src/gif-search.ts'
+import { appendPage } from '../src/gif-search.ts'
 
 function gif(id: string): Gif {
   const file = { url: `https://static.klipy.com/ii/${id}/sm.gif`, width: 220, height: 220 }
@@ -9,10 +9,6 @@ function gif(id: string): Gif {
 }
 
 describe('the GIF picker', () => {
-  it('shows "Search KLIPY" in its search field, the attribution KLIPY requires', () => {
-    assert.equal(GIF_SEARCH_PLACEHOLDER, 'Search KLIPY')
-  })
-
   it('adds a later page after the GIFs already shown', () => {
     const shown = [gif('wave'), gif('clap')]
 

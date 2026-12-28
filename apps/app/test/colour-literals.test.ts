@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
@@ -14,185 +15,39 @@ const APP_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const SCANNED = ['app', 'src', 'scripts']
 const THEME_MODULE = 'src/theme/'
 
-/** The CSS named colours, `transparent` included: React Native takes each of them as a colour. */
-const NAMED_COLOURS = [
-  'aliceblue',
-  'antiquewhite',
-  'aqua',
-  'aquamarine',
-  'azure',
-  'beige',
-  'bisque',
-  'black',
-  'blanchedalmond',
-  'blue',
-  'blueviolet',
-  'brown',
-  'burlywood',
-  'cadetblue',
-  'chartreuse',
-  'chocolate',
-  'coral',
-  'cornflowerblue',
-  'cornsilk',
-  'crimson',
-  'cyan',
-  'darkblue',
-  'darkcyan',
-  'darkgoldenrod',
-  'darkgray',
-  'darkgreen',
-  'darkgrey',
-  'darkkhaki',
-  'darkmagenta',
-  'darkolivegreen',
-  'darkorange',
-  'darkorchid',
-  'darkred',
-  'darksalmon',
-  'darkseagreen',
-  'darkslateblue',
-  'darkslategray',
-  'darkslategrey',
-  'darkturquoise',
-  'darkviolet',
-  'deeppink',
-  'deepskyblue',
-  'dimgray',
-  'dimgrey',
-  'dodgerblue',
-  'firebrick',
-  'floralwhite',
-  'forestgreen',
-  'fuchsia',
-  'gainsboro',
-  'ghostwhite',
-  'gold',
-  'goldenrod',
-  'gray',
-  'green',
-  'greenyellow',
-  'grey',
-  'honeydew',
-  'hotpink',
-  'indianred',
-  'indigo',
-  'ivory',
-  'khaki',
-  'lavender',
-  'lavenderblush',
-  'lawngreen',
-  'lemonchiffon',
-  'lightblue',
-  'lightcoral',
-  'lightcyan',
-  'lightgoldenrodyellow',
-  'lightgray',
-  'lightgreen',
-  'lightgrey',
-  'lightpink',
-  'lightsalmon',
-  'lightseagreen',
-  'lightskyblue',
-  'lightslategray',
-  'lightslategrey',
-  'lightsteelblue',
-  'lightyellow',
-  'lime',
-  'limegreen',
-  'linen',
-  'magenta',
-  'maroon',
-  'mediumaquamarine',
-  'mediumblue',
-  'mediumorchid',
-  'mediumpurple',
-  'mediumseagreen',
-  'mediumslateblue',
-  'mediumspringgreen',
-  'mediumturquoise',
-  'mediumvioletred',
-  'midnightblue',
-  'mintcream',
-  'mistyrose',
-  'moccasin',
-  'navajowhite',
-  'navy',
-  'oldlace',
-  'olive',
-  'olivedrab',
-  'orange',
-  'orangered',
-  'orchid',
-  'palegoldenrod',
-  'palegreen',
-  'paleturquoise',
-  'palevioletred',
-  'papayawhip',
-  'peachpuff',
-  'peru',
-  'pink',
-  'plum',
-  'powderblue',
-  'purple',
-  'rebeccapurple',
-  'red',
-  'rosybrown',
-  'royalblue',
-  'saddlebrown',
-  'salmon',
-  'sandybrown',
-  'seagreen',
-  'seashell',
-  'sienna',
-  'silver',
-  'skyblue',
-  'slateblue',
-  'slategray',
-  'slategrey',
-  'snow',
-  'springgreen',
-  'steelblue',
-  'tan',
-  'teal',
-  'thistle',
-  'tomato',
-  'transparent',
-  'turquoise',
-  'violet',
-  'wheat',
-  'white',
-  'whitesmoke',
-  'yellow',
-  'yellowgreen',
-]
+// What React Native itself takes as a colour. The app does not depend on the package, so it is found
+// through React Native.
+const reactNative = createRequire(
+  createRequire(import.meta.url).resolve('react-native/package.json'),
+)
+const normalizeColor: (colour: string) => number | null = reactNative(
+  '@react-native/normalize-colors',
+)
 
 const COLOUR_LITERAL = new RegExp(
   [
     // A hex colour, not preceded by a word character, so `phon#106` is an issue and not a colour.
     '(?<![\\w#])#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?![0-9a-z_])',
     // A colour function.
-    '\\b(?:rgba?|hsla?)\\(',
-    // A quoted string that is exactly a named colour.
-    `(['"\`])(?:${NAMED_COLOURS.join('|')})\\1`,
+    '\\b(?:rgba?|hsla?|hwb)\\(',
+    // A quoted word, a colour when React Native knows it by that name.
+    '([\'"`])([a-z]+)\\1',
   ].join('|'),
   'gi',
 )
 
 /** The colour literals in one line of source. */
 function colourLiterals(line: string): string[] {
-  return [...line.matchAll(COLOUR_LITERAL)].map((match) => match[0])
+  return [...line.matchAll(COLOUR_LITERAL)]
+    .filter(([, , word]) => word === undefined || normalizeColor(word.toLowerCase()) !== null)
+    .map(([literal]) => literal)
 }
 
 /** Every `.ts` and `.tsx` file the check scans, relative to `apps/app`, outside the theme module. */
 function scannedFiles(): string[] {
   return SCANNED.flatMap((dir) =>
     readdirSync(join(APP_ROOT, dir), { recursive: true, encoding: 'utf8' })
-      .map((path) =>
-        relative(APP_ROOT, join(APP_ROOT, dir, path))
-          .split('\\')
-          .join('/'),
-      )
+      .map((path) => `${dir}/${path}`)
       .filter((path) => /\.tsx?$/.test(path) && !path.startsWith(THEME_MODULE)),
   ).sort()
 }
@@ -213,7 +68,9 @@ describe('finding a colour literal', () => {
     assert.deepEqual(colourLiterals(`const tint = { light: '#FFF1C2' }`), ['#FFF1C2'])
     assert.deepEqual(colourLiterals(`borderColor: '#ffffff1a',`), ['#ffffff1a'])
     assert.deepEqual(colourLiterals(`backgroundColor: 'rgba(0, 0, 0, 0.5)',`), ['rgba('])
+    assert.deepEqual(colourLiterals(`color: 'hwb(210 0% 40%)',`), ['hwb('])
     assert.deepEqual(colourLiterals(`color: 'white',`), ["'white'"])
+    assert.deepEqual(colourLiterals(`color: 'White',`), ["'White'"])
     assert.deepEqual(colourLiterals(`backgroundColor: "transparent",`), ['"transparent"'])
   })
 

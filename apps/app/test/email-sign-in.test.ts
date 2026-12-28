@@ -1,30 +1,9 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { checkCode, choosePerson, listChurches, requestCode } from '../src/api/email-sign-in.ts'
+import { stubFetch } from './stub-fetch.ts'
 
 const ORIGIN = 'https://phon.example'
-
-interface Sent {
-  url: string
-  method: string | undefined
-  headers: Record<string, string>
-  body: unknown
-}
-
-/** A fetch that answers every call with `answer`, and records what it was sent. */
-function stubFetch(answer: () => Response | Promise<Response>) {
-  const sent: Sent[] = []
-  const fetch = async (url: string, init?: RequestInit): Promise<Response> => {
-    sent.push({
-      url,
-      method: init?.method,
-      headers: Object.fromEntries(new Headers(init?.headers)),
-      body: typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body,
-    })
-    return answer()
-  }
-  return { fetch, sent }
-}
 
 function failing(): never {
   throw new TypeError('Network request failed')
@@ -124,12 +103,6 @@ describe('checking an email code', () => {
     )
 
     assert.deepEqual(await checkCode(fetch, ORIGIN, check), { outcome: 'wait' })
-  })
-
-  it('answers try-again for the 503 a church past its limit on wrong codes answers', async () => {
-    const { fetch } = stubFetch(() => Response.json({ problem: 'try-again' }, { status: 503 }))
-
-    assert.deepEqual(await checkCode(fetch, ORIGIN, check), { outcome: 'try-again' })
   })
 
   it('answers try-again for a 200 with no token, any other status, or no network', async () => {

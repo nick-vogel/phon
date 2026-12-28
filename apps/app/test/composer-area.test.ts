@@ -30,10 +30,9 @@ describe('what sits in the composer area', () => {
       canMarkUrgent: true,
     })
     assert.equal(area.kind, 'read-only')
-    if (area.kind === 'read-only' && oversight.kind === 'oversight') {
-      assert.notEqual(area.reason, oversight.reason)
-      assert.match(area.reason, /post here/i)
-    }
+    assert.equal(oversight.kind, 'oversight')
+    assert.notEqual(area.reason, oversight.reason)
+    assert.match(area.reason, /post here/i)
   })
 
   it('offers the team announcement only to a team leader and urgent only where the role may', () => {
