@@ -81,8 +81,8 @@
   // The roster sync: every connected church, every 15 minutes.
   "triggers": { "crons": ["*/15 * * * *"] },
   // The Planning Center OAuth application (phon#14), the HMAC key of the email sign-in address and
-  // code hashes (phon#162), and the KLIPY API key the GIF search sends (phon#16), which never leaves
-  // the Worker. The deployed values go from phon/prod.env in the secrets repo with
+  // code hashes (phon#162) and of the ID KLIPY gets for a person (phon#156), and the KLIPY API key
+  // the GIF search sends (phon#16), which never leaves the Worker. The deployed values go from phon/prod.env in the secrets repo with
   // `pnpm secrets:push phon`. Local dev reads them from the environment `pnpm dev:server` builds,
   // and the root `.env.example` lists them (eng-pipeline#54).
   "secrets": {
