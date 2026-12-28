@@ -259,3 +259,15 @@ PR #175 is already open, green and mergeable.
 **Not ready to merge as it stands. Ready once finding 1 is fixed.** 0 CRITICAL, 0 HIGH, 1 MEDIUM, 4 LOW, one of them a comment. Findings 2 and 3 are not gates, but the issue asks that each removed test has a cover, and together they are four lines. Finding 4 can be a follow-up.
 
 The branch claimed five earlier findings. Four are fixed in full: review 2, findings 2 and 3, and review 6, findings 2 and 3. Review 2, finding 1, is fixed as it was written, for exported variables, and finding 4 is the part it did not name. None was closed by a comment alone, apart from review 6, finding 3, which was about comments.
+
+## Remediation
+
+| Finding | State | Commit    | Proof                                                                                       |
+| ------- | ----- | --------- | ------------------------------------------------------------------------------------------- |
+| 1       | Fixed | `1d97074` | `app-test-gaps.sh` printed MISSED in the review and prints "finding 1: caught" now          |
+| 2       | Fixed | `a8458d0` | The same script prints "finding 2: caught"                                                  |
+| 3       | Fixed | `ba784c4` | The same script prints "finding 3: caught"                                                  |
+| 4       | Fixed | `52f6af7` | The address test passes with an `author.email` and a `committer.email` in the global config |
+| 5       | Fixed | `8fa6b3f` | The comment only                                                                            |
+
+On `d4f2bea`, with `main` merged in, on Node 24: lint and type check pass, 329 and 176 app tests pass, and 159 script tests pass. `repro/app-test-gaps.sh` exits 0, so it is deleted with this table. `git show d4f2bea:docs/reviews/phon-163/repro/app-test-gaps.sh` still has it.
