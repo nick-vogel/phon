@@ -71,10 +71,12 @@ describe('starting a sign-in', () => {
     })
     spoil(query)
 
-    const response = await fetchDeployed(`/auth/start?${query}`)
+    for (const path of ['/auth/start', '/auth/connect/start']) {
+      const response = await fetchDeployed(`${path}?${query}`)
 
-    expect(response.status).toBe(400)
-    expect(response.headers.get('location')).toBeNull()
+      expect(response.status, path).toBe(400)
+      expect(response.headers.get('location'), path).toBeNull()
+    }
   })
 })
 
