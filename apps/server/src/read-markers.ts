@@ -17,8 +17,7 @@ import type { Identity } from './identity.ts'
  * `GET /channels`: the channels a person may open, sorted by name, each of their own with its
  * `unread`, `mentions` and `lastMessage` from the channel's object, one call per channel, and the
  * `alertLevel` the directory answers. The last messages' authors are named in one more call to the
- * directory, and the person's unread mention total is set there to the sum of their `mentions`, less
- * any channel they lost meanwhile.
+ * directory, and the person's unread mention total is set there to the sum of their `mentions`.
  * An oversight channel is passed through as the directory answers it, and so is a channel whose
  * object cannot give its summary: the failure is logged, and the mention total is left as it was,
  * since the sum would be short. Null when the directory does not know the person.

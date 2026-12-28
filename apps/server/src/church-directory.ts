@@ -411,13 +411,9 @@ export class ChurchDirectory extends DurableObject<Env> {
   }
 
   /** Declines a pending birthdate, with `approvalOf`'s checks. Nothing is written anywhere else. */
-  declineBirthdate(
-    identity: Identity,
-    personId: string,
-    seen?: string,
-  ): 'declined' | Refusal | 'changed' {
-    const waiting = this.approvalOf(identity, personId, seen)
-    if (typeof waiting === 'string') return waiting
+  declineBirthdate(identity: Identity, personId: string): 'declined' | Refusal {
+    const refusal = this.birthdateDecision(identity, personId)
+    if (refusal !== null) return refusal
     this.ctx.storage.sql.exec(
       'DELETE FROM birthdate_requests WHERE church_id = ? AND person_id = ?',
       identity.churchId,
@@ -1007,9 +1003,8 @@ export class ChurchDirectory extends DurableObject<Env> {
 
   /**
    * Takes unread mentions in a channel out of people's totals, never below 0, for those who still
-   * may open it as a member. Anyone else lost the channel, and their mentions there leave the total
-   * when their eviction runs (`evicted`) or their list loads (`setMentionTotal`), whichever is
-   * first, so they are not taken twice.
+   * may open it as a member. Anyone else lost the channel, and their mentions there are taken away
+   * when their eviction runs (`evicted`), so they are not taken twice.
    */
   takeMentions(
     churchId: string,
@@ -2724,9 +2719,9 @@ export class ChurchDirectory extends DurableObject<Env> {
    * unread mentions they had there out of their total in the same transaction. Only a pending
    * eviction still on file takes them, so a retried one takes nothing twice, and neither does one
    * whose person loaded their channel list in the meantime (`setMentionTotal`). One that
-   * takes no mentions (`takeMentions: false`), for lost oversight, an ended session or a loss their
-   * channel list already left out, leaves a lost membership for the next tick to take with its
-   * mentions. One whose `mark` no longer matches clears and takes nothing: another eviction of the pair was recorded while its sockets were being closed, and the close may
+   * takes no mentions (`takeMentions: false`), for lost oversight or an ended session, leaves a
+   * lost membership for the next tick to take with its mentions. One whose `mark` no longer matches clears and takes nothing:
+   * another eviction of the pair was recorded while its sockets were being closed, and the close may
    * have missed the sockets that one is for, so all of it is left for the next tick.
    */
   evicted(

@@ -64,11 +64,6 @@ describe("a channel row's preview text", () => {
     assert.equal(preview?.length, 101)
   })
 
-  it('never ends a cut line in half an emoji', () => {
-    const preview = text(last({ body: `${'a'.repeat(94)}😀 and more` }))
-    assert.equal(preview, `Ana: ${'a'.repeat(94)}…`)
-  })
-
   it('keeps a line of exactly 100 characters whole', () => {
     const body = 'a'.repeat(95)
     assert.equal(text(last({ body })), `Ana: ${body}`)

@@ -81,33 +81,30 @@ test('on a 409 conflict during approval, the admin sees Planning Center already 
   expect(screen.queryByText('Oli Reyes')).toBeNull()
 })
 
-test.each([
-  { choice: 'Approve', route: ['POST', '/birthdate-requests/oli/approval'] as const },
-  { choice: 'Decline', route: ['DELETE', '/birthdate-requests/oli'] as const },
-])(
-  '$choice on a birthdate the person has changed since shows the new one and says so',
-  async ({ choice, route: [method, path] }) => {
-    const waiting = (birthdate: string) => ({
-      status: 200,
-      body: { requests: [{ personId: 'oli', name: 'Oli Reyes', birthdate }] },
-    })
-    await signIn()
-    answerServer('GET', '/birthdate-requests', waiting('1999-05-05'))
-    answerServer(method, path, { status: 409, body: { problem: 'birthdate-changed' } })
+test('an approval of a birthdate the person has changed since shows the new one and says so', async () => {
+  const waiting = (birthdate: string) => ({
+    status: 200,
+    body: { requests: [{ personId: 'oli', name: 'Oli Reyes', birthdate }] },
+  })
+  await signIn()
+  answerServer('GET', '/birthdate-requests', waiting('1999-05-05'))
+  answerServer('POST', '/birthdate-requests/oli/approval', {
+    status: 409,
+    body: { problem: 'birthdate-changed' },
+  })
 
-    await startApp({ initialUrl: '/birthdate-requests' })
-    const button = await screen.findByLabelText(`${choice} Oli Reyes's birthdate`)
-    answerServer('GET', '/birthdate-requests', waiting('2001-07-09'))
-    await fireEvent.press(button)
+  await startApp({ initialUrl: '/birthdate-requests' })
+  const approve = await screen.findByLabelText("Approve Oli Reyes's birthdate")
+  answerServer('GET', '/birthdate-requests', waiting('2001-07-09'))
+  await fireEvent.press(approve)
 
-    expect(await screen.findByText('Entered 2001-07-09')).toBeOnTheScreen()
-    expect(
-      screen.getByText('Oli Reyes entered a different birthdate. Check the new one below.'),
-    ).toBeOnTheScreen()
-    const sent = serverRequests.find(({ route }) => route === `${method} ${path}`)
-    expect(sent?.body).toEqual({ birthdate: '1999-05-05' })
-  },
-)
+  expect(await screen.findByText('Entered 2001-07-09')).toBeOnTheScreen()
+  expect(
+    screen.getByText('Oli Reyes entered a different birthdate. Check the new one below.'),
+  ).toBeOnTheScreen()
+  const sent = serverRequests.find(({ route }) => route === 'POST /birthdate-requests/oli/approval')
+  expect(sent?.body).toEqual({ birthdate: '1999-05-05' })
+})
 
 test('on a 409 conflict, the birthdate screen refreshes member and channel caches even when reloading the birthdate fails', async () => {
   await signIn()

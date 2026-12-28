@@ -35,7 +35,7 @@ export function testIdentity(churchId: string, personId: string): string {
 }
 
 /** A request's init that sends a body as JSON. */
-export function json(method: 'POST' | 'PUT' | 'DELETE', body: unknown): RequestInit {
+export function json(method: 'POST' | 'PUT', body: unknown): RequestInit {
   return {
     method,
     headers: { 'content-type': 'application/json' },
@@ -360,18 +360,8 @@ export function approveBirthdate(
 }
 
 /** Declines a person's pending birthdate as the caller. */
-export function declineBirthdate(
-  churchId: string,
-  callerId: string,
-  personId: string,
-  seen?: unknown,
-) {
-  return asMember(
-    churchId,
-    callerId,
-    `/birthdate-requests/${personId}`,
-    seen === undefined ? { method: 'DELETE' } : json('DELETE', seen),
-  )
+export function declineBirthdate(churchId: string, callerId: string, personId: string) {
+  return asMember(churchId, callerId, `/birthdate-requests/${personId}`, { method: 'DELETE' })
 }
 
 /** Reads the people with no birthdate on file, as an admin. Fails unless it answers 200. */

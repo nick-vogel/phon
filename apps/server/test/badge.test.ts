@@ -16,7 +16,6 @@ import {
   json,
   listChannels,
   markRead,
-  openSocket,
   postFrame,
   postMessage,
   removeMessage,
@@ -319,37 +318,6 @@ describe('a channel list load beside the eviction from a channel the person lost
     expect(listed.status).toBe(200)
 
     expect(await nextBadge(expo, churchId)).toBe(2)
-  })
-
-  it("keeps every pending eviction, the loader's and anyone else's, and a retry still closes the socket", async () => {
-    const eve = { ...cy, personId: 'eve', name: 'Eve Marsh' }
-    const { churchId } = await seedWithDevices({
-      people: [ana, ben, cy, dee, eve],
-      channels: [general, { ...staff, members: [...staff.members, 'eve'] }],
-    })
-    const held = await openSocket(churchId, 'cy', 'staff')
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const removed = await requestWith(
-      envWithFailingEvict(channelObjectName(churchId, 'staff')),
-      churchId,
-      'ana',
-      '/channels/staff/members',
-      WITHOUT_CY,
-    )
-    logged.mockRestore()
-    expect(removed.status).toBe(204)
-
-    await listChannels(churchId, 'cy')
-
-    const pending = await env.CHURCH_DIRECTORY.getByName(churchId).pendingEvictions(churchId)
-    expect(
-      pending.map(({ personId, channelId, takeMentions }) => [personId, channelId, takeMentions]),
-    ).toEqual([
-      ['cy', 'staff', false],
-      ['eve', 'staff', true],
-    ])
-    await setChannelMembers(churchId, 'ana', 'staff', ['ana', 'ben', 'dee'])
-    expect(await held.closed()).toEqual({ code: 4403, reason: 'No longer a member' })
   })
 })
 
