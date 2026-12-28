@@ -322,3 +322,23 @@ The `flags`, `roles` and `connect` edits that are green at the base are refactor
 ## Verdict
 
 **Not ready to open a PR.** Fix findings 1 to 5 first. Finding 1 alone keeps CI red. Finding 6 can go in the same pass. Findings A to C and the device walk must be settled before the flag is turned on.
+
+## Remediation
+
+| Finding    | Commit    | What changed                                                                                                                                                                                                                                  |
+| ---------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1          | `7367c0a` | A tap waits until the router has left the notice. On Node 26 the test fails without it every time; on Node 24, which CI runs, it passes either way.                                                                                           |
+| 2          | `b706017` | Not the recommended fix. The channel's list now opens at the message (`initialScrollIndex`), so the newer rows are never on screen on the way there and are never marked. The Android walk also needed this: see below.                       |
+| 3          | `7367c0a` | `forgetMe()` before `getMe()` at each understood tap.                                                                                                                                                                                         |
+| 4          | `ee69aa4` | The reload rules of Reports moved to one hook, `useAdminList`, that Reports, Roles and Birthdate requests share, with a reload on a push added.                                                                                               |
+| 5          | `7367c0a` | A test for each of the six rules, and for a server that fails. Each rule was broken in turn, and a test failed each time.                                                                                                                     |
+| 6          | `8c6d881` | The three wordings.                                                                                                                                                                                                                           |
+| Question A | `8c6d881` | Real on the Android emulator: the channel opened again from the recent apps. The phone now keeps the last opened notification's ID.                                                                                                           |
+| Question B | `d8926d8` | Real on the iPhone Simulator, not on Android: the who-reacted sheet stayed over Reports. The channel closes its sheets. The chat library's own message menu still stays until a touch outside it, and the library has no call that closes it. |
+| Question C | none      | A jump to message 10 of 60 text messages landed on it on both. Not tried: a long channel with images.                                                                                                                                         |
+
+**The device walk** used a fake server and invented people, on an iPhone 18 Pro Simulator (iOS 27.2) and an Android 17 emulator. Android taps were started with the data a push carries, not from a notification.
+
+- **Found on Android:** with the app closed, the channel could open at its newest message. The scroll went out just before the list finished its own opening scroll, and the list then went back to its end. Of 5 starts with the rows on screen logged, 2 ended there. With the list opened at the message, 6 of 6 starts landed on it, with no move.
+- **After the fixes, on both:** a message with the app closed, from the background and in front, and a report. Not every push was tried in every state.
+- **Not walked:** a real phone, a push sent through Expo, and the birthdate request and new admin pushes.
