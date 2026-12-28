@@ -424,9 +424,7 @@ describe('phon#160: sign out', () => {
 
   /** The body of each sign-out request the app sent. */
   const sentBodies = () =>
-    (globalThis.fetch as jest.Mock).mock.calls
-      .filter(([url]) => String(url).endsWith(SIGN_OUT_PATH))
-      .map(([, init]) => init.body)
+    serverRequests.filter(({ route }) => route === `POST ${SIGN_OUT_PATH}`).map(({ body }) => body)
 
   test('reaches the signed-out screen within the limit when the server never answers', async () => {
     const request = holdServer('POST', SIGN_OUT_PATH)
@@ -454,7 +452,7 @@ describe('phon#160: sign out', () => {
     await confirmSignOut()
 
     expect(request.count).toBe(1)
-    expect(sentBodies()).toEqual([JSON.stringify({ deviceToken: 'ExponentPushToken[phone]' })])
+    expect(sentBodies()).toEqual([{ deviceToken: 'ExponentPushToken[phone]' }])
     await request.answer(0, { status: 204 })
     expect(await findSignInButton()).toBeOnTheScreen()
   })

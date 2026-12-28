@@ -2,7 +2,13 @@ import type { Member } from '@phon/api-types'
 import { userEvent } from '@testing-library/react-native'
 import { fireEvent, screen, testRouter, waitFor } from 'expo-router/testing-library'
 import { AccessibilityInfo } from 'react-native'
-import { alertAnswers, answerServer, holdServer, planningCenterAnswers } from './fakes'
+import {
+  alertAnswers,
+  answerServer,
+  holdServer,
+  planningCenterAnswers,
+  serverRequests,
+} from './fakes'
 import { answerSignedIn, MEMBER } from './signed-in'
 import { startApp } from './start-app'
 import { findSignInButton, openSyncAccountScreen } from './steps'
@@ -183,6 +189,7 @@ test('the churches and the names to pick from are rows to press, and a name take
   await fireEvent.press(screen.getByRole('button', { name: 'Tess Example' }))
   await fireEvent.press(screen.getByRole('button', { name: 'Ruth Example' }))
   expect(chosen.count).toBe(1)
+  expect(serverRequests.at(-1)?.body).toMatchObject({ choiceToken: 'choice-1', personId: 'tess' })
   await chosen.answer(0, { status: 500, body: {} })
   expect(await screen.findByText(/Something went wrong/)).toBeOnTheScreen()
 })

@@ -38,6 +38,8 @@ test('on a 409 conflict, the birthdate screen reloads the date on file and shows
   await fireEvent.press(screen.getByRole('button', { name: 'Save' }))
 
   expect(await screen.findByText('May 2, 1980')).toBeOnTheScreen()
+  const saved = serverRequests.find(({ route }) => route === 'PUT /me/birthdate')
+  expect(saved?.body).toEqual({ birthdate: '2010-06-15' })
   expect(screen.getByText('Your church already has a birthdate for you.')).toBeOnTheScreen()
   expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
 })

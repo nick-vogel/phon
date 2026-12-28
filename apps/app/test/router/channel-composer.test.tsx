@@ -3,7 +3,7 @@ import { fireEvent, screen, testRouter, waitFor } from 'expo-router/testing-libr
 import { tapSend } from './bubble-gestures'
 import { installChannelSocket } from './channel-socket'
 import { layOutChat } from './chat-layout'
-import { answerServer, holdServer, openLink } from './fakes'
+import { answerServer, holdServer, openLink, serverRequests } from './fakes'
 import { CHANNELS, MEMBER, signIn } from './signed-in'
 import { startApp } from './start-app'
 
@@ -96,6 +96,9 @@ describe('the trending GIFs', () => {
     return screen.findByPlaceholderText('Search KLIPY')
   }
 
+  /** What the app's latest request to a route asked for. */
+  const asked = (route: string) => serverRequests.findLast((sent) => sent.route === route)?.search
+
   test('show before the member types, a page at a time, and again once the field is cleared', async () => {
     await openChannel({ ops_gif_search: true })
     answerServer('GET', '/gifs/trending', page(['wave', 'clap'], { hasNext: true }))
@@ -107,9 +110,11 @@ describe('the trending GIFs', () => {
     answerServer('GET', '/gifs/trending', page(['bow'], { page: 2 }))
     await fireEvent(screen.getByRole('imagebutton', { name: 'A wave GIF' }), 'onEndReached')
     await waitFor(() => expect(shown()).toEqual(['A wave GIF', 'A clap GIF', 'A bow GIF']))
+    expect(asked('GET /gifs/trending')).toBe('?page=2')
 
     await fireEvent.changeText(field, 'cheer')
     await waitFor(() => expect(shown()).toEqual(['A cheer GIF']))
+    expect(asked('GET /gifs')).toBe('?q=cheer&page=1')
 
     answerServer('GET', '/gifs/trending', page(['wave']))
     await fireEvent.changeText(field, '')
