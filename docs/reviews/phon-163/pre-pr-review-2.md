@@ -32,7 +32,7 @@ The 18 script files account for +178 / −529, a net reduction of 351 lines. The
 
 ## Confirmed Issues
 
-### 1. A caller's committer email makes the privacy test fail (LOW)
+### 1. A caller's committer email makes the privacy test fail — LOW
 
 - **Location:** `scripts/check-private-terms.test.mjs:344-358`, `scripts/lib/scratch-repo.mjs:11-14`
 - **Attribution:** Introduced. `git show d91754e:scripts/check-private-terms.test.mjs` lines 389-396 explicitly set the second commit's committer email. `git log -S'GIT_COMMITTER_EMAIL' d91754e..HEAD -- scripts` identifies `7ebf034` (phon#163 share the scratch repository and cut repeated script tests).
@@ -62,7 +62,7 @@ In the scratch Git launcher, take a fresh environment from `envWithoutGitDiscove
 - **Do not touch:** Leave the production scanner and script runner alone. See the discovery check below.
 - **Proof:** `sh docs/reviews/phon-163/repro/committer.sh` fails at line 357. It should pass along with the normal script suite.
 
-### 2. The remaining package test accepts a wrapped build (LOW)
+### 2. The remaining package test accepts a wrapped build — LOW
 
 - **Location:** `scripts/lib/with-env.test.mjs:257-263`, deletion from `scripts/lib/local-env.test.mjs` at base lines 148-162
 - **Attribution:** Introduced. `git show d91754e:scripts/lib/local-env.test.mjs` checked each named script by prefix. `git log -S'wraps the dev scripts' d91754e..HEAD -- scripts/lib/local-env.test.mjs` identifies `4c254e8` (phon#163 drop the empty per-lane list from the env wrapper).
@@ -93,7 +93,7 @@ Strengthen the one retained wiring test. Select all entries starting with the wr
 - **Do not touch:** Keep the real manifest and command construction unchanged. See the development command check below.
 - **Proof:** `sh docs/reviews/phon-163/repro/wiring.sh` runs a green control, then exits 1 because the invalid manifest passes. It should exit 0 when the tests reject that manifest.
 
-### 3. The documentation ranges test leaves its first repository on disk (LOW)
+### 3. The documentation ranges test leaves its first repository on disk — LOW
 
 - **Location:** `scripts/check-private-terms.test.mjs:18-23,39-42,414-416,470-480`
 - **Attribution:** Pre-existing, untouched. `git show d91754e:scripts/check-private-terms.test.mjs` lines 18-24, 48-51, 465 and 520-530 already allocate twice into one slot. `git log -S'await named(close' d91754e..HEAD -- scripts/check-private-terms.test.mjs` returns no commit. Both revisions left one folder.
