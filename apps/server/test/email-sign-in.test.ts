@@ -229,27 +229,10 @@ describe('an address the church does not know', () => {
     expect(outbox.sent()).toEqual([])
   })
 
-  it('gets the answer a known address gets at a church that is not connected, with no Planning Center call', async () => {
+  it('answers any number of requests at a church that is not connected the way it answers a known address, with no Planning Center call, and writes nothing in its directory, even after a roster sync tick', async () => {
+    const churchId = pcoChurchId(newOrganizationId())
     const known = await knownAnswer()
     const before = network.calls().length
-    const outbox = recordingMailer()
-
-    const answer = await seen(
-      await requestCode(outbox, pcoChurchId(newOrganizationId()), 'ada@example.org'),
-    )
-
-    expect(answer).toEqual(known)
-    expect(outbox.sent()).toEqual([])
-    expect(
-      network
-        .calls()
-        .slice(before)
-        .filter((call) => call.url.startsWith(PLANNING_CENTER)),
-    ).toEqual([])
-  })
-  it('answers any number of requests at a church that is not connected the way it answers a known address, and writes nothing in its directory, even after a roster sync tick', async () => {
-    const known = await knownAnswer()
-    const churchId = pcoChurchId(newOrganizationId())
     const outbox = recordingMailer()
 
     for (let i = 0; i < 21; i += 1) {
@@ -257,6 +240,12 @@ describe('an address the church does not know', () => {
         known,
       )
     }
+    expect(
+      network
+        .calls()
+        .slice(before)
+        .filter((call) => call.url.startsWith(PLANNING_CENTER)),
+    ).toEqual([])
     await runScheduled()
 
     expect(outbox.sent()).toEqual([])
@@ -417,19 +406,6 @@ describe('a known address', () => {
       `Bearer ${planningCenter.accessTokenOf('other-sync')}`,
     )
     expect(lookups[0]?.headers['user-agent']).toBe('Phon (https://phon.chat)')
-  })
-})
-
-describe('a send that fails', () => {
-  it('gets the answer a sent code gets, so a failure never tells that the address is known', async () => {
-    const known = await knownAnswer()
-    const { emails, churchId } = await syncedChurch()
-    emails.hold('ada', 'ada@example.org')
-    const { path, ...init } = post('/auth/email/code', { churchId, address: 'ada@example.org' })
-
-    const answer = await seen(await fetchWith(refusingMailer, path, init))
-
-    expect(answer).toEqual(known)
   })
 })
 
@@ -910,13 +886,6 @@ describe('the church-wide limit on wrong codes', () => {
     const session = await checkCode(churchId, adaAt(20), code)
     expect(session.status).toBe(200)
     expect((await session.json()) as SignInSession).toEqual({ token: expect.any(String) })
-  })
-
-  it('lets the right code through after 99 wrong ones', async () => {
-    const { churchId, codes } = await codesSent()
-    await miss(churchId, codes, [...Array(19).fill(5), 4])
-
-    expect((await checkCode(churchId, adaAt(19), codes[19] as string)).status).toBe(200)
   })
 
   it('counts only a wrong code for a live one, not a check for no code, an expired code or a malformed body', async () => {

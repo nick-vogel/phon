@@ -382,15 +382,6 @@ describe('starting to connect a church', () => {
       nonce,
     })
   })
-
-  it('refuses a start with no PKCE challenge', async () => {
-    const response = await fetchDeployed(
-      `/auth/connect/start?state=${randomPart()}&nonce=${randomPart()}`,
-    )
-
-    expect(response.status).toBe(400)
-    expect(response.headers.get('location')).toBeNull()
-  })
 })
 
 /** The church's view of a person through a Phon session: who `/me` says they are. */

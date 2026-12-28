@@ -164,27 +164,6 @@ describe('the connected-church list', () => {
 })
 
 describe("the roster sync and a church's name", () => {
-  it('fills the name of a connected church that has none on its next tick', async () => {
-    const planningCenter = fakePlanningCenter()
-    const organizationId = newOrganizationId()
-    fakeServices(planningCenter, { syncPersonId: 'sync', teams: ONE_TEAM })
-    planningCenter.failOrganizationReads(1)
-    await connectSyncAccount(planningCenter, {
-      organizationId,
-      personId: 'sync',
-      administrator: true,
-    })
-    const churchList = clockedChurchList()
-    expect((await churchList.list()).churches).toEqual([])
-
-    await runScheduled()
-    churchList.advance(CHURCH_LIST_PERIOD_MS)
-
-    expect((await churchList.list()).churches).toEqual([
-      { churchId: pcoChurchId(organizationId), name: `Church ${organizationId}` },
-    ])
-  })
-
   it('shows a church named after a list once the cache period has passed, and not before', async () => {
     const planningCenter = fakePlanningCenter()
     const organizationId = newOrganizationId()

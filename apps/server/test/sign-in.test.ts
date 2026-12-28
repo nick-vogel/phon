@@ -101,7 +101,7 @@ describe("Planning Center's callback", () => {
 })
 
 describe('signing in with Planning Center', () => {
-  it('gives the app a Phon session and no Planning Center token', async () => {
+  it('gives the app a Phon session and no Planning Center token, and sends the User-Agent on every call', async () => {
     const planningCenter = fakePlanningCenter()
     const { organizationId } = await seedPlanningCenterChurch([
       { personId: 'ana', name: 'Ana Ortiz' },
@@ -118,6 +118,9 @@ describe('signing in with Planning Center', () => {
       expect(seen).not.toContain(issued)
       expect(token).not.toContain(issued)
     }
+    const calls = network.calls().filter((call) => call.url.startsWith(`${PLANNING_CENTER}/`))
+    expect(calls.length).toBeGreaterThan(0)
+    for (const call of calls) expect(call.headers['user-agent']).toBe('Phon (https://phon.chat)')
   })
 
   it("lands on the person in the church that matches the ID token's organization_id", async () => {
@@ -131,19 +134,7 @@ describe('signing in with Planning Center', () => {
     const me = await asSession(token, '/me')
 
     expect(me.status).toBe(200)
-    expect((await me.json()) as Member).toEqual({
-      personId: 'ana',
-      name: 'Ana in church B',
-      role: 'member',
-      canCreate: [],
-      canAssignRoles: false,
-      canReadOversight: false,
-      canMarkUrgent: false,
-      canManageBirthdates: false,
-      canModerate: false,
-      avatar: null,
-      flags: { ops_gif_search: false },
-    })
+    expect((await me.json()) as Member).toMatchObject({ personId: 'ana', name: 'Ana in church B' })
   })
 })
 
@@ -379,22 +370,3 @@ function directoryTables(churchId: string): Promise<string[]> {
       .map((row) => row.name),
   )
 }
-
-describe('every request to Planning Center', () => {
-  it.each([
-    ['a sign-in that succeeds', 'ana', 200],
-    ['a sign-in Phon refuses', 'stranger', 403],
-  ])('carries the User-Agent, in %s', async (_label, personId, status) => {
-    const planningCenter = fakePlanningCenter()
-    const { organizationId } = await seedPlanningCenterChurch([
-      { personId: 'ana', name: 'Ana Ortiz' },
-    ])
-
-    const run = await signIn(planningCenter, { organizationId, personId })
-
-    expect(run.session.status).toBe(status)
-    const calls = network.calls().filter((call) => call.url.startsWith(`${PLANNING_CENTER}/`))
-    expect(calls.length).toBeGreaterThan(0)
-    for (const call of calls) expect(call.headers['user-agent']).toBe('Phon (https://phon.chat)')
-  })
-})

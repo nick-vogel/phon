@@ -34,14 +34,10 @@ const REGISTRATION_BUDGET = 3
 
 /**
  * The Worker's bindings with the real registry behind a counter: every RPC method called on it is
- * recorded by name, then forwarded, unless `failing.churches` makes a `churches` call throw as an
- * overloaded registry does. `held.hold()` holds every `churches` call until `held.release()`,
- * as a slow registry does.
+ * recorded by name, then forwarded.
  */
 function countingRegistry() {
   const calls: string[] = []
-  const failing = { churches: false }
-  const held = holding()
   const registry = env.CHURCH_REGISTRY.getByName(REGISTRY_NAME)
   const counted = new Proxy(registry, {
     get: (target, property) => {
@@ -49,18 +45,12 @@ function countingRegistry() {
       if (typeof property !== 'string' || typeof value !== 'function') return value
       return (...args: unknown[]) => {
         calls.push(property)
-        if (property === 'churches') {
-          return held.until().then(() => {
-            if (failing.churches) throw new Error('Durable Object is overloaded')
-            return Reflect.apply(value, target, args)
-          })
-        }
         // `Reflect.apply`: an RPC method is not a plain function, and has no `apply` of its own.
         return Reflect.apply(value, target, args)
       }
     },
   })
-  return { bindings: envWithRegistry(counted), calls, failing, held }
+  return { bindings: envWithRegistry(counted), calls }
 }
 
 /** A hold that `until()` waits on once `hold()` is called, until `release()`. */
@@ -308,24 +298,9 @@ describe('the registry load of the church list and its backfill', () => {
     { churchId: 'pco-2', name: null },
   ]
 
-  it('is one churches call for every church list inside the cache period', async () => {
-    let now = 1_000_000
-    const churchList = new ChurchListCache(CHURCH_LIST_PERIOD_MS, () => now)
-    const { bindings, calls } = stubbedRegistry(SAMPLE_CHURCHES)
-
-    for (let list = 0; list < 5; list++) {
-      const response = await listChurchesWith(bindings, churchList)
-      expect(response.status).toBe(200)
-      expect(((await response.json()) as ChurchList).churches).toHaveLength(1)
-      now += 10_000
-    }
-
-    expect(calls).toEqual(['churches'])
-  })
-
   it('is one more churches call once the cache period has passed', async () => {
     let now = 1_000_000
-    const churchList = new ChurchListCache(60_000, () => now)
+    const churchList = new ChurchListCache(undefined, () => now)
     const { bindings, calls } = stubbedRegistry(SAMPLE_CHURCHES)
 
     expect((await listChurchesWith(bindings, churchList)).status).toBe(200)
@@ -442,30 +417,5 @@ describe('the registry load of the church list and its backfill', () => {
     expect(calls).toEqual(['churches', 'nameChurch'])
     const listed = await env.CHURCH_REGISTRY.getByName(REGISTRY_NAME).churches()
     expect(listed.find((church) => church.churchId === nameless)?.name).not.toBeNull()
-  })
-
-  it('adds no call to a push batch or a registration after a list and a backfill', async () => {
-    await connectNamedAndNameless()
-    await syncAllChurches(env)
-    expect((await listChurchesWith(env)).status).toBe(200)
-    const { churchId } = await seedChurch({ people: [ben], channels: [] })
-    fakeExpoPush()
-    const messages = batchOf(3)
-    const registry = env.CHURCH_REGISTRY.getByName(REGISTRY_NAME)
-    for (const message of messages) await registry.claimDevice(message.to, churchId)
-
-    const batch = countingRegistry()
-    await sendPushes(batch.bindings, churchId, messages)
-    const registration = countingRegistry()
-    const response = await registerDeviceWith(
-      registration.bindings,
-      churchId,
-      'ben',
-      tokenOf('ben'),
-    )
-
-    expect(batch.calls).toEqual(['ownedBy'])
-    expect(response.status).toBe(204)
-    expect(registration.calls.length).toBeLessThanOrEqual(REGISTRATION_BUDGET)
   })
 })

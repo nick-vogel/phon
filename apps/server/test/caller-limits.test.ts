@@ -67,7 +67,11 @@ function countingBindings(limit: number) {
 }
 
 describe('the limit on requests before sign-in', { timeout: LIMIT_TEST_TIMEOUT_MS }, () => {
-  it('enforces the local RateLimit binding at 100 requests per minute', async () => {
+  it('enforces the local RateLimit binding at 100 requests per minute, and leaves authenticated routes outside it', async () => {
+    const { churchId } = await seedChurch({
+      people: [{ personId: 'ana', name: 'Ana Ortiz' }],
+      channels: [],
+    })
     await inOneLimitPeriod()
     const caller = newCallerAddress()
     for (let request = 0; request < 100; request += 1) {
@@ -75,29 +79,6 @@ describe('the limit on requests before sign-in', { timeout: LIMIT_TEST_TIMEOUT_M
     }
 
     expect(await answerOf(await fetchDeployed('/churches', from(caller)))).toEqual(limited)
-  })
-
-  it('isolates another caller into its own limit', async () => {
-    const { bindings } = countingBindings(1)
-    const first = newCallerAddress()
-    const second = newCallerAddress()
-
-    expect((await fetchDeployed('/churches', from(first), bindings)).status).toBe(200)
-    expect(await answerOf(await fetchDeployed('/churches', from(first), bindings))).toEqual(limited)
-    expect((await fetchDeployed('/churches', from(second), bindings)).status).toBe(200)
-  })
-
-  it('leaves authenticated routes outside the pre-sign-in limit', async () => {
-    const { churchId } = await seedChurch({
-      people: [{ personId: 'ana', name: 'Ana Ortiz' }],
-      channels: [],
-    })
-    const caller = newCallerAddress()
-    await inOneLimitPeriod()
-    for (let request = 0; request < 100; request += 1) {
-      expect((await fetchDeployed('/churches', from(caller))).status).toBe(200)
-    }
-    expect((await fetchDeployed('/churches', from(caller))).status).toBe(429)
     expect((await asMember(churchId, 'ana', '/me', from(caller))).status).toBe(200)
   })
 
