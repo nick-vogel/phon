@@ -64,10 +64,16 @@ export function fakeServices(
     return found
   }
 
+  /** Holds a person's People profile, with the birthdate and photo Services answers for them. */
+  function holdProfileOf(person: FakeServicesPerson): void {
+    const { birthdate, photo_url: avatar } = servicesPerson(person).attributes
+    planningCenter.ensureProfile(person.id, { birthdate, avatar })
+  }
+
   const answer = api.answer
-  // Everyone on a Services team has a People profile.
+  // Everyone on a Services team has a People profile, which they keep once they leave it.
   for (const person of teams.flatMap((candidate) => [...candidate.members, ...candidate.leaders])) {
-    planningCenter.ensureProfile(person.id)
+    holdProfileOf(person)
   }
 
   network.stubPath('GET', `${SERVICES}/teams`, (request) =>
@@ -116,13 +122,13 @@ export function fakeServices(
     /** Puts a person on a team. */
     addMember(teamId: string, person: FakeServicesPerson): void {
       team(teamId).members.push(person)
-      planningCenter.ensureProfile(person.id)
+      holdProfileOf(person)
     },
 
     /** Replaces a team's leaders. */
     setLeaders(teamId: string, leaders: FakeServicesPerson[]): void {
       team(teamId).leaders = structuredClone(leaders)
-      for (const leader of leaders) planningCenter.ensureProfile(leader.id)
+      for (const leader of leaders) holdProfileOf(leader)
     },
 
     /**
@@ -132,7 +138,9 @@ export function fakeServices(
     setBirthdate(personId: string, birthdate: string | null): void {
       for (const changed of teams) {
         for (const person of [...changed.members, ...changed.leaders]) {
-          if (person.id === personId) person.birthdate = birthdate
+          if (person.id !== personId) continue
+          person.birthdate = birthdate
+          holdProfileOf(person)
         }
       }
     },
@@ -144,7 +152,9 @@ export function fakeServices(
     setPhoto(personId: string, photoUrl: string | null | undefined): void {
       for (const changed of teams) {
         for (const person of [...changed.members, ...changed.leaders]) {
-          if (person.id === personId) person.photoUrl = photoUrl
+          if (person.id !== personId) continue
+          person.photoUrl = photoUrl
+          holdProfileOf(person)
         }
       }
     },

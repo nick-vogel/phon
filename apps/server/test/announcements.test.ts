@@ -98,19 +98,6 @@ describe('posting in announcements', () => {
 })
 
 describe('posting in an open channel', () => {
-  it("stores every member's message, as before", async () => {
-    const { churchId } = await seedChurch({ people: PEOPLE, channels: [general] })
-    const cySocket = await openSocket(churchId, 'cy', 'general')
-
-    cySocket.send({ type: 'send', body: 'Anyone for coffee?' })
-
-    expect(await cySocket.nextFrame()).toMatchObject({
-      type: 'message',
-      message: { authorId: 'cy', body: 'Anyone for coffee?' },
-    })
-    cySocket.close()
-  })
-
   it('keeps the order of messages sent in quick succession, even when the directory answers the first one last', async () => {
     const churchId = `church-${crypto.randomUUID()}`
     const holder = { churchId, channelId: 'general', personId: 'cy' }

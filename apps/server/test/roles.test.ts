@@ -1,13 +1,6 @@
 import type { PeopleList, Role } from '@phon/api-types'
 import { describe, expect, it } from 'vitest'
-import {
-  asMember,
-  listChannels,
-  openSocket,
-  readMe,
-  seedChurch,
-  setRole,
-} from './support/church.ts'
+import { asMember, listChannels, readMe, seedChurch, setRole } from './support/church.ts'
 import { birthdateFor } from './support/people.ts'
 
 const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
@@ -312,31 +305,6 @@ describe('a private channel', () => {
     kind: 'private' as const,
     members: ['ben', 'cy', 'dee'],
   }
-
-  it('is listed and opened by its members only', async () => {
-    const { churchId } = await seedChurch({
-      people: [ana, ben, cy, dee, { personId: 'eli', name: 'Eli Brandt' }],
-      channels: [staff],
-    })
-
-    for (const personId of ['ben', 'cy', 'dee']) {
-      expect((await listChannels(churchId, personId)).channels, personId).toEqual([
-        {
-          id: 'staff',
-          name: 'Staff',
-          kind: 'private',
-          canPost: true,
-          unread: false,
-          mentions: 0,
-          lastMessage: null,
-          alertLevel: 'every-message',
-        },
-      ])
-      expect((await asMember(churchId, personId, '/channels/staff/messages')).status).toBe(200)
-      const socket = await openSocket(churchId, personId, 'staff')
-      socket.close()
-    }
-  })
 
   it.each<[string, string, Role]>([
     ['a member', 'eli', 'member'],

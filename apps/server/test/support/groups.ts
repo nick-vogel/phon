@@ -75,11 +75,16 @@ export function fakeGroups(
     scope: 'people',
   })
 
-  /** The person's latest record across every Group, or undefined for no Group member. */
+  /** The last record of each person taken out of a Group: they keep their People profile. */
+  const left = new Map<string, FakeGroupMember>()
+
+  /** The person's latest record across every Group, or undefined for no Group member ever. */
   function member(id: string): FakeGroupMember | undefined {
-    return groupTypes
-      .flatMap((type) => type.groups.flatMap((candidate) => candidate.members))
-      .findLast((candidate) => candidate.id === id)
+    return (
+      groupTypes
+        .flatMap((type) => type.groups.flatMap((candidate) => candidate.members))
+        .findLast((candidate) => candidate.id === id) ?? left.get(id)
+    )
   }
 
   function group(id: string): FakeGroup {
@@ -176,6 +181,8 @@ export function fakeGroups(
     /** Takes a person out of a Group. */
     removeMember(groupId: string, personId: string): void {
       const changed = group(groupId)
+      const leaver = changed.members.find((member) => member.id === personId)
+      if (leaver !== undefined) left.set(personId, leaver)
       changed.members = changed.members.filter((member) => member.id !== personId)
     },
 

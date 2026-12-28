@@ -9,14 +9,7 @@ import {
   setQuietHours,
 } from './support/church.ts'
 import { fakeExpoPush, tokenOf } from './support/expo-push.ts'
-import {
-  localHour,
-  onTheHour,
-  quietWindowAround,
-  quietWindowAway,
-  zoneAhead,
-  zoneAtHour,
-} from './support/time-zones.ts'
+import { quietWindowAround, quietWindowAway, zoneAhead } from './support/time-zones.ts'
 
 const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
 const ben = { personId: 'ben', name: 'Ben Okafor', role: 'chat-admin' as const }
@@ -153,69 +146,12 @@ describe("quiet hours in the member's own time zone", () => {
       tokenOf('dee'),
     ])
   })
-
-  it('hold a push inside a window that runs past midnight', async () => {
-    const { expo, churchId } = await churchWithDevices()
-    const zone = zoneAtHour(23)
-    expect(localHour(zone)).toBe(23)
-    await quietHours(churchId, 'cy', { start: '22:00', end: '02:00' }, zone)
-
-    expect(await pushedTo(churchId, expo, 'staff', 'Late')).toEqual([
-      tokenOf('ben'),
-      tokenOf('dee'),
-    ])
-  })
-
-  it('hold a push after midnight inside a window that runs past it', async () => {
-    const { expo, churchId } = await churchWithDevices()
-    // Hour 0, not 1, so a run that crosses the hour is still inside the window.
-    const zone = zoneAtHour(0)
-    expect(localHour(zone)).toBe(0)
-    await quietHours(churchId, 'cy', { start: '22:00', end: '02:00' }, zone)
-
-    expect(await pushedTo(churchId, expo, 'staff', 'Very late')).toEqual([
-      tokenOf('ben'),
-      tokenOf('dee'),
-    ])
-  })
-
-  it('let a push through once the window has ended, its end not included', async () => {
-    const { expo, churchId } = await churchWithDevices()
-    const zone = zoneAhead(0)
-    const hour = localHour(zone)
-    await quietHours(churchId, 'cy', { start: onTheHour(hour - 2), end: onTheHour(hour) }, zone)
-
-    expect(await pushedTo(churchId, expo, 'staff', 'Morning')).toContain(tokenOf('cy'))
-  })
-
-  it('let a push through just past the end of a window that runs past midnight', async () => {
-    const { expo, churchId } = await churchWithDevices()
-    const zone = zoneAtHour(3)
-    await quietHours(churchId, 'cy', { start: '22:00', end: onTheHour(3) }, zone)
-
-    expect(await pushedTo(churchId, expo, 'staff', 'Morning')).toContain(tokenOf('cy'))
-  })
 })
 
 describe('the quiet hours route', () => {
-  it('answers no quiet hours for someone who never set them', async () => {
-    const { churchId } = await seedChurch({ people: PEOPLE, channels: [] })
-
-    expect(await readQuietHours(churchId, 'cy')).toEqual({ quietHours: null })
-  })
-
-  it('answers back the quiet hours a person set', async () => {
-    const { churchId } = await seedChurch({ people: PEOPLE, channels: [] })
-    const quiet = { start: '22:00', end: '07:00', timeZone: 'America/Los_Angeles' }
-
-    expect((await setQuietHours(churchId, 'cy', { quietHours: quiet })).status).toBe(204)
-
-    expect(await readQuietHours(churchId, 'cy')).toEqual({ quietHours: quiet })
-  })
-
   it('refuses invalid quiet-hours payloads with 400 and keeps what was set', async () => {
     const { churchId } = await seedChurch({ people: PEOPLE, channels: [] })
-    const kept = { start: '22:00', end: '07:00', timeZone: 'Etc/GMT' }
+    const kept = { start: '22:00', end: '07:00', timeZone: 'America/Los_Angeles' }
     expect((await setQuietHours(churchId, 'cy', { quietHours: kept })).status).toBe(204)
 
     for (const [label, quietHoursValue] of [

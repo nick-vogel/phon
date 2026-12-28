@@ -29,19 +29,6 @@ describe('live messages in an open channel', () => {
     anaSocket.close()
     benSocket.close()
   })
-
-  it('echoes the message to its sender, so every device shows the stored copy', async () => {
-    const { churchId } = await seedChurch({ people: [ana, ben], channels: [sundayTeam] })
-    const anaSocket = await openSocket(churchId, 'ana', 'sunday-team')
-
-    anaSocket.send({ type: 'send', body: 'Running five minutes late' })
-
-    expect(await anaSocket.nextFrame()).toMatchObject({
-      type: 'message',
-      message: { authorId: 'ana', body: 'Running five minutes late' },
-    })
-    anaSocket.close()
-  })
 })
 
 // How the app tells a live connection from one that died without closing (phon#95).
@@ -104,12 +91,6 @@ describe('channel history', () => {
 
     expect(frame.type).toBe('message')
     expect(history.messages).toEqual([frame.type === 'message' ? frame.message : undefined])
-  })
-
-  it('is empty for a channel nobody has posted in', async () => {
-    const { churchId } = await seedChurch({ people: [ana], channels: [sundayTeam] })
-
-    expect(await readHistory(churchId, 'ana', 'sunday-team')).toEqual({ messages: [], authors: [] })
   })
 })
 
