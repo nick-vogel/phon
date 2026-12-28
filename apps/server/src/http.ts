@@ -1,6 +1,6 @@
 /**
  * What the route modules share: the plain answers, and reading a JSON object. It imports nothing,
- * so a module that loads under Node, as `sign-in.ts` does, can use it.
+ * so a module the Node tests load, such as `caller-limits.ts`, can use it.
  */
 
 export const NO_STORE = { 'cache-control': 'no-store' }

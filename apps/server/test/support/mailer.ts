@@ -65,17 +65,8 @@ export function codeIn(message: EmailMessageBuilder | undefined): string {
  */
 export function heldMailer() {
   const messages: EmailMessageBuilder[] = []
-  let markCalled = () => {}
-  const called = new Promise<void>((resolve) => {
-    markCalled = resolve
-  })
-  let settle: { resolve: () => void; reject: (error: Error) => void } = {
-    resolve: () => {},
-    reject: () => {},
-  }
-  const held = new Promise<void>((resolve, reject) => {
-    settle = { resolve, reject }
-  })
+  const { promise: called, resolve: markCalled } = Promise.withResolvers<void>()
+  const { promise: held, resolve, reject } = Promise.withResolvers<void>()
   // A failed send no one handed over is not this mailer's unhandled rejection.
   held.catch(() => {})
   const mailer: Mailer = (message) => {
@@ -89,11 +80,11 @@ export function heldMailer() {
     called,
     /** Lets the held send complete. */
     release(): void {
-      settle.resolve()
+      resolve()
     },
     /** Makes the held send fail. */
     fail(error: Error = new Error('the send failed')): void {
-      settle.reject(error)
+      reject(error)
     },
     /** Every message handed over so far, in order. */
     sent(): EmailMessageBuilder[] {

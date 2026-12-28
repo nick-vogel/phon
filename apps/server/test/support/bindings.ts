@@ -3,7 +3,7 @@ import { env } from 'cloudflare:workers'
 import { REGISTRY_NAME } from '../../src/registry-name.ts'
 import { createWorker } from '../../src/worker.ts'
 import { withCaller } from './callers.ts'
-import { testIdentity } from './church.ts'
+import { json, testIdentity } from './church.ts'
 import { refusingMailer } from './mailer.ts'
 import { testIdentities } from './test-worker.ts'
 
@@ -18,9 +18,7 @@ function envWith(
   name: 'CHANNEL' | 'CHURCH_DIRECTORY' | 'CHURCH_REGISTRY',
   binding: object,
 ): Env {
-  return new Proxy(base, {
-    get: (target, property) => (property === name ? binding : Reflect.get(target, property)),
-  })
+  return { ...base, [name]: binding } as Env
 }
 
 /** The Worker's bindings, or the given ones, with one church's directory answered by a stub. */
@@ -84,17 +82,7 @@ export function envWithRegistry(registry: object, base: Env = env): Env {
  * to the registry itself.
  */
 function registryWith(overrides: Record<string, (...args: never[]) => Promise<unknown>>): object {
-  const registry = env.CHURCH_REGISTRY.getByName(REGISTRY_NAME)
-  return new Proxy(registry, {
-    get: (target, property) => {
-      if (typeof property === 'string' && property in overrides) return overrides[property]
-      const value = Reflect.get(target, property)
-      // `Reflect.apply`: an RPC method is not a plain function, and has no `apply` of its own.
-      return typeof value === 'function'
-        ? (...args: unknown[]) => Reflect.apply(value, target, args)
-        : value
-    },
-  })
+  return passThrough(env.CHURCH_REGISTRY.getByName(REGISTRY_NAME), overrides)
 }
 
 /**
@@ -119,14 +107,8 @@ export function envWithFailingClaim(when: 'before' | 'after'): Env {
  */
 export function envWithHeldClaim() {
   const registry = env.CHURCH_REGISTRY.getByName(REGISTRY_NAME)
-  let reach = () => {}
-  let open = () => {}
-  const reached = new Promise<void>((resolve) => {
-    reach = resolve
-  })
-  const opened = new Promise<void>((resolve) => {
-    open = resolve
-  })
+  const { promise: reached, resolve: reach } = Promise.withResolvers<void>()
+  const { promise: opened, resolve: open } = Promise.withResolvers<void>()
   const bindings = envWithRegistry(
     registryWith({
       claimDevice: async (token: string, churchId: string) => {
@@ -166,9 +148,5 @@ export function registerDeviceWith(
   personId: string,
   token: string,
 ): Promise<Response> {
-  return requestWith(bindings, churchId, personId, '/devices', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ token }),
-  })
+  return requestWith(bindings, churchId, personId, '/devices', json('POST', { token }))
 }

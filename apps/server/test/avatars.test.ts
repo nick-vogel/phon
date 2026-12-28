@@ -3,6 +3,7 @@ import {
   approveBirthdate,
   asMember,
   enterBirthdate,
+  json,
   openSocket,
   postMessage,
   readHistory,
@@ -10,11 +11,10 @@ import {
   seedChurch,
 } from './support/church.ts'
 import { runScheduled } from './support/deployed.ts'
-import { connectSyncAccount, pcoChurchId } from './support/flows.ts'
+import { connectedOrganization } from './support/flows.ts'
 import { type FakeGroupMember, fakeGroups } from './support/groups.ts'
 import { birthdateFor, fakePeople, initialsImage } from './support/people.ts'
-import { fakePlanningCenter, newOrganizationId } from './support/planning-center.ts'
-import { type FakeServicesPerson, type FakeTeam, fakeServices } from './support/services.ts'
+import type { FakeServicesPerson, FakeTeam } from './support/services.ts'
 
 const ADA_PHOTO =
   'https://avatars.planningcenteronline.com/uploads/person/101-1700000000/avatar.jpg'
@@ -50,22 +50,13 @@ function teams(members: FakeServicesPerson[] = []): FakeTeam[] {
  * through the test seed under the same church ID, before the first sync.
  */
 async function connectedChurch(churchTeams: FakeTeam[] = teams()) {
-  const planningCenter = fakePlanningCenter()
-  const organizationId = newOrganizationId()
-  const services = fakeServices(planningCenter, { syncPersonId: 'sync', teams: churchTeams })
-  const connect = await connectSyncAccount(planningCenter, {
-    organizationId,
-    personId: 'sync',
-    administrator: true,
-  })
-  expect(connect.session.status).toBe(204)
-  const churchId = pcoChurchId(organizationId)
+  const church = await connectedOrganization({ teams: churchTeams })
   await seedChurch({
-    churchId,
+    churchId: church.churchId,
     people: [{ personId: 'ada', name: 'Ada Brandt', role: 'admin' }],
     channels: [],
   })
-  return { planningCenter, services, organizationId, churchId }
+  return church
 }
 
 /** The avatar each author of a channel's history carries, by person ID, as the reader reads it. */
@@ -212,11 +203,12 @@ describe("an adult's Planning Center photo", () => {
       ],
     })
     await runScheduled()
-    const enabled = await asMember(churchId, 'ada', '/group-types/31/sync', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ enabled: true }),
-    })
+    const enabled = await asMember(
+      churchId,
+      'ada',
+      '/group-types/31/sync',
+      json('PUT', { enabled: true }),
+    )
     expect(enabled.status).toBe(204)
     await runScheduled()
     // Dee, a minor, opens no small group channel (phon#17), so only her own /me shows her avatar.

@@ -7,12 +7,19 @@ import type { Identity } from '../src/identity.ts'
 import { REGISTRY_NAME } from '../src/registry-name.ts'
 import { syncChurch } from '../src/roster-sync.ts'
 import { envWithDirectory, envWithFailingEvict, passThrough } from './support/bindings.ts'
-import { imageBytes, postMessage, readHistory, seedChurch } from './support/church.ts'
+import {
+  directoryTables,
+  imageBytes,
+  json,
+  postMessage,
+  readHistory,
+  seedChurch,
+} from './support/church.ts'
 import { fetchDeployed, runScheduled } from './support/deployed.ts'
-import { fakeExpoPush, tokenOf } from './support/expo-push.ts'
+import { fakeExpoPush, staffPushedTo, tokenOf } from './support/expo-push.ts'
 import {
   asSession,
-  connectSyncAccount,
+  connectedOrganization,
   openSessionSocket,
   pcoChurchId,
   signInAs,
@@ -20,7 +27,6 @@ import {
 import { codeIn, fetchWith, recordingMailer, refusingMailer } from './support/mailer.ts'
 import { fakeEmails } from './support/people.ts'
 import { fakePlanningCenter, newOrganizationId } from './support/planning-center.ts'
-import { fakeServices } from './support/services.ts'
 
 const DAY = 24 * 60 * 60 * 1000
 /** A session's lifetime, written out here rather than taken from the code under test. */
@@ -31,10 +37,7 @@ const LIFETIME = 90 * DAY
  * roster sync tick reaches it. The People emails list is empty until the test holds an address.
  */
 async function syncedChurch() {
-  const planningCenter = fakePlanningCenter()
-  const organizationId = newOrganizationId()
-  fakeServices(planningCenter, {
-    syncPersonId: 'sync',
+  const { planningCenter, organizationId, churchId } = await connectedOrganization({
     teams: [
       {
         id: '21',
@@ -48,22 +51,8 @@ async function syncedChurch() {
     ],
   })
   const emails = fakeEmails(planningCenter, { syncPersonId: 'sync' })
-  const connect = await connectSyncAccount(planningCenter, {
-    organizationId,
-    personId: 'sync',
-    administrator: true,
-  })
-  expect(connect.session.status).toBe(204)
   await runScheduled()
-  return { planningCenter, emails, organizationId, churchId: pcoChurchId(organizationId) }
-}
-
-function post(body: unknown): RequestInit {
-  return {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  }
+  return { planningCenter, emails, organizationId, churchId }
 }
 
 /** Signs a person in with a code sent to an address only they have, and answers the token. */
@@ -74,11 +63,15 @@ async function emailSignIn(
 ): Promise<string> {
   church.emails.hold(personId, address)
   const outbox = recordingMailer()
-  await fetchWith(outbox.mailer, '/auth/email/code', post({ churchId: church.churchId, address }))
+  await fetchWith(
+    outbox.mailer,
+    '/auth/email/code',
+    json('POST', { churchId: church.churchId, address }),
+  )
   const response = await fetchWith(
     refusingMailer,
     '/auth/email/session',
-    post({ churchId: church.churchId, address, code: codeIn(outbox.sent()[0]) }),
+    json('POST', { churchId: church.churchId, address, code: codeIn(outbox.sent()[0]) }),
   )
   expect(response.status).toBe(200)
   return ((await response.json()) as SignInSession).token
@@ -341,22 +334,8 @@ async function seededChurch(planningCenter = fakePlanningCenter()) {
 
 /** Registers a device's Expo push token with a session, through `POST /devices`. */
 async function registerWith(token: string, deviceToken: string): Promise<void> {
-  const response = await asSession(token, '/devices', post({ token: deviceToken }))
+  const response = await asSession(token, '/devices', json('POST', { token: deviceToken }))
   expect(response.status).toBe(204)
-}
-
-/**
- * The devices a staff post by a person pushes to, sorted. A marker post follows it, so an answer
- * without a device means the post did not push to it.
- */
-async function staffPushedTo(
-  expo: ReturnType<typeof fakeExpoPush>,
-  churchId: string,
-  personId: string,
-): Promise<string[]> {
-  const message = await postMessage(churchId, personId, 'staff', 'Staff only')
-  const marker = await postMessage(churchId, personId, 'staff', 'Marker')
-  return (await expo.pushesFor(message.id, { after: marker.id })).map((p) => p.to).sort()
 }
 
 /** `POST /me/sign-out` with a session and a raw body, or none. */
@@ -365,21 +344,6 @@ function signOut(token: string, body?: string): Promise<Response> {
     method: 'POST',
     ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body }),
   })
-}
-
-/**
- * The tables in a church's directory object. An object that never writes its storage ceases to
- * exist when it shuts down, so an empty list means a request left nothing behind.
- */
-function directoryTables(churchId: string): Promise<string[]> {
-  return runInDurableObject(env.CHURCH_DIRECTORY.getByName(churchId), (_directory, state) =>
-    state.storage.sql
-      .exec<{ name: string }>(
-        "SELECT name FROM sqlite_master WHERE name NOT LIKE '_cf_%' AND name NOT LIKE 'sqlite_%'",
-      )
-      .toArray()
-      .map((row) => row.name),
-  )
 }
 
 describe('signing out', () => {
@@ -427,7 +391,7 @@ describe('signing out', () => {
     const response = await asSession(
       phone,
       '/devices',
-      post({ token: tokenOf('ana') }),
+      json('POST', { token: tokenOf('ana') }),
       signedOutMeanwhile,
     )
 

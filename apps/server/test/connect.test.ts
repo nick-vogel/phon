@@ -2,16 +2,19 @@ import { env } from 'cloudflare:workers'
 import type { ChurchList, Member, SignInSession } from '@phon/api-types'
 import { describe, expect, it, vi } from 'vitest'
 import { REGISTRY_NAME } from '../src/registry-name.ts'
-import { enterBirthdate, readBirthdate, registerDevice, seedChurch } from './support/church.ts'
+import { enterBirthdate, json, readBirthdate, seedChurch } from './support/church.ts'
 import { fetchDeployed, runScheduled } from './support/deployed.ts'
-import { EXPO_PUSH_ENDPOINT, fakeExpoPush, tokenOf } from './support/expo-push.ts'
+import { EXPO_PUSH_ENDPOINT, fakeExpoPush, registerAll, tokenOf } from './support/expo-push.ts'
 import {
   asSession,
   connectChurch,
   connectSyncAccount,
+  expectAuthorizePage,
+  meWith,
   pcoChurchId,
   seenByApp,
   signIn,
+  signInAs,
 } from './support/flows.ts'
 import { network } from './support/network.ts'
 import { birthdateFor, fakePeople } from './support/people.ts'
@@ -19,35 +22,15 @@ import {
   fakePlanningCenter,
   newOrganizationId,
   PLANNING_CENTER,
-  pkce,
   randomPart,
-  TEST_CLIENT,
 } from './support/planning-center.ts'
 import { fakeServices } from './support/services.ts'
 
 describe('starting to connect the sync account', () => {
   it("sends the browser to Planning Center's authorize page for the sync account's scopes", async () => {
-    const { challenge } = await pkce()
-    const state = randomPart()
-    const nonce = randomPart()
-
-    const response = await fetchDeployed(
-      `/connect/start?code_challenge=${challenge}&state=${state}&nonce=${nonce}`,
-    )
-
-    expect(response.status).toBe(302)
-    const location = new URL(response.headers.get('location') ?? '')
-    expect(`${location.origin}${location.pathname}`).toBe(`${PLANNING_CENTER}/oauth/authorize`)
-    expect(Object.fromEntries(location.searchParams)).toEqual({
-      client_id: TEST_CLIENT.id,
-      redirect_uri: 'https://phon.test/connect/callback',
-      response_type: 'code',
+    await expectAuthorizePage('/connect/start', {
+      redirectUri: 'https://phon.test/connect/callback',
       scope: 'openid people services groups',
-      prompt: 'select_account',
-      code_challenge: challenge,
-      code_challenge_method: 'S256',
-      state,
-      nonce,
     })
   })
 
@@ -359,37 +342,12 @@ function organizationReads(): number {
 
 describe('starting to connect a church', () => {
   it("sends the browser to Planning Center's authorize page for the person's own account and People", async () => {
-    const { challenge } = await pkce()
-    const state = randomPart()
-    const nonce = randomPart()
-
-    const response = await fetchDeployed(
-      `/auth/connect/start?code_challenge=${challenge}&state=${state}&nonce=${nonce}`,
-    )
-
-    expect(response.status).toBe(302)
-    const location = new URL(response.headers.get('location') ?? '')
-    expect(`${location.origin}${location.pathname}`).toBe(`${PLANNING_CENTER}/oauth/authorize`)
-    expect(Object.fromEntries(location.searchParams)).toEqual({
-      client_id: TEST_CLIENT.id,
-      redirect_uri: 'https://phon.test/auth/callback',
-      response_type: 'code',
+    await expectAuthorizePage('/auth/connect/start', {
+      redirectUri: 'https://phon.test/auth/callback',
       scope: 'openid people',
-      prompt: 'select_account',
-      code_challenge: challenge,
-      code_challenge_method: 'S256',
-      state,
-      nonce,
     })
   })
 })
-
-/** The church's view of a person through a Phon session: who `/me` says they are. */
-async function meWith(token: string): Promise<Member> {
-  const response = await asSession(token, '/me')
-  expect(response.status).toBe(200)
-  return (await response.json()) as Member
-}
 
 describe('connecting a church, which names its first admin', () => {
   it('makes a Planning Center administrator the first admin of a church Phon has never seen, and an adult once the church has synced', async () => {
@@ -470,11 +428,7 @@ describe('connecting a church, which names its first admin', () => {
     ) as SignInSession
 
     for (const role of ['chat-admin', 'admin'] as const) {
-      const set = await asSession(token, '/people/ben/role', {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ role }),
-      })
+      const set = await asSession(token, '/people/ben/role', json('PUT', { role }))
       expect(set.status).toBe(204)
       expect((await meWith(benSession.token)).role).toBe(role)
     }
@@ -497,8 +451,7 @@ describe('connecting a church, which names its first admin', () => {
 
     expect(run.session.status).toBe(403)
     expect(JSON.parse(run.sessionBody)).toEqual({ problem: 'not-administrator' })
-    const later = await signIn(planningCenter, { organizationId, personId: 'cy' })
-    const { token } = JSON.parse(later.sessionBody) as SignInSession
+    const token = await signInAs(planningCenter, organizationId, 'cy')
     expect(await meWith(token)).toMatchObject({ role: 'member', canAssignRoles: false })
   })
 
@@ -530,8 +483,7 @@ describe('connecting a church, which names its first admin', () => {
 
     await connectChurch(planningCenter, { organizationId: a, personId: 'ana', administrator: true })
 
-    const inB = await signIn(planningCenter, { organizationId: b, personId: 'ana' })
-    const { token } = JSON.parse(inB.sessionBody) as SignInSession
+    const token = await signInAs(planningCenter, b, 'ana')
     expect(await meWith(token)).toMatchObject({ name: 'Ana in church B', role: 'member' })
   })
 
@@ -604,9 +556,7 @@ async function churchWithAdmin() {
   })
   expect(ana.session.status).toBe(200)
   const anaToken = (JSON.parse(ana.sessionBody) as SignInSession).token
-  for (const personId of ['ana', 'ben', 'cy']) {
-    expect((await registerDevice(churchId, personId, tokenOf(personId))).status).toBe(204)
-  }
+  await registerAll(churchId, ['ana', 'ben', 'cy'])
   return { planningCenter, organizationId, churchId, anaToken }
 }
 
@@ -650,11 +600,7 @@ describe('connecting a church that already has an admin', () => {
   it('alerts every admin from before the connect, and no one else, when there are several', async () => {
     const expo = fakeExpoPush()
     const { planningCenter, organizationId, anaToken } = await churchWithAdmin()
-    const made = await asSession(anaToken, '/people/cy/role', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ role: 'admin' }),
-    })
+    const made = await asSession(anaToken, '/people/cy/role', json('PUT', { role: 'admin' }))
     expect(made.status).toBe(204)
 
     const eve = await connectChurch(planningCenter, {
@@ -694,11 +640,7 @@ describe('connecting a church that already has an admin', () => {
   it('signs a current admin who connects again in, and changes and alerts nothing', async () => {
     const expo = fakeExpoPush()
     const { planningCenter, organizationId, anaToken } = await churchWithAdmin()
-    await asSession(anaToken, '/people/cy/role', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ role: 'admin' }),
-    })
+    await asSession(anaToken, '/people/cy/role', json('PUT', { role: 'admin' }))
 
     const again = await connectChurch(planningCenter, {
       organizationId,
@@ -1104,11 +1046,11 @@ describe('connecting a church and the age rule', () => {
       planningCenter.holdProfile('ivy', 'active', { birthdate: birthdateFor(30), avatar })
       await runScheduled()
       expect(await meWith(before)).toMatchObject({ avatar, canCreate: ['open', 'private'] })
-      const created = await asSession(before, '/channels', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name: 'Staff', kind: 'private', memberIds: ['ana', 'bo', 'cy'] }),
-      })
+      const created = await asSession(
+        before,
+        '/channels',
+        json('POST', { name: 'Staff', kind: 'private', memberIds: ['ana', 'bo', 'cy'] }),
+      )
       const { id: staff } = (await created.json()) as { id: string }
       planningCenter.holdProfile('ivy', left.status, {
         birthdate: birthdateFor(30),

@@ -9,8 +9,15 @@ import {
   LIMIT_TEST_TIMEOUT_MS,
   newCallerAddress,
 } from './support/callers.ts'
+import { json } from './support/church.ts'
 import { fetchDeployed, runScheduled } from './support/deployed.ts'
-import { asSession, connectSyncAccount, pcoChurchId, signIn } from './support/flows.ts'
+import {
+  asSession,
+  connectedOrganization,
+  connectSyncAccount,
+  pcoChurchId,
+  signIn,
+} from './support/flows.ts'
 import type { FakeJsonApiOptions } from './support/json-api.ts'
 import {
   codeIn,
@@ -27,7 +34,7 @@ import {
   newOrganizationId,
   PLANNING_CENTER,
 } from './support/planning-center.ts'
-import { type FakeServicesPerson, fakeServices } from './support/services.ts'
+import type { FakeServicesPerson } from './support/services.ts'
 
 const ada: FakeServicesPerson = { id: 'ada', name: 'Ada Brandt' }
 /** Stays on the team when Ada leaves it: a sync that finds no one on any team is held back. */
@@ -44,29 +51,17 @@ async function syncedChurch(
   planningCenter = fakePlanningCenter(),
   emailsOptions: { rateLimit?: FakeJsonApiOptions['rateLimit'] } = {},
 ) {
-  const organizationId = newOrganizationId()
-  const services = fakeServices(planningCenter, {
-    syncPersonId: 'sync',
-    teams: [{ id: '21', name: 'Worship', members, leaders: [] }],
-  })
+  const { services, organizationId, churchId } = await connectedOrganization(
+    { teams: [{ id: '21', name: 'Worship', members, leaders: [] }] },
+    planningCenter,
+  )
   const emails = fakeEmails(planningCenter, { syncPersonId: 'sync', ...emailsOptions })
-  const connect = await connectSyncAccount(planningCenter, {
-    organizationId,
-    personId: 'sync',
-    administrator: true,
-  })
-  expect(connect.session.status).toBe(204)
   await runScheduled()
-  return { planningCenter, services, emails, organizationId, churchId: pcoChurchId(organizationId) }
+  return { planningCenter, services, emails, organizationId, churchId }
 }
 
 function post(path: string, body: unknown): RequestInit & { path: string } {
-  return {
-    path,
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  }
+  return { path, ...json('POST', body) }
 }
 
 /** Makes a church's stored sync token one that expires in a minute, inside the refresh margin. */
@@ -277,10 +272,7 @@ describe('the directory call that issues a code', () => {
       const known = await knownAnswer()
       const { churchId, path, init, real } = await asked(address)
       const issue = vi.fn()
-      let release = () => {}
-      const held = new Promise<void>((resolve) => {
-        release = resolve
-      })
+      const { promise: held, resolve: release } = Promise.withResolvers<void>()
       const directory = passThrough(real, {
         issueEmailCode: async (...args: Parameters<typeof real.issueEmailCode>) => {
           issue()
@@ -496,7 +488,7 @@ describe('a malformed code request', () => {
     },
   )
 
-  it.each(['/auth/email/code', '/auth/email/session'])(
+  it.each(['/auth/email/code', '/auth/email/session', '/auth/email/choice'])(
     'answers 405 to a GET of %s',
     async (path) => {
       expect((await fetchWith(refusingMailer, path)).status).toBe(405)
@@ -689,12 +681,6 @@ async function sentCode() {
 describe('checking an email sign-in code', () => {
   const wrongCode = { status: 400, problem: 'wrong-code' }
 
-  async function answerOf(response: Response) {
-    expect(response.headers.get('cache-control')).toBe('no-store')
-    const body = (await response.json()) as { problem?: string; token?: string }
-    return response.status === 200 ? body : { status: response.status, ...body }
-  }
-
   afterEach(() => {
     vi.useRealTimers()
   })
@@ -707,7 +693,7 @@ describe('checking an email sign-in code', () => {
     expect(first.headers.get('cache-control')).toBe('no-store')
     expect((await first.json()) as SignInSession).toEqual({ token: expect.any(String) })
 
-    expect(await answerOf(await checkCode(churchId, 'ada@example.org', code))).toEqual(wrongCode)
+    expect(await refusalOf(await checkCode(churchId, 'ada@example.org', code))).toEqual(wrongCode)
   })
 
   it('takes the address in any case, as it was sent', async () => {
@@ -724,7 +710,7 @@ describe('checking an email sign-in code', () => {
     const { churchId, code } = await sentCode()
     vi.setSystemTime(start + 10 * 60 * 1000 + 1000)
 
-    expect(await answerOf(await checkCode(churchId, 'ada@example.org', code))).toEqual(wrongCode)
+    expect(await refusalOf(await checkCode(churchId, 'ada@example.org', code))).toEqual(wrongCode)
   })
 
   it('starts a session with the right code 9 minutes and 59 seconds after it was sent', async () => {
@@ -742,17 +728,17 @@ describe('checking an email sign-in code', () => {
     services.removeMember('21', 'ada')
     await runScheduled()
 
-    expect(await answerOf(await checkCode(churchId, 'ada@example.org', code))).toEqual(wrongCode)
+    expect(await refusalOf(await checkCode(churchId, 'ada@example.org', code))).toEqual(wrongCode)
   })
 
   it('refuses the right code after five wrong ones, with the one answer every failure gets', async () => {
     const { churchId, code } = await sentCode()
     const answers = []
     for (let attempt = 0; attempt < 5; attempt += 1) {
-      answers.push(await answerOf(await checkCode(churchId, 'ada@example.org', otherThan(code))))
+      answers.push(await refusalOf(await checkCode(churchId, 'ada@example.org', otherThan(code))))
     }
 
-    answers.push(await answerOf(await checkCode(churchId, 'ada@example.org', code)))
+    answers.push(await refusalOf(await checkCode(churchId, 'ada@example.org', code)))
 
     expect(answers).toEqual(Array(6).fill(wrongCode))
   })
@@ -776,7 +762,7 @@ describe('checking an email sign-in code', () => {
     // Two codes in a row can match by chance, one time in a million.
     if (newer === code) return
 
-    expect(await answerOf(await checkCode(churchId, 'ada@example.org', code))).toEqual(wrongCode)
+    expect(await refusalOf(await checkCode(churchId, 'ada@example.org', code))).toEqual(wrongCode)
     expect((await checkCode(churchId, 'ada@example.org', newer)).status).toBe(200)
   })
 
@@ -787,7 +773,7 @@ describe('checking an email sign-in code', () => {
   ])('answers wrong-code to a code of %s, without counting a try', async (_name, malformed) => {
     const { churchId, code } = await sentCode()
     for (let attempt = 0; attempt < 5; attempt += 1) {
-      expect(await answerOf(await checkCode(churchId, 'ada@example.org', malformed))).toEqual(
+      expect(await refusalOf(await checkCode(churchId, 'ada@example.org', malformed))).toEqual(
         wrongCode,
       )
     }
@@ -997,11 +983,13 @@ describe('the limits for each caller', { timeout: LIMIT_TEST_TIMEOUT_MS }, () =>
 
 const tess: FakeServicesPerson = { id: 'tess', name: 'Tess Brandt' }
 
-/** A church where Ada and Tess Brandt share one address, and the code it was sent. */
-async function sharedCode(members: FakeServicesPerson[] = [ada, tess]) {
+/** A church where Ada and Tess Brandt, or `holders`, share one address, and the code it was sent. */
+async function sharedCode(
+  members: FakeServicesPerson[] = [ada, tess],
+  holders: string[] = ['ada', 'tess'],
+) {
   const church = await syncedChurch(members)
-  church.emails.hold('ada', 'brandts@example.org')
-  church.emails.hold('tess', 'brandts@example.org')
+  for (const personId of holders) church.emails.hold(personId, 'brandts@example.org')
   const outbox = recordingMailer()
   await requestCode(outbox, church.churchId, 'brandts@example.org')
   return { ...church, outbox, code: codeIn(outbox.sent()[0]) }
@@ -1051,20 +1039,12 @@ describe('choosing a name when an address is shared', () => {
   })
 
   it('leaves out a person under 13 and a person not in the roster who also hold the address', async () => {
-    const church = await syncedChurch([ada, tess, kit])
-    for (const personId of ['ada', 'tess', 'kit', 'stranger']) {
-      church.emails.hold(personId, 'brandts@example.org')
-    }
-    const outbox = recordingMailer()
-    await requestCode(outbox, church.churchId, 'brandts@example.org')
-
-    const response = await checkCode(
-      church.churchId,
-      'brandts@example.org',
-      codeIn(outbox.sent()[0]),
+    const { churchId, code } = await sharedCode(
+      [ada, tess, kit],
+      ['ada', 'tess', 'kit', 'stranger'],
     )
 
-    expect(((await response.json()) as EmailNameChoice).people).toEqual([
+    expect((await nameChoice(churchId, code)).people).toEqual([
       { personId: 'ada', name: 'Ada Brandt' },
       { personId: 'tess', name: 'Tess Brandt' },
     ])
@@ -1228,28 +1208,14 @@ describe('choosing a name when an address is shared', () => {
   })
 
   it('signs the one known person in directly when the others who hold the address are not known', async () => {
-    const church = await syncedChurch([ada, kit])
-    church.emails.hold('ada', 'brandts@example.org')
-    church.emails.hold('kit', 'brandts@example.org')
-    const outbox = recordingMailer()
-    await requestCode(outbox, church.churchId, 'brandts@example.org')
+    const { churchId, code } = await sharedCode([ada, kit], ['ada', 'kit'])
 
-    const response = await checkCode(
-      church.churchId,
-      'brandts@example.org',
-      codeIn(outbox.sent()[0]),
-    )
+    const response = await checkCode(churchId, 'brandts@example.org', code)
 
     expect(response.status).toBe(200)
     const body = (await response.json()) as SignInSession
     expect(body).toEqual({ token: expect.any(String) })
     expect(await (await asSession(body.token, '/me')).json()).toMatchObject({ personId: 'ada' })
-  })
-
-  it('answers 405 to a GET of the choice route', async () => {
-    expect((await fetchWith(refusingMailer, '/auth/email/choice', { method: 'GET' })).status).toBe(
-      405,
-    )
   })
 })
 
@@ -1302,10 +1268,7 @@ describe('the stored hashes', () => {
 
   it('take the key: the right code checked under another key is wrong, and under the key starts a session', async () => {
     const { churchId, code } = await sentCode()
-    const otherKey = new Proxy(env, {
-      get: (target, property) =>
-        property === 'EMAIL_HASH_KEY' ? 'another-email-hash-key' : Reflect.get(target, property),
-    })
+    const otherKey = { ...env, EMAIL_HASH_KEY: 'another-email-hash-key' } as Env
     const { path, ...init } = post('/auth/email/session', {
       churchId,
       address: 'ada@example.org',
@@ -1328,10 +1291,7 @@ describe('a missing EMAIL_HASH_KEY', () => {
     'fails a code request and a code check with an error that names it, when %s',
     async (_case, key) => {
       const churchId = pcoChurchId(newOrganizationId())
-      const noKey = new Proxy(env, {
-        get: (target, property) =>
-          property === 'EMAIL_HASH_KEY' ? key : Reflect.get(target, property),
-      })
+      const noKey = { ...env, EMAIL_HASH_KEY: key } as Env
       const { path: codePath, ...codeInit } = post('/auth/email/code', {
         churchId,
         address: 'ada@example.org',
@@ -1481,9 +1441,7 @@ describe('the deployed entry', () => {
         return { messageId: 'stub' }
       },
     }
-    const bindings = new Proxy(env, {
-      get: (target, property) => (property === 'EMAIL' ? email : Reflect.get(target, property)),
-    })
+    const bindings = { ...env, EMAIL: email } as Env
     const { path, ...init } = post('/auth/email/code', { churchId, address: 'ada@example.org' })
 
     const response = await fetchDeployed(path, init, bindings)

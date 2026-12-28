@@ -45,18 +45,18 @@ interface MessagePushData {
 }
 
 /** What a birthdate request's push carries for the app: the person who entered the birthdate. */
-export interface BirthdateRequestPushData {
+interface BirthdateRequestPushData {
   birthdateRequestFor: string
 }
 
 /** What a new admin's push carries for the app: the person who became an admin. */
-export interface NewAdminPushData {
+interface NewAdminPushData {
   type: 'new-admin'
   personId: string
 }
 
 /** What a report's push carries for the app: the report, and the message it is about. */
-export interface ReportPushData {
+interface ReportPushData {
   type: 'report'
   reportId: string
   channelId: string

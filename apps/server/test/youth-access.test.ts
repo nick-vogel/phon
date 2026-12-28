@@ -3,14 +3,17 @@ import { describe, expect, it } from 'vitest'
 import { syncChurch } from '../src/roster-sync.ts'
 import {
   acceptSocket,
+  applyRoster,
   asMember,
+  json,
   listChannels,
   openSocket,
   postMessage,
   readMe,
   seedChurch,
+  setChannelMembers,
 } from './support/church.ts'
-import { ADULT_BIRTHDATE, birthdateFor } from './support/people.ts'
+import { birthdateFor } from './support/people.ts'
 
 /**
  * The youth rule (phon#17): a minor, 13 to 17 or with no birthdate on file, opens announcements
@@ -91,6 +94,16 @@ describe('a minor and an adult, channel kind by channel kind', () => {
       expect(await access(churchId, 'tia', channelId), `minor ${kind}`).toEqual(minor)
       expect(await access(churchId, 'abe', channelId), `adult ${kind}`).toEqual(adult)
     }
+    // Sorted by name across the kinds.
+    expect((await listChannels(churchId, 'abe')).channels.map((c) => c.id)).toEqual([
+      'news',
+      'general',
+      'team-2',
+      'staff',
+      'group-1',
+      'team-1',
+      'leads-1',
+    ])
   })
 
   it('delivers the minor a post in their team and team leads channels', async () => {
@@ -224,23 +237,12 @@ describe('an adult whose Planning Center birthdate goes away', () => {
     const group = await openSocket(churchId, 'abe', 'group-1')
     const team = await openSocket(churchId, 'abe', 'team-1')
 
-    await env.CHURCH_DIRECTORY.getByName(churchId).applyRoster(churchId, {
-      people: [abe, cal, dot, eve].map(({ personId, name }) => ({
-        personId,
-        name,
-        serves: true,
-        birthdate: personId === 'abe' ? null : ADULT_BIRTHDATE,
-        avatar: null,
-      })),
-      dropped: [],
-      groupTypes: null,
-      channels: [],
+    await applyRoster(churchId, [{ ...abe, birthdate: null }, cal, dot, eve], {
       // The synced memberships stay as they are: only Abe's birthdate changes.
       memberships: [
         ...['abe', 'cal', 'dot', 'eve'].map((personId) => ({ channelId: 'group-1', personId })),
         ...['abe', 'cal', 'dot'].map((personId) => ({ channelId: 'team-1', personId })),
       ],
-      leaders: [],
     })
     await syncChurch(env, churchId)
 
@@ -263,20 +265,12 @@ describe('a private channel and a minor', () => {
 
   /** An admin's `POST /channels` for a private channel. */
   function createPrivate(churchId: string, memberIds: string[]) {
-    return asMember(churchId, 'ada', '/channels', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'Core', kind: 'private', memberIds }),
-    })
-  }
-
-  /** An admin's `PUT /channels/:id/members`. */
-  function replaceMembers(churchId: string, channelId: string, personIds: string[]) {
-    return asMember(churchId, 'ada', `/channels/${channelId}/members`, {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ personIds }),
-    })
+    return asMember(
+      churchId,
+      'ada',
+      '/channels',
+      json('POST', { name: 'Core', kind: 'private', memberIds }),
+    )
   }
 
   it.each([
@@ -311,7 +305,8 @@ describe('a private channel and a minor', () => {
         ],
       })
 
-      expect((await replaceMembers(churchId, 'core', ['abe', 'cal', minor])).status).toBe(400)
+      const response = await setChannelMembers(churchId, 'ada', 'core', ['abe', 'cal', minor])
+      expect(response.status).toBe(400)
 
       const members = await asMember(churchId, 'ada', '/channels/core/members')
       expect(await members.json()).toEqual({ personIds: ['abe', 'cal', 'dot'] })
@@ -344,11 +339,7 @@ describe('a private channel and a minor', () => {
     })
 
     expect((await asMember(churchId, 'nan', '/channels/core/members')).status).toBe(404)
-    const replaced = await asMember(churchId, 'nan', '/channels/core/members', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ personIds: ['abe', 'cal', 'nan'] }),
-    })
+    const replaced = await setChannelMembers(churchId, 'nan', 'core', ['abe', 'cal', 'nan'])
     expect(replaced.status).toBe(404)
   })
 })

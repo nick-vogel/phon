@@ -1,10 +1,15 @@
-import { runInDurableObject } from 'cloudflare:test'
-import { env } from 'cloudflare:workers'
 import type { Member, SignInRequest, SignInSession } from '@phon/api-types'
 import { describe, expect, it } from 'vitest'
-import { postMessage, seedChurch } from './support/church.ts'
+import { directoryTables, json, postMessage, seedChurch } from './support/church.ts'
 import { fetchDeployed } from './support/deployed.ts'
-import { asSession, pcoChurchId, seenByApp, signIn } from './support/flows.ts'
+import {
+  asSession,
+  expectAuthorizePage,
+  pcoChurchId,
+  seenByApp,
+  signIn,
+  signInAs,
+} from './support/flows.ts'
 import { network } from './support/network.ts'
 import {
   fakePlanningCenter,
@@ -12,7 +17,6 @@ import {
   PLANNING_CENTER,
   pkce,
   randomPart,
-  TEST_CLIENT,
 } from './support/planning-center.ts'
 
 /** A church Phon knows, keyed on a Planning Center organization no other test uses. */
@@ -28,27 +32,9 @@ async function seedPlanningCenterChurch(people: Array<{ personId: string; name: 
 
 describe('starting a sign-in', () => {
   it("sends the browser to Planning Center's authorize page with the app's PKCE challenge", async () => {
-    const { challenge } = await pkce()
-    const state = randomPart()
-    const nonce = randomPart()
-
-    const response = await fetchDeployed(
-      `/auth/start?code_challenge=${challenge}&state=${state}&nonce=${nonce}`,
-    )
-
-    expect(response.status).toBe(302)
-    const location = new URL(response.headers.get('location') ?? '')
-    expect(`${location.origin}${location.pathname}`).toBe(`${PLANNING_CENTER}/oauth/authorize`)
-    expect(Object.fromEntries(location.searchParams)).toEqual({
-      client_id: TEST_CLIENT.id,
-      redirect_uri: 'https://phon.test/auth/callback',
-      response_type: 'code',
+    await expectAuthorizePage('/auth/start', {
+      redirectUri: 'https://phon.test/auth/callback',
       scope: 'openid',
-      prompt: 'select_account',
-      code_challenge: challenge,
-      code_challenge_method: 'S256',
-      state,
-      nonce,
     })
   })
 
@@ -131,8 +117,7 @@ describe('signing in with Planning Center', () => {
     await seedPlanningCenterChurch([{ personId: 'ana', name: 'Ana in church A' }])
     const b = await seedPlanningCenterChurch([{ personId: 'ana', name: 'Ana in church B' }])
 
-    const run = await signIn(planningCenter, { organizationId: b.organizationId, personId: 'ana' })
-    const { token } = JSON.parse(run.sessionBody) as SignInSession
+    const token = await signInAs(planningCenter, b.organizationId, 'ana')
     const me = await asSession(token, '/me')
 
     expect(me.status).toBe(200)
@@ -223,11 +208,7 @@ describe('a sign-in Phon refuses', () => {
       return request
     })
 
-    const again = await fetchDeployed('/auth/session', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(sent),
-    })
+    const again = await fetchDeployed('/auth/session', json('POST', sent))
 
     expect(again.status).toBe(400)
   })
@@ -254,8 +235,7 @@ describe("a session for one church and another church's channels", () => {
         { channelId: 'youth-leaders', name: 'Youth leaders', kind: 'open' },
       ],
     })
-    const run = await signIn(planningCenter, { organizationId: a.organizationId, personId: 'ana' })
-    const { token } = JSON.parse(run.sessionBody) as SignInSession
+    const token = await signInAs(planningCenter, a.organizationId, 'ana')
     return { token, a: a.churchId, b: b.churchId }
   }
 
@@ -351,18 +331,3 @@ describe('a request with a session the Worker never issued', () => {
     expect(await directoryTables(churchId)).toEqual([])
   })
 })
-
-/**
- * The tables in a church's directory object. An object that never writes its storage ceases to
- * exist when it shuts down, so an empty list means a lookup left nothing behind.
- */
-function directoryTables(churchId: string): Promise<string[]> {
-  return runInDurableObject(env.CHURCH_DIRECTORY.getByName(churchId), (_directory, state) =>
-    state.storage.sql
-      .exec<{ name: string }>(
-        "SELECT name FROM sqlite_master WHERE name NOT LIKE '_cf_%' AND name NOT LIKE 'sqlite_%'",
-      )
-      .toArray()
-      .map((row) => row.name),
-  )
-}

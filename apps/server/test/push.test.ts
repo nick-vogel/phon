@@ -12,23 +12,30 @@ import {
   registerDeviceWith,
 } from './support/bindings.ts'
 import {
+  applyRoster,
   asMember,
   deleteMessage,
   imageBytes,
+  json,
   postImage,
   postMessage,
   registerDevice,
   removeMessage,
   seedChurch,
+  setChannelMembers,
 } from './support/church.ts'
-import { EXPO_PUSH_ENDPOINT, fakeExpoPush, PHON_EXPERIENCE, tokenOf } from './support/expo-push.ts'
+import {
+  EXPO_PUSH_ENDPOINT,
+  fakeExpoPush,
+  PHON_EXPERIENCE,
+  registerAll,
+  staffPushedTo,
+  tokenOf,
+} from './support/expo-push.ts'
+import { ana, ben, cy, dee, general } from './support/fixtures.ts'
+import { loggedWhile } from './support/logged.ts'
 import { network } from './support/network.ts'
-import { ADULT_BIRTHDATE } from './support/people.ts'
 
-const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
-const ben = { personId: 'ben', name: 'Ben Okafor' }
-const cy = { personId: 'cy', name: 'Cy Park' }
-const dee = { personId: 'dee', name: 'Dee Mensah' }
 const gus = { personId: 'gus', name: 'Gus Lindqvist', role: 'admin' as const }
 
 const staff = {
@@ -36,14 +43,6 @@ const staff = {
   name: 'Staff',
   kind: 'private' as const,
   members: ['ana', 'ben', 'cy'],
-}
-const general = { channelId: 'general', name: 'general', kind: 'open' as const }
-
-/** Registers each person's device, `tokenOf(personId)`, and fails unless each answers 204. */
-async function registerAll(churchId: string, personIds: string[]) {
-  for (const personId of personIds) {
-    expect((await registerDevice(churchId, personId, tokenOf(personId))).status).toBe(204)
-  }
 }
 
 /**
@@ -262,24 +261,18 @@ describe('a registered device', () => {
     held.open()
     expect((await inB).status).toBe(204)
 
-    const pushedTo = async (churchId: string) => {
-      const message = await postMessage(churchId, 'ana', 'staff', 'Staff only')
-      const marker = await postMessage(churchId, 'ana', 'staff', 'Marker')
-      return (await expo.pushesFor(message.id, { after: marker.id })).map((p) => p.to).sort()
-    }
-    expect(await pushedTo(a.churchId)).toEqual([tokenOf('ben-a')])
-    expect(await pushedTo(b.churchId)).toEqual([tokenOf('ben-b'), shared].sort())
-    expect(await pushedTo(c.churchId)).toEqual([tokenOf('ben-c')])
+    expect(await staffPushedTo(expo, a.churchId)).toEqual([tokenOf('ben-a')])
+    expect(await staffPushedTo(expo, b.churchId)).toEqual([tokenOf('ben-b'), shared].sort())
+    expect(await staffPushedTo(expo, c.churchId)).toEqual([tokenOf('ben-c')])
   })
 })
 
 describe('registering a device', () => {
   it('refuses a request with no session', async () => {
-    const response = await exports.default.fetch('https://phon.test/devices', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ token: tokenOf('cy') }),
-    })
+    const response = await exports.default.fetch(
+      'https://phon.test/devices',
+      json('POST', { token: tokenOf('cy') }),
+    )
 
     expect(response.status).toBe(401)
   })
@@ -495,18 +488,17 @@ describe('a device dropped while the registry cannot take it off its list', () =
   })
 })
 
+/** A token of another Expo project's app. */
+const foreign = 'ExponentPushToken[from-another-project]'
+
 describe('a token from another Expo project', () => {
   it("never stops the church's other pushes, and its tokens are never logged", async () => {
-    const foreign = 'ExponentPushToken[from-another-project]'
     const expo = fakeExpoPush({
       experienceOf: (token) => (token === foreign ? '@someone/another-app' : PHON_EXPERIENCE),
     })
     const logged = vi.spyOn(console, 'error')
-    const { churchId } = await seedChurch({ people: [ana, ben, cy], channels: [staff] })
-    await registerAll(churchId, ['cy'])
-    expect((await registerDevice(churchId, 'ben', foreign)).status).toBe(204)
 
-    const message = await postMessage(churchId, 'ana', 'staff', 'Budget meeting at noon')
+    const message = await postToMixedDevices()
     const pushed = await expo.waitForPushes(2)
 
     expect(
@@ -521,7 +513,6 @@ describe('a token from another Expo project', () => {
   })
 
   it('sends each project once more and no further, when a resent request is refused too', async () => {
-    const foreign = 'ExponentPushToken[from-another-project]'
     const expo = scriptedExpo((tokens) =>
       tokens.includes(tokenOf('cy')) && tokens.length === 1
         ? 'ok'
@@ -531,13 +522,7 @@ describe('a token from another Expo project', () => {
               : { '@someone/another-app': [foreign], '@someone/third-app': [foreign] },
           ),
     )
-    const lines = await loggedWhile(async () => {
-      const { churchId } = await seedChurch({ people: [ana, ben, cy], channels: [staff] })
-      await registerAll(churchId, ['cy'])
-      expect((await registerDevice(churchId, 'ben', foreign)).status).toBe(204)
-      await postMessage(churchId, 'ana', 'staff', 'Budget meeting at noon')
-      await alertsSent(churchId, 'staff')
-    })
+    const lines = await loggedWhile(postToMixedDevices)
 
     expect(expo.requests.map((tokens) => tokens.sort())).toEqual([
       [foreign, tokenOf('cy')].sort(),
@@ -550,32 +535,18 @@ describe('a token from another Expo project', () => {
   })
 
   it('sends the tokens Expo names under no project as one more request', async () => {
-    const foreign = 'ExponentPushToken[from-another-project]'
     const expo = scriptedExpo((tokens) =>
       tokens.length > 1 ? mixedRefusal({ '@someone/another-app': [foreign] }) : 'ok',
     )
-    await loggedWhile(async () => {
-      const { churchId } = await seedChurch({ people: [ana, ben, cy], channels: [staff] })
-      await registerAll(churchId, ['cy'])
-      expect((await registerDevice(churchId, 'ben', foreign)).status).toBe(204)
-      await postMessage(churchId, 'ana', 'staff', 'Budget meeting at noon')
-      await alertsSent(churchId, 'staff')
-    })
+    await loggedWhile(postToMixedDevices)
 
     expect(expo.requests.slice(1)).toEqual([[foreign], [tokenOf('cy')]])
     expect(expo.delivered().sort()).toEqual([foreign, tokenOf('cy')].sort())
   })
 
   it('sends nothing again when the refusal does not say which project each token is in', async () => {
-    const foreign = 'ExponentPushToken[from-another-project]'
     const expo = scriptedExpo(() => mixedRefusal('two projects'))
-    const lines = await loggedWhile(async () => {
-      const { churchId } = await seedChurch({ people: [ana, ben, cy], channels: [staff] })
-      await registerAll(churchId, ['cy'])
-      expect((await registerDevice(churchId, 'ben', foreign)).status).toBe(204)
-      await postMessage(churchId, 'ana', 'staff', 'Budget meeting at noon')
-      await alertsSent(churchId, 'staff')
-    })
+    const lines = await loggedWhile(postToMixedDevices)
 
     expect(expo.requests).toHaveLength(1)
     expect(lines.some((line) => line.includes('refused 2 messages with 400'))).toBe(true)
@@ -723,6 +694,16 @@ function scriptedExpo(answer: (tokens: string[]) => 'ok' | Response) {
   return { requests, delivered: () => [...delivered] }
 }
 
+/** Posts a staff message to Ben's `foreign` token and Cy's own, and waits until it is pushed. */
+async function postToMixedDevices() {
+  const { churchId } = await seedChurch({ people: [ana, ben, cy], channels: [staff] })
+  await registerAll(churchId, ['cy'])
+  expect((await registerDevice(churchId, 'ben', foreign)).status).toBe(204)
+  const message = await postMessage(churchId, 'ana', 'staff', 'Budget meeting at noon')
+  await alertsSent(churchId, 'staff')
+  return message
+}
+
 /** Expo's 400 for a request that mixes projects, carrying `details` as given. */
 function mixedRefusal(details: unknown): Response {
   return Response.json(
@@ -731,37 +712,13 @@ function mixedRefusal(details: unknown): Response {
   )
 }
 
-/** Runs `work` with `console.error` quiet, and answers every line it logged. */
-async function loggedWhile(work: () => Promise<void>): Promise<string[]> {
-  const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
-  try {
-    await work()
-    return logged.mock.calls.map((call) => call.map(String).join(' '))
-  } finally {
-    logged.mockRestore()
-  }
-}
-
 describe('who stops getting pushes', () => {
   it('a person who left the church, on no team any more', async () => {
     const expo = fakeExpoPush()
     const { churchId } = await seedChurch({ people: [ana, ben, cy], channels: [general] })
     await registerAll(churchId, ['ben', 'cy'])
 
-    await env.CHURCH_DIRECTORY.getByName(churchId).applyRoster(churchId, {
-      people: [ana, ben].map(({ personId, name }) => ({
-        personId,
-        name,
-        serves: true,
-        birthdate: ADULT_BIRTHDATE,
-        avatar: null,
-      })),
-      dropped: [],
-      groupTypes: null,
-      channels: [],
-      memberships: [],
-      leaders: [],
-    })
+    await applyRoster(churchId, [ana, ben])
     await postMessage(churchId, 'ana', 'general', 'Cy?', ['cy'])
     await postMessage(churchId, 'ana', 'general', 'Ben?', ['ben'])
     const pushes = await expo.waitForPushes(1)
@@ -777,11 +734,7 @@ describe('who stops getting pushes', () => {
     })
     await registerAll(churchId, ['ben', 'cy'])
 
-    const setMembers = await asMember(churchId, 'ana', '/channels/staff/members', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ personIds: ['ana', 'ben', 'dee'] }),
-    })
+    const setMembers = await setChannelMembers(churchId, 'ana', 'staff', ['ana', 'ben', 'dee'])
     expect(setMembers.status).toBe(204)
     await postMessage(churchId, 'ana', 'staff', 'Without Cy')
     const pushes = await expo.waitForPushes(1)
@@ -836,40 +789,10 @@ describe('who stops getting pushes', () => {
   })
 })
 
-/**
- * A fake Expo push service that holds every batch until `release()`, so the pushes of the next
- * messages wait in the channel's queue behind the first one.
- */
-function heldExpoPush() {
-  const received: ExpoPushMessage[] = []
-  let held = true
-  network.stub('POST', EXPO_PUSH_ENDPOINT, async (request) => {
-    const batch = (await request.json()) as ExpoPushMessage[]
-    while (held) await new Promise((resolve) => setTimeout(resolve, 5))
-    received.push(...batch)
-    return Response.json({ data: batch.map(() => ({ status: 'ok', id: crypto.randomUUID() })) })
-  })
-  return {
-    release() {
-      held = false
-    },
-    /** The pushes for one message, once the marker message's push has arrived. */
-    async pushesFor(messageId: string, { after }: { after: string }, timeoutMs = 2000) {
-      const deadline = Date.now() + timeoutMs
-      while (!received.some((push) => push.data.messageId === after)) {
-        if (Date.now() >= deadline) {
-          throw new Error(`No push for the marker message ${after} within ${timeoutMs}ms`)
-        }
-        await new Promise((resolve) => setTimeout(resolve, 5))
-      }
-      return received.filter((push) => push.data.messageId === messageId)
-    },
-  }
-}
-
 describe('a message deleted before its push leaves', () => {
   it('is not pushed when its author deletes it while it waits in the queue', async () => {
-    const expo = heldExpoPush()
+    const expo = fakeExpoPush()
+    expo.hold()
     const { churchId } = await seedChurch({ people: [ana, ben, cy], channels: [staff] })
     await registerAll(churchId, ['ben', 'cy'])
 
@@ -884,7 +807,8 @@ describe('a message deleted before its push leaves', () => {
   })
 
   it('is not pushed when a moderator removes it while it waits in the queue', async () => {
-    const expo = heldExpoPush()
+    const expo = fakeExpoPush()
+    expo.hold()
     const { churchId } = await seedChurch({ people: [ana, ben, cy], channels: [staff] })
     await registerAll(churchId, ['ana', 'cy'])
 

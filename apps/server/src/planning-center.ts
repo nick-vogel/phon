@@ -1,4 +1,5 @@
 import { planningCenterBirthdate } from './age.ts'
+import { parseJsonObject } from './http.ts'
 
 /**
  * Everything the Worker knows about Planning Center: its origin, its authorize URL, its token
@@ -7,16 +8,16 @@ import { planningCenterBirthdate } from './age.ts'
  */
 
 /** Planning Center's API origin, which is also the ID token's issuer. */
-export const PLANNING_CENTER_ORIGIN = 'https://api.planningcenteronline.com'
+const PLANNING_CENTER_ORIGIN = 'https://api.planningcenteronline.com'
 
 /**
  * The User-Agent every Planning Center request carries. Planning Center asks for the app's name
  * and a link, and may answer 403 to a request with none.
  */
-export const USER_AGENT = 'Phon (https://phon.chat)'
+const USER_AGENT = 'Phon (https://phon.chat)'
 
 /** The one way the Worker calls Planning Center. It sets the User-Agent. */
-export function planningCenterFetch(path: string, init: RequestInit = {}): Promise<Response> {
+function planningCenterFetch(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers)
   headers.set('user-agent', USER_AGENT)
   return fetch(`${PLANNING_CENTER_ORIGIN}${path}`, { ...init, headers })
@@ -135,7 +136,7 @@ export async function exchangeCodeForTokens(
   }
 }
 
-export interface Client {
+interface Client {
   clientId: string
   clientSecret: string
 }
@@ -540,10 +541,7 @@ function decodeJwtPayload(token: string): Record<string, unknown> | null {
   try {
     const binary = atob(payload.replace(/-/g, '+').replace(/_/g, '/'))
     const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0))
-    const claims: unknown = JSON.parse(new TextDecoder().decode(bytes))
-    return typeof claims === 'object' && claims !== null && !Array.isArray(claims)
-      ? (claims as Record<string, unknown>)
-      : null
+    return parseJsonObject(new TextDecoder().decode(bytes))
   } catch {
     return null
   }

@@ -56,7 +56,7 @@ export function alertChoices(kind: ChannelKind | string): AlertLevel[] {
 export type InterruptionLevel = 'active' | 'time-sensitive'
 
 /** One recipient's facts about one message, for the alert decision. */
-export interface AlertCase {
+interface AlertCase {
   kind: ChannelKind | string
   /** The recipient's level for the channel: their stored one, or the kind's default. */
   level: AlertLevel

@@ -6,9 +6,12 @@ import type {
   BirthdateStatus,
   ChannelAlerts,
   ChannelHistory,
+  ChannelKind,
   ChannelList,
   ChannelPeople,
+  ChannelSummary,
   ClientFrame,
+  GroupTypeList,
   Member,
   Message,
   OversightLog,
@@ -21,7 +24,7 @@ import type {
   ServerFrame,
 } from '@phon/api-types'
 import { type Channel, channelObjectName } from '../../src/channel.ts'
-import type { ChurchSeed } from '../../src/church-directory.ts'
+import type { ChurchSeed, SyncedRoster } from '../../src/church-directory.ts'
 import { ADULT_BIRTHDATE } from './people.ts'
 
 const ORIGIN = 'https://phon.test'
@@ -29,6 +32,15 @@ const ORIGIN = 'https://phon.test'
 /** The test identity header for one person in one church. Only the test entry accepts it. */
 export function testIdentity(churchId: string, personId: string): string {
   return `Bearer test:${churchId}:${personId}`
+}
+
+/** A request's init that sends a body as JSON. */
+export function json(method: 'POST' | 'PUT', body: unknown): RequestInit {
+  return {
+    method,
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  }
 }
 
 /**
@@ -44,15 +56,52 @@ export async function seedChurch(seed: Omit<ChurchSeed, 'churchId'> & { churchId
       person.birthdate === undefined ? { ...person, birthdate: ADULT_BIRTHDATE } : person,
     ),
   }
-  const response = await exports.default.fetch(`${ORIGIN}/__test/seed`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(church),
-  })
+  const response = await exports.default.fetch(`${ORIGIN}/__test/seed`, json('POST', church))
   if (response.status !== 204) {
     throw new Error(`Seeding ${church.churchId} answered ${response.status}`)
   }
   return church
+}
+
+/**
+ * Applies a synced roster to a church. Everyone in `people` serves, with an adult's birthdate
+ * unless they name one and no photo, and the rest of the roster is empty but for `changes`.
+ */
+export async function applyRoster(
+  churchId: string,
+  people: Array<{ personId: string; name: string; birthdate?: string | null }>,
+  changes: Partial<Omit<SyncedRoster, 'people'>> = {},
+): Promise<void> {
+  await env.CHURCH_DIRECTORY.getByName(churchId).applyRoster(churchId, {
+    people: people.map(({ personId, name, birthdate = ADULT_BIRTHDATE }) => ({
+      personId,
+      name,
+      serves: true,
+      birthdate,
+      avatar: null,
+    })),
+    dropped: [],
+    groupTypes: null,
+    channels: [],
+    memberships: [],
+    leaders: [],
+    ...changes,
+  })
+}
+
+/**
+ * The tables in a church's directory object. An object that never writes its storage ceases to
+ * exist when it shuts down, so an empty list means a request left nothing behind.
+ */
+export function directoryTables(churchId: string): Promise<string[]> {
+  return runInDurableObject(env.CHURCH_DIRECTORY.getByName(churchId), (_directory, state) =>
+    state.storage.sql
+      .exec<{ name: string }>(
+        "SELECT name FROM sqlite_master WHERE name NOT LIKE '_cf_%' AND name NOT LIKE 'sqlite_%'",
+      )
+      .toArray()
+      .map((row) => row.name),
+  )
 }
 
 /** A person's request to a channel route, as the given church member. */
@@ -62,40 +111,90 @@ export function asMember(churchId: string, personId: string, path: string, init:
   return exports.default.fetch(`${ORIGIN}${path}`, { ...init, headers })
 }
 
+/** A person's JSON answer from a route. Fails when it does not answer 200, naming the route. */
+async function readAs<T>(churchId: string, personId: string, path: string): Promise<T> {
+  const response = await asMember(churchId, personId, path)
+  if (response.status !== 200) throw new Error(`${path} answered ${response.status}`)
+  return response.json()
+}
+
 /** Reads a channel's history as a member. Fails when the route does not answer 200. */
-export async function readHistory(
+export function readHistory(
   churchId: string,
   personId: string,
   channelId: string,
 ): Promise<ChannelHistory> {
-  const response = await asMember(churchId, personId, `/channels/${channelId}/messages`)
-  if (response.status !== 200) {
-    throw new Error(`History for ${channelId} answered ${response.status}`)
-  }
-  return response.json()
+  return readAs(churchId, personId, `/channels/${channelId}/messages`)
 }
 
 /** Reads who the server says the signed-in member is. Fails when the route does not answer 200. */
-export async function readMe(churchId: string, personId: string): Promise<Member> {
-  const response = await asMember(churchId, personId, '/me')
-  if (response.status !== 200) throw new Error(`/me answered ${response.status}`)
-  return response.json()
+export function readMe(churchId: string, personId: string): Promise<Member> {
+  return readAs(churchId, personId, '/me')
 }
 
 /** Lists the channels a member may open. Fails when the route does not answer 200. */
-export async function listChannels(churchId: string, personId: string): Promise<ChannelList> {
-  const response = await asMember(churchId, personId, '/channels')
-  if (response.status !== 200) throw new Error(`/channels answered ${response.status}`)
-  return response.json()
+export function listChannels(churchId: string, personId: string): Promise<ChannelList> {
+  return readAs(churchId, personId, '/channels')
+}
+
+/** One channel's summary in a person's channel list. Fails when the list does not carry it. */
+export async function summaryOf(
+  churchId: string,
+  personId: string,
+  channelId: string,
+): Promise<ChannelSummary> {
+  const { channels } = await listChannels(churchId, personId)
+  const summary = channels.find((channel) => channel.id === channelId)
+  if (summary === undefined) throw new Error(`${personId} does not list ${channelId}`)
+  return summary
+}
+
+/** The IDs of the channels of one kind a person lists, sorted. */
+export async function listedOfKind(
+  churchId: string,
+  personId: string,
+  kind: ChannelKind,
+): Promise<string[]> {
+  const { channels } = await listChannels(churchId, personId)
+  return channels
+    .filter((channel) => channel.kind === kind)
+    .map((channel) => channel.id)
+    .sort()
+}
+
+/** The status of a person's request for a channel's history. */
+export async function historyStatus(churchId: string, personId: string, channelId: string) {
+  return (await asMember(churchId, personId, `/channels/${channelId}/messages`)).status
+}
+
+/** The status of a person's request to open a channel's socket, which it closes again. */
+export async function socketStatus(churchId: string, personId: string, channelId: string) {
+  const response = await asMember(churchId, personId, `/channels/${channelId}/socket`, {
+    headers: { upgrade: 'websocket' },
+  })
+  response.webSocket?.accept()
+  response.webSocket?.close(1000, 'test done')
+  return response.status
+}
+
+/** Sets a private channel's members as the caller, through `PUT /channels/:channelId/members`. */
+export function setChannelMembers(
+  churchId: string,
+  callerId: string,
+  channelId: string,
+  personIds: unknown,
+) {
+  return asMember(churchId, callerId, `/channels/${channelId}/members`, json('PUT', { personIds }))
+}
+
+/** The Group types an admin lists. Fails when the route does not answer 200. */
+export function listGroupTypes(churchId: string, personId: string): Promise<GroupTypeList> {
+  return readAs(churchId, personId, '/group-types')
 }
 
 /** Sets a person's role as the caller, through `PUT /people/:personId/role`. */
 export function setRole(churchId: string, callerId: string, personId: string, role: Role) {
-  return asMember(churchId, callerId, `/people/${personId}/role`, {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ role }),
-  })
+  return asMember(churchId, callerId, `/people/${personId}/role`, json('PUT', { role }))
 }
 
 /** Deletes a message as the caller, through `DELETE /channels/:channelId/messages/:messageId`. */
@@ -159,10 +258,8 @@ export function reportMessage(
 }
 
 /** Reads the open reports as a moderator. Fails when the route does not answer 200. */
-export async function readReports(churchId: string, personId: string): Promise<ReportList> {
-  const response = await asMember(churchId, personId, '/reports')
-  if (response.status !== 200) throw new Error(`/reports answered ${response.status}`)
-  return response.json()
+export function readReports(churchId: string, personId: string): Promise<ReportList> {
+  return readAs(churchId, personId, '/reports')
 }
 
 /** Closes a report as the caller, through `POST /reports/:reportId/close`. */
@@ -171,20 +268,13 @@ export function closeReport(churchId: string, callerId: string, reportId: string
 }
 
 /** Reads the oversight log as an admin. Fails when the route does not answer 200. */
-export async function readOversightLog(churchId: string, personId: string): Promise<OversightLog> {
-  const response = await asMember(churchId, personId, '/oversight')
-  if (response.status !== 200) throw new Error(`/oversight answered ${response.status}`)
-  return response.json()
+export function readOversightLog(churchId: string, personId: string): Promise<OversightLog> {
+  return readAs(churchId, personId, '/oversight')
 }
 
 /** Reads whether a person has seen the oversight notice. Fails when it does not answer 200. */
-export async function readOversightNotice(
-  churchId: string,
-  personId: string,
-): Promise<OversightNotice> {
-  const response = await asMember(churchId, personId, '/me/oversight-notice')
-  if (response.status !== 200) throw new Error(`/me/oversight-notice answered ${response.status}`)
-  return response.json()
+export function readOversightNotice(churchId: string, personId: string): Promise<OversightNotice> {
+  return readAs(churchId, personId, '/me/oversight-notice')
 }
 
 /** Records that a person saw the oversight notice, through `PUT /me/oversight-notice`. */
@@ -194,24 +284,16 @@ export function acknowledgeOversightNotice(churchId: string, personId: string) {
 
 /** Registers a device's Expo push token for a person, through `POST /devices`. */
 export function registerDevice(churchId: string, personId: string, token: string) {
-  return asMember(churchId, personId, '/devices', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ token }),
-  })
+  return asMember(churchId, personId, '/devices', json('POST', { token }))
 }
 
 /** Reads a person's alert level for a channel. Fails when the route does not answer 200. */
-export async function readAlerts(
+export function readAlerts(
   churchId: string,
   personId: string,
   channelId: string,
 ): Promise<ChannelAlerts> {
-  const response = await asMember(churchId, personId, `/channels/${channelId}/alerts`)
-  if (response.status !== 200) {
-    throw new Error(`Alerts for ${channelId} answered ${response.status}`)
-  }
-  return response.json()
+  return readAs(churchId, personId, `/channels/${channelId}/alerts`)
 }
 
 /** Sets a person's alert level for a channel, through `PUT /channels/:channelId/alerts`. */
@@ -221,65 +303,45 @@ export function setAlertLevel(
   channelId: string,
   level: AlertLevel | string,
 ) {
-  return asMember(churchId, personId, `/channels/${channelId}/alerts`, {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ level }),
-  })
+  return asMember(churchId, personId, `/channels/${channelId}/alerts`, json('PUT', { level }))
 }
 
 /** Moves a person's read marker in a channel, through `PUT /channels/:channelId/read`. */
 export function markRead(churchId: string, personId: string, channelId: string, messageId: string) {
-  return asMember(churchId, personId, `/channels/${channelId}/read`, {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ messageId } satisfies ReadMarkerRequest),
-  })
+  return asMember(
+    churchId,
+    personId,
+    `/channels/${channelId}/read`,
+    json('PUT', { messageId } satisfies ReadMarkerRequest),
+  )
 }
 
 /** Reads a person's quiet hours. Fails when the route does not answer 200. */
-export async function readQuietHours(
-  churchId: string,
-  personId: string,
-): Promise<QuietHoursSetting> {
-  const response = await asMember(churchId, personId, '/me/quiet-hours')
-  if (response.status !== 200) throw new Error(`/me/quiet-hours answered ${response.status}`)
-  return response.json()
+export function readQuietHours(churchId: string, personId: string): Promise<QuietHoursSetting> {
+  return readAs(churchId, personId, '/me/quiet-hours')
 }
 
 /** Sets a person's quiet hours, through `PUT /me/quiet-hours`, with any body. */
 export function setQuietHours(churchId: string, personId: string, body: unknown) {
-  return asMember(churchId, personId, '/me/quiet-hours', {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  })
+  return asMember(churchId, personId, '/me/quiet-hours', json('PUT', body))
 }
 
 /** Reads a person's own birthdate status. Fails when the route does not answer 200. */
-export async function readBirthdate(churchId: string, personId: string): Promise<BirthdateStatus> {
-  const response = await asMember(churchId, personId, '/me/birthdate')
-  if (response.status !== 200) throw new Error(`/me/birthdate answered ${response.status}`)
-  return response.json()
+export function readBirthdate(churchId: string, personId: string): Promise<BirthdateStatus> {
+  return readAs(churchId, personId, '/me/birthdate')
 }
 
 /** Enters a person's own birthdate, through `PUT /me/birthdate`, with any value. */
 export function enterBirthdate(churchId: string, personId: string, birthdate: unknown) {
-  return asMember(churchId, personId, '/me/birthdate', {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ birthdate }),
-  })
+  return asMember(churchId, personId, '/me/birthdate', json('PUT', { birthdate }))
 }
 
 /** Reads the birthdates waiting for approval, as an admin. Fails unless it answers 200. */
-export async function readBirthdateRequests(
+export function readBirthdateRequests(
   churchId: string,
   personId: string,
 ): Promise<BirthdateRequestList> {
-  const response = await asMember(churchId, personId, '/birthdate-requests')
-  if (response.status !== 200) throw new Error(`/birthdate-requests answered ${response.status}`)
-  return response.json()
+  return readAs(churchId, personId, '/birthdate-requests')
 }
 
 /** Approves a person's pending birthdate as the caller. */
@@ -295,29 +357,24 @@ export function declineBirthdate(churchId: string, callerId: string, personId: s
 }
 
 /** Reads the people with no birthdate on file, as an admin. Fails unless it answers 200. */
-export async function readPeopleWithoutBirthdate(
+export function readPeopleWithoutBirthdate(
   churchId: string,
   personId: string,
 ): Promise<PeopleWithoutBirthdate> {
-  const response = await asMember(churchId, personId, '/people/without-birthdate')
-  if (response.status !== 200) {
-    throw new Error(`/people/without-birthdate answered ${response.status}`)
-  }
-  return response.json()
+  return readAs(churchId, personId, '/people/without-birthdate')
 }
 
 /** Reads who may be @mentioned in a channel. Fails when the route does not answer 200. */
-export async function readChannelPeople(
+export function readChannelPeople(
   churchId: string,
   personId: string,
   channelId: string,
 ): Promise<ChannelPeople> {
-  const response = await asMember(churchId, personId, `/channels/${channelId}/people`)
-  if (response.status !== 200) {
-    throw new Error(`People of ${channelId} answered ${response.status}`)
-  }
-  return response.json()
+  return readAs(churchId, personId, `/channels/${channelId}/people`)
 }
+
+/** How long a socket waits for a frame, or for the server to close it. */
+const SOCKET_TIMEOUT_MS = 2000
 
 /** A member's open socket on a channel, with the frames it has received. */
 export interface MemberSocket {
@@ -325,13 +382,13 @@ export interface MemberSocket {
   /** Sends text as is, for frames a well-behaved app would never send. */
   sendRaw(text: string): void
   /** Resolves with the next frame this socket receives that it has not handed out yet. */
-  nextFrame(timeoutMs?: number): Promise<ServerFrame>
+  nextFrame(): Promise<ServerFrame>
   /** Every frame received so far. */
   received(): ServerFrame[]
   /** How many times the server sent its plain `pong`, which is not a frame. */
   pongs(): number
   /** Resolves with the close code and reason once the server closes this socket. */
-  closed(timeoutMs?: number): Promise<{ code: number; reason: string }>
+  closed(): Promise<{ code: number; reason: string }>
   close(): void
 }
 
@@ -381,11 +438,11 @@ export function acceptSocket(response: Response, channelId: string): MemberSocke
     sendRaw(text) {
       socket.send(text)
     },
-    async nextFrame(timeoutMs = 2000) {
-      const deadline = Date.now() + timeoutMs
+    async nextFrame() {
+      const deadline = Date.now() + SOCKET_TIMEOUT_MS
       while (handedOut >= frames.length) {
         const remaining = deadline - Date.now()
-        if (remaining <= 0) throw new Error(`No frame arrived within ${timeoutMs}ms`)
+        if (remaining <= 0) throw new Error(`No frame arrived within ${SOCKET_TIMEOUT_MS}ms`)
         await new Promise<void>((resolve) => {
           const timer = setTimeout(resolve, remaining)
           waiters.push(() => {
@@ -404,13 +461,13 @@ export function acceptSocket(response: Response, channelId: string): MemberSocke
     pongs() {
       return pongs
     },
-    closed(timeoutMs = 2000) {
+    closed() {
       return Promise.race([
         closing,
         new Promise<never>((_resolve, reject) =>
           setTimeout(
-            () => reject(new Error(`The socket was not closed within ${timeoutMs}ms`)),
-            timeoutMs,
+            () => reject(new Error(`The socket was not closed within ${SOCKET_TIMEOUT_MS}ms`)),
+            SOCKET_TIMEOUT_MS,
           ),
         ),
       ])
@@ -419,6 +476,14 @@ export function acceptSocket(response: Response, channelId: string): MemberSocke
       socket.close(1000, 'test done')
     },
   }
+}
+
+/** Sends a message on an open socket, and answers the stored copy the server sends back. */
+export async function postOn(socket: MemberSocket, body: string): Promise<Message> {
+  socket.send({ type: 'send', body })
+  const frame = await socket.nextFrame()
+  if (frame.type !== 'message') throw new Error(`Posting answered ${JSON.stringify(frame)}`)
+  return frame.message
 }
 
 /**

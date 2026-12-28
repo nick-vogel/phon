@@ -1,43 +1,22 @@
 import { exports } from 'cloudflare:workers'
-import type { ChannelList, ChannelSummary } from '@phon/api-types'
+import type { ChannelList } from '@phon/api-types'
 import { describe, expect, it } from 'vitest'
 import {
   asMember,
   deleteMessage,
-  listChannels,
+  json,
   markRead,
   postMessage,
   readHistory,
   readOversightLog,
   removeMessage,
   seedChurch,
+  setChannelMembers,
+  summaryOf,
 } from './support/church.ts'
 import { runScheduled } from './support/deployed.ts'
-import { asSession, connectSyncAccount, pcoChurchId, signInAs } from './support/flows.ts'
-import { fakePlanningCenter, newOrganizationId } from './support/planning-center.ts'
-import { fakeServices } from './support/services.ts'
-
-const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
-const ben = { personId: 'ben', name: 'Ben Okafor' }
-const cy = { personId: 'cy', name: 'Cy Park' }
-const dee = { personId: 'dee', name: 'Dee Mensah' }
-const fay = {
-  personId: 'fay',
-  name: 'Fay Okafor',
-  role: 'chat-admin' as const,
-}
-
-const general = {
-  channelId: 'general',
-  name: 'general',
-  kind: 'open' as const,
-}
-const staff = {
-  channelId: 'staff',
-  name: 'Staff',
-  kind: 'private' as const,
-  members: ['ben', 'cy', 'dee'],
-}
+import { ana, ben, cy, dee, fay, general, staff } from './support/fixtures.ts'
+import { asSession, connectedOrganization, signInAs } from './support/flows.ts'
 
 /** A church with an open channel everyone serves in, and a private one Ana reads by oversight. */
 function church() {
@@ -45,19 +24,6 @@ function church() {
     people: [ana, ben, cy, dee, fay],
     channels: [general, staff],
   })
-}
-
-/** One channel's summary in a person's channel list. Fails when the list does not carry it. */
-async function summaryOf(
-  churchId: string,
-  personId: string,
-  channelId: string,
-): Promise<ChannelSummary> {
-  const summary = (await listChannels(churchId, personId)).channels.find(
-    (channel) => channel.id === channelId,
-  )
-  if (summary === undefined) throw new Error(`${personId} does not list ${channelId}`)
-  return summary
 }
 
 /** The unread state and mentions of one channel in a person's list. */
@@ -223,11 +189,7 @@ describe('a channel read through oversight', () => {
     expect((await markRead(churchId, 'ana', 'staff', message.id)).status).toBe(204)
 
     expect(await readOversightLog(churchId, 'ana')).toEqual(logBefore)
-    const members = await asMember(churchId, 'ana', '/channels/staff/members', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ personIds: ['ana', 'ben', 'cy', 'dee'] }),
-    })
+    const members = await setChannelMembers(churchId, 'ana', 'staff', ['ana', 'ben', 'cy', 'dee'])
     expect(members.status).toBe(204)
     expect(await unreadOf(churchId, 'ana', 'staff')).toEqual({
       unread: true,
@@ -302,11 +264,10 @@ describe('a refused marker', () => {
   })
 
   it('answers 401 with no identity', async () => {
-    const response = await exports.default.fetch('https://phon.test/channels/general/read', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ messageId: 'any' }),
-    })
+    const response = await exports.default.fetch(
+      'https://phon.test/channels/general/read',
+      json('PUT', { messageId: 'any' }),
+    )
 
     expect(response.status).toBe(401)
   })
@@ -314,10 +275,7 @@ describe('a refused marker', () => {
 
 describe('a marker across sessions', () => {
   it("is the person's, not the session's: a read through one session shows read through another", async () => {
-    const planningCenter = fakePlanningCenter()
-    const organizationId = newOrganizationId()
-    fakeServices(planningCenter, {
-      syncPersonId: 'sync',
+    const { planningCenter, organizationId, churchId } = await connectedOrganization({
       teams: [
         {
           id: '21',
@@ -331,14 +289,7 @@ describe('a marker across sessions', () => {
         },
       ],
     })
-    const connect = await connectSyncAccount(planningCenter, {
-      organizationId,
-      personId: 'sync',
-      administrator: true,
-    })
-    expect(connect.session.status).toBe(204)
     await runScheduled()
-    const churchId = pcoChurchId(organizationId)
     const phone = await signInAs(planningCenter, organizationId, 'ada')
     const tablet = await signInAs(planningCenter, organizationId, 'ada')
     const message = await postMessage(churchId, 'ben', 'team-21', 'Set list is up')
@@ -349,11 +300,11 @@ describe('a marker across sessions', () => {
     }
     expect(await worshipOn(tablet)).toEqual({ unread: true, mentions: 0 })
 
-    const marked = await asSession(phone, '/channels/team-21/read', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ messageId: message.id }),
-    })
+    const marked = await asSession(
+      phone,
+      '/channels/team-21/read',
+      json('PUT', { messageId: message.id }),
+    )
 
     expect(marked.status).toBe(204)
     expect(await worshipOn(tablet)).toEqual({ unread: false, mentions: 0 })

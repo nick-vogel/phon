@@ -21,17 +21,16 @@ import {
   setRole,
 } from './support/church.ts'
 import { runScheduled } from './support/deployed.ts'
-import { EXPO_PUSH_ENDPOINT, fakeExpoPush, tokenOf } from './support/expo-push.ts'
-import { connectSyncAccount, pcoChurchId, signIn } from './support/flows.ts'
+import { EXPO_PUSH_ENDPOINT, fakeExpoPush, registerAll, tokenOf } from './support/expo-push.ts'
+import { connectedOrganization, signIn } from './support/flows.ts'
 import { network } from './support/network.ts'
 import { birthdateFor, fakePeople } from './support/people.ts'
 import {
   type FakePlanningCenterOptions,
   fakePlanningCenter,
-  newOrganizationId,
   PLANNING_CENTER,
 } from './support/planning-center.ts'
-import { type FakeTeam, fakeServices } from './support/services.ts'
+import type { FakeTeam } from './support/services.ts'
 import { quietWindowAround, quietWindowAway, zoneAhead } from './support/time-zones.ts'
 
 const ada = { id: 'ada', name: 'Ada Brandt', birthdate: birthdateFor(44) }
@@ -65,9 +64,10 @@ async function syncedChurch(
   } = {},
 ) {
   const { extra = [], held, ...pcoOptions } = options
-  const planningCenter = fakePlanningCenter(pcoOptions)
-  const organizationId = newOrganizationId()
-  const services = fakeServices(planningCenter, { syncPersonId: 'sync', teams: TEAMS })
+  const { planningCenter, services, organizationId, churchId } = await connectedOrganization(
+    { teams: TEAMS },
+    fakePlanningCenter(pcoOptions),
+  )
   const personIds = [...EVERYONE, ...extra.map((person) => person.personId)]
   const people = fakePeople(planningCenter, {
     syncPersonId: 'sync',
@@ -75,13 +75,6 @@ async function syncedChurch(
     ...(held === undefined ? {} : { held }),
     onBirthdate: (personId, birthdate) => services.setBirthdate(personId, birthdate),
   })
-  const connect = await connectSyncAccount(planningCenter, {
-    organizationId,
-    personId: 'sync',
-    administrator: true,
-  })
-  expect(connect.session.status).toBe(204)
-  const churchId = pcoChurchId(organizationId)
   await seedChurch({
     churchId,
     people: [
@@ -92,9 +85,7 @@ async function syncedChurch(
     channels: [],
   })
   await runScheduled()
-  for (const personId of personIds) {
-    expect((await registerDevice(churchId, personId, tokenOf(personId))).status).toBe(204)
-  }
+  await registerAll(churchId, personIds)
   return { planningCenter, services, people, organizationId, churchId }
 }
 

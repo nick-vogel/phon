@@ -20,27 +20,19 @@ async function church() {
 }
 
 describe('with GIF search turned off', () => {
-  it('refuses a search with 503 turned-off while the var is off, and asks KLIPY nothing', async () => {
+  it('refuses a search and the trending GIFs with 503 turned-off while the var is off, and asks KLIPY nothing', async () => {
     const churchId = await church()
     turnFlag('ops_gif_search', false)
-    fakeKlipy({ pages: [[klipyItem('wave')]] })
+    fakeKlipy({ pages: [[klipyItem('wave')]], trending: [[klipyItem('wave')]] })
 
-    const answered = await asMember(churchId, 'ben', '/gifs?q=hello')
+    for (const path of ['/gifs?q=hello', '/gifs/trending']) {
+      const answered = await asMember(churchId, 'ben', path)
 
-    expect(answered.status).toBe(503)
-    expect(await answered.json()).toEqual({ problem: 'turned-off' } satisfies GifSearchRefusal)
-    expect(klipyCalls()).toHaveLength(0)
-  })
-
-  it('refuses the trending GIFs the same way', async () => {
-    const churchId = await church()
-    turnFlag('ops_gif_search', false)
-    fakeKlipy({ trending: [[klipyItem('wave')]] })
-
-    const answered = await asMember(churchId, 'ben', '/gifs/trending')
-
-    expect(answered.status).toBe(503)
-    expect(await answered.json()).toEqual({ problem: 'turned-off' } satisfies GifSearchRefusal)
+      expect(answered.status, path).toBe(503)
+      expect(await answered.json(), path).toEqual({
+        problem: 'turned-off',
+      } satisfies GifSearchRefusal)
+    }
     expect(klipyCalls()).toHaveLength(0)
   })
 })
@@ -228,9 +220,9 @@ describe('searching GIFs', () => {
     expect((await asMember(churchId, 'ben', '/gifs?q=hello')).status).toBe(502)
   })
 
-  it('refuses unauthorized, wrong-method, and invalid query requests without calling KLIPY', async () => {
+  it('refuses unauthorized, wrong-method, and invalid requests, trending or not, without calling KLIPY', async () => {
     const churchId = await church()
-    fakeKlipy({ pages: [[klipyItem('wave')]] })
+    fakeKlipy({ pages: [[klipyItem('wave')]], trending: [[klipyItem('wave')]] })
 
     for (const [label, status, path, method, who] of [
       ['no session', 401, '/gifs?q=hello', 'GET', 'none'],
@@ -242,6 +234,11 @@ describe('searching GIFs', () => {
       ['page 0', 400, '/gifs?q=hello&page=0', 'GET', 'ben'],
       ['page 51', 400, '/gifs?q=hello&page=51', 'GET', 'ben'],
       ['a page that is not a number', 400, '/gifs?q=hello&page=two', 'GET', 'ben'],
+      ['trending with no session', 401, '/gifs/trending', 'GET', 'none'],
+      ['trending for a person the church does not know', 404, '/gifs/trending', 'GET', 'stranger'],
+      ['a POST to trending', 405, '/gifs/trending', 'POST', 'ben'],
+      ['trending page 0', 400, '/gifs/trending?page=0', 'GET', 'ben'],
+      ['trending page 51', 400, '/gifs/trending?page=51', 'GET', 'ben'],
     ] as const) {
       const answered =
         who === 'none'
@@ -321,26 +318,5 @@ describe('the trending GIFs', () => {
       throw new TypeError('Network connection lost')
     })
     expect((await asMember(churchId, 'ben', '/gifs/trending')).status).toBe(502)
-  })
-
-  it('refuse unauthorized, wrong-method, and invalid page requests without calling KLIPY', async () => {
-    const churchId = await church()
-    fakeKlipy({ trending: [[klipyItem('wave')]] })
-
-    for (const [label, status, path, method, who] of [
-      ['no session', 401, '/gifs/trending', 'GET', 'none'],
-      ['a person the church does not know', 404, '/gifs/trending', 'GET', 'stranger'],
-      ['a POST', 405, '/gifs/trending', 'POST', 'ben'],
-      ['page 0', 400, '/gifs/trending?page=0', 'GET', 'ben'],
-      ['page 51', 400, '/gifs/trending?page=51', 'GET', 'ben'],
-    ] as const) {
-      const answered =
-        who === 'none'
-          ? await exports.default.fetch(`https://phon.test${path}`, { method })
-          : await asMember(churchId, who, path, { method })
-      expect(answered.status, label).toBe(status)
-    }
-
-    expect(klipyCalls()).toEqual([])
   })
 })

@@ -5,12 +5,10 @@ import { pushMessages, sendPushes } from '../src/expo-push.ts'
 import type { Identity } from '../src/identity.ts'
 import { REGISTRY_NAME } from '../src/registry-name.ts'
 import { envWithDirectory, envWithFailingClaim, registerDeviceWith } from './support/bindings.ts'
-import { postMessage, registerDevice, seedChurch } from './support/church.ts'
-import { fakeExpoPush, tokenOf } from './support/expo-push.ts'
+import { registerDevice, seedChurch } from './support/church.ts'
+import { fakeExpoPush, staffPushedTo, tokenOf } from './support/expo-push.ts'
+import { ana, ben, cy } from './support/fixtures.ts'
 
-const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
-const ben = { personId: 'ben', name: 'Ben Okafor' }
-const cy = { personId: 'cy', name: 'Cy Park' }
 const staff = {
   channelId: 'staff',
   name: 'Staff',
@@ -33,25 +31,6 @@ async function threeChurches() {
   return { a, b, c }
 }
 
-/**
- * The devices a staff post in a church pushes to, sorted. A marker post follows it, so an answer
- * without the shared phone means the post did not push to it.
- */
-async function pushedTo(expo: ReturnType<typeof fakeExpoPush>, churchId: string) {
-  const message = await postMessage(churchId, 'ana', 'staff', 'Staff only')
-  const marker = await postMessage(churchId, 'ana', 'staff', 'Marker')
-  return (await expo.pushesFor(message.id, { after: marker.id })).map((p) => p.to).sort()
-}
-
-/** A promise and the functions that settle it, for holding a call until the test lets it go. */
-function gate() {
-  let open = () => {}
-  const opened = new Promise<void>((resolve) => {
-    open = resolve
-  })
-  return { opened, open }
-}
-
 describe('a move that does not finish', () => {
   it("leaves the phone with church A when church B's claim fails before it lands, until B registers again", async () => {
     const expo = fakeExpoPush()
@@ -62,12 +41,12 @@ describe('a move that does not finish', () => {
     await expect(
       registerDeviceWith(envWithFailingClaim('before'), b.churchId, 'cy', shared),
     ).rejects.toThrow()
-    expect(await pushedTo(expo, a.churchId)).toEqual([tokenOf('ben-a'), shared].sort())
-    expect(await pushedTo(expo, b.churchId)).toEqual([tokenOf('ben-b')])
+    expect(await staffPushedTo(expo, a.churchId)).toEqual([tokenOf('ben-a'), shared].sort())
+    expect(await staffPushedTo(expo, b.churchId)).toEqual([tokenOf('ben-b')])
 
     expect((await registerDevice(b.churchId, 'cy', shared)).status).toBe(204)
-    expect(await pushedTo(expo, a.churchId)).toEqual([tokenOf('ben-a')])
-    expect(await pushedTo(expo, b.churchId)).toEqual([tokenOf('ben-b'), shared].sort())
+    expect(await staffPushedTo(expo, a.churchId)).toEqual([tokenOf('ben-a')])
+    expect(await staffPushedTo(expo, b.churchId)).toEqual([tokenOf('ben-b'), shared].sort())
   })
 
   it("moves the phone to church B when B's claim fails after it lands", async () => {
@@ -80,8 +59,8 @@ describe('a move that does not finish', () => {
       registerDeviceWith(envWithFailingClaim('after'), b.churchId, 'cy', shared),
     ).rejects.toThrow()
 
-    expect(await pushedTo(expo, a.churchId)).toEqual([tokenOf('ben-a')])
-    expect(await pushedTo(expo, b.churchId)).toEqual([tokenOf('ben-b'), shared].sort())
+    expect(await staffPushedTo(expo, a.churchId)).toEqual([tokenOf('ben-a')])
+    expect(await staffPushedTo(expo, b.churchId)).toEqual([tokenOf('ben-b'), shared].sort())
   })
 })
 
@@ -98,7 +77,7 @@ describe('a refused registration has no side effects', () => {
     })
     expect((await registerDeviceWith(leftMeanwhile, b.churchId, 'cy', shared)).status).toBe(404)
 
-    expect(await pushedTo(expo, a.churchId)).toEqual([tokenOf('ben-a'), shared].sort())
+    expect(await staffPushedTo(expo, a.churchId)).toEqual([tokenOf('ben-a'), shared].sort())
   })
 })
 
@@ -118,8 +97,8 @@ describe('a registration that throws leaves the phone where it was', () => {
     })
     await expect(registerDeviceWith(throwing, b.churchId, 'cy', shared)).rejects.toThrow()
 
-    expect(await pushedTo(expo, a.churchId)).toEqual([tokenOf('ben-a'), shared].sort())
-    expect(await pushedTo(expo, b.churchId)).toEqual([tokenOf('ben-b')])
+    expect(await staffPushedTo(expo, a.churchId)).toEqual([tokenOf('ben-a'), shared].sort())
+    expect(await staffPushedTo(expo, b.churchId)).toEqual([tokenOf('ben-b')])
   })
 })
 
@@ -338,16 +317,11 @@ function steppedEnv(
           ? (name: string) => counted(inner.getByName(name))
           : Reflect.get(inner, property),
     })
-  const directories = namespace(base.CHURCH_DIRECTORY)
-  const registries = namespace(base.CHURCH_REGISTRY)
-  return new Proxy(base, {
-    get: (target, property) =>
-      property === 'CHURCH_DIRECTORY'
-        ? directories
-        : property === 'CHURCH_REGISTRY'
-          ? registries
-          : Reflect.get(target, property),
-  })
+  return {
+    ...base,
+    CHURCH_DIRECTORY: namespace(base.CHURCH_DIRECTORY),
+    CHURCH_REGISTRY: namespace(base.CHURCH_REGISTRY),
+  }
 }
 
 // A case takes about 100 ms, but under load it can stall for seconds (PR #137 timed out at 5 s on a
@@ -429,7 +403,11 @@ describe('a device registered by two churches at once, with a failure or cancell
       const off: string[] = []
       const ran: string[] = []
       const waiting = new Map<string, () => void>()
-      const cancelled = { A: gate(), B: gate(), C: gate() }
+      const cancelled = {
+        A: Promise.withResolvers<void>(),
+        B: Promise.withResolvers<void>(),
+        C: Promise.withResolvers<void>(),
+      }
       const wakeNext = () => {
         const next = calls[turn]
         if (next !== undefined) waiting.get(`${next.who}${next.n}`)?.()
@@ -458,7 +436,7 @@ describe('a device registered by two churches at once, with a failure or cancell
             const result = await call()
             if (outcome === 'fail-after') throw new Error('Durable Object reset')
             if (outcome === 'cancel-after') {
-              cancelled[who].open()
+              cancelled[who].resolve()
               return new Promise(() => {})
             }
             return result
@@ -480,7 +458,7 @@ describe('a device registered by two churches at once, with a failure or cancell
             (r) => r.status as Answer,
             () => 'failed' as const,
           ),
-          cancelled[who].opened.then(() => 'cancelled' as const),
+          cancelled[who].promise.then(() => 'cancelled' as const),
         ])
         if (answer !== 'cancelled' && calls.slice(turn).some((planned) => planned.who === who)) {
           breakOrder(`${who} answered ${answer} before its planned calls ran`)

@@ -182,6 +182,7 @@ test('the churches and the names to pick from are rows to press, and a name take
   await startApp({ initialUrl: '/sign-in' })
   await fireEvent.press(await screen.findByRole('button', { name: 'Sign in with an email code' }))
 
+  expect(await screen.findByRole('button', { name: 'Riverside Chapel' })).toBeOnTheScreen()
   await fireEvent.press(await screen.findByRole('button', { name: 'Hilltop Chapel' }))
   await fireEvent.changeText(screen.getByLabelText('Email address'), 'ruth@example.com')
   await fireEvent.press(screen.getByRole('button', { name: 'Send a code' }))

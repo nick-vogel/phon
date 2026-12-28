@@ -16,7 +16,8 @@ import {
 } from './support/bindings.ts'
 import { withCaller } from './support/callers.ts'
 import { postMessage, registerDevice, seedChurch } from './support/church.ts'
-import { fakeExpoPush, tokenOf } from './support/expo-push.ts'
+import { fakeExpoPush, registerAll, tokenOf } from './support/expo-push.ts'
+import { ana, ben, cy, fay, general } from './support/fixtures.ts'
 import { connectSyncAccount, pcoChurchId } from './support/flows.ts'
 import { refusingMailer } from './support/mailer.ts'
 import { fakePlanningCenter, newOrganizationId } from './support/planning-center.ts'
@@ -127,12 +128,6 @@ async function listAtOnce(
   return Promise.allSettled(lists)
 }
 
-const ana = { personId: 'ana', name: 'Ana Ortiz', role: 'admin' as const }
-const ben = { personId: 'ben', name: 'Ben Okafor' }
-const cy = { personId: 'cy', name: 'Cy Park' }
-const fay = { personId: 'fay', name: 'Fay Okafor', role: 'chat-admin' as const }
-const general = { channelId: 'general', name: 'general', kind: 'open' as const }
-
 /** One push to each of `count` devices, as one church's batch. */
 function batchOf(count: number): ExpoPushMessage<object>[] {
   return Array.from({ length: count }, (_, index) => ({
@@ -166,9 +161,7 @@ describe('the registry load of one push batch', () => {
 
   it('is one ownedBy call for every push a report sends', async () => {
     const { churchId } = await seedChurch({ people: [ana, ben, cy, fay], channels: [general] })
-    for (const personId of ['ana', 'ben', 'cy', 'fay']) {
-      expect((await registerDevice(churchId, personId, tokenOf(personId))).status).toBe(204)
-    }
+    await registerAll(churchId, ['ana', 'ben', 'cy', 'fay'])
     const expo = fakeExpoPush()
     const message = await postMessage(churchId, 'ben', 'general', 'Something unkind')
     const { bindings, calls } = countingRegistry()

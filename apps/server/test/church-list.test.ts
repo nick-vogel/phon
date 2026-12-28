@@ -7,7 +7,13 @@ import { sessions } from '../src/session.ts'
 import { createWorker } from '../src/worker.ts'
 import { withCaller } from './support/callers.ts'
 import { DEPLOYED_ORIGIN, fetchDeployed, runScheduled } from './support/deployed.ts'
-import { asSession, connectSyncAccount, pcoChurchId, signIn } from './support/flows.ts'
+import {
+  asSession,
+  connectedOrganization,
+  connectSyncAccount,
+  pcoChurchId,
+  signInAs,
+} from './support/flows.ts'
 import { refusingMailer } from './support/mailer.ts'
 import { network } from './support/network.ts'
 import { fakePlanningCenter, newOrganizationId } from './support/planning-center.ts'
@@ -166,14 +172,11 @@ describe('the connected-church list', () => {
 describe("the roster sync and a church's name", () => {
   it('shows a church named after a list once the cache period has passed, and not before', async () => {
     const planningCenter = fakePlanningCenter()
-    const organizationId = newOrganizationId()
-    fakeServices(planningCenter, { syncPersonId: 'sync', teams: ONE_TEAM })
     planningCenter.failOrganizationReads(1)
-    await connectSyncAccount(planningCenter, {
-      organizationId,
-      personId: 'sync',
-      administrator: true,
-    })
+    const { organizationId, churchId } = await connectedOrganization(
+      { teams: ONE_TEAM },
+      planningCenter,
+    )
     const churchList = clockedChurchList()
     expect((await churchList.list()).churches).toEqual([])
 
@@ -183,7 +186,7 @@ describe("the roster sync and a church's name", () => {
     churchList.advance(1)
 
     expect((await churchList.list()).churches).toEqual([
-      { churchId: pcoChurchId(organizationId), name: `Church ${organizationId}` },
+      { churchId, name: `Church ${organizationId}` },
     ])
   })
 
@@ -210,21 +213,16 @@ describe("the roster sync and a church's name", () => {
 
   it('still applies the roster when the name read fails, and fills the name on a later tick', async () => {
     const planningCenter = fakePlanningCenter()
-    const organizationId = newOrganizationId()
-    fakeServices(planningCenter, { syncPersonId: 'sync', teams: ONE_TEAM })
     // The connect's read and the first tick's read both fail.
     planningCenter.failOrganizationReads(2)
-    await connectSyncAccount(planningCenter, {
-      organizationId,
-      personId: 'sync',
-      administrator: true,
-    })
+    const { organizationId, churchId } = await connectedOrganization(
+      { teams: ONE_TEAM },
+      planningCenter,
+    )
 
     await runScheduled()
 
-    const ana = await signIn(planningCenter, { organizationId, personId: 'ana' })
-    expect(ana.session.status).toBe(200)
-    const { token } = JSON.parse(ana.sessionBody) as { token: string }
+    const token = await signInAs(planningCenter, organizationId, 'ana')
     const channels = (await (await asSession(token, '/channels')).json()) as ChannelList
     // The sync makes general, so it shows the roster was applied.
     expect(channels.channels.map((channel) => channel.id)).toContain('general')
@@ -235,7 +233,7 @@ describe("the roster sync and a church's name", () => {
     churchList.advance(CHURCH_LIST_PERIOD_MS)
 
     expect((await churchList.list()).churches).toEqual([
-      { churchId: pcoChurchId(organizationId), name: `Church ${organizationId}` },
+      { churchId, name: `Church ${organizationId}` },
     ])
   })
 })
