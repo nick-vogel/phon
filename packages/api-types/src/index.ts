@@ -224,7 +224,7 @@ export type CreatableChannelKind = 'open' | 'private'
 export type Role = 'member' | 'chat-admin' | 'admin'
 
 /**
- * One channel as the channel bar shows it. A channel the signed-in person reads through oversight
+ * One channel as the channel list shows it. A channel the signed-in person reads through oversight
  * (`oversight: true`) carries only `id`, `name`, `kind`, `canPost` and `oversight`. One of their own
  * whose messages the server could not read carries no `unread`, `mentions` or `lastMessage`.
  */
@@ -267,7 +267,7 @@ export interface ChannelSummary {
   alertLevel?: AlertLevel
 }
 
-/** A channel's newest message, as its row in the channel bar previews it. */
+/** A channel's newest message, as its row in the channel list previews it. */
 export interface LastMessage {
   /**
    * The author's first name, or null when the author is no longer a current person of the church.
