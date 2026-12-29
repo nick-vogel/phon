@@ -153,6 +153,13 @@ describe('a scratch tree', { timeout: 30_000 }, () => {
     expect(readdirSync(trees)).toEqual([])
   })
 
+  it('refuses a folder of packages that leads out of it and is still empty', () => {
+    mkdirSync(join(root, '.git/empty'))
+    rmSync(join(root, 'packages'), { recursive: true })
+    symlinkSync(join(root, '.git/empty'), join(root, 'packages'))
+    expect(() => scratch()).toThrow(ScratchTreeError)
+  })
+
   it('refuses a package that leads out of the checkout behind a folder of packages that is a link', () => {
     put('.git/elsewhere/package.json', '{}\n')
     renameSync(join(root, 'packages'), join(root, 'libs'))
