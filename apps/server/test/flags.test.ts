@@ -13,10 +13,17 @@ describe('sending flags to the app on GET /me', () => {
     })
 
     turnFlag('ops_gif_search', true)
-    expect((await readMe(churchId, 'ben')).flags).toEqual({ ops_gif_search: true })
+    expect((await readMe(churchId, 'ben')).flags).toEqual({
+      ops_gif_search: true,
+      release_push_taps: false,
+    })
 
     turnFlag('ops_gif_search', false)
-    expect((await readMe(churchId, 'ben')).flags).toEqual({ ops_gif_search: false })
+    turnFlag('release_push_taps', true)
+    expect((await readMe(churchId, 'ben')).flags).toEqual({
+      ops_gif_search: false,
+      release_push_taps: true,
+    })
   })
 
   // A flip is a commit (eng-pipeline#87): the var is a JSON boolean in wrangler.jsonc, so a
@@ -29,7 +36,7 @@ describe('sending flags to the app on GET /me', () => {
 
     for (const value of [undefined, 'true']) {
       setFlagVar('ops_gif_search', value)
-      expect((await readMe(churchId, 'ben')).flags, String(value)).toEqual({
+      expect((await readMe(churchId, 'ben')).flags, String(value)).toMatchObject({
         ops_gif_search: false,
       })
     }

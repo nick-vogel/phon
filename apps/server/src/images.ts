@@ -71,6 +71,18 @@ export async function storeImage(
 }
 
 /**
+ * Deletes an image that no message has. A failed delete is logged by the image's key, which names no
+ * one, and the file stays: whoever posted it gets the same answer either way.
+ */
+export async function deleteImage(images: R2Bucket, key: string): Promise<void> {
+  try {
+    await images.delete(key)
+  } catch (error) {
+    console.error(`Deleting ${key}, which no message has, failed`, error)
+  }
+}
+
+/**
  * A stored image's bytes, or null when there is none. One stored before Phon took the metadata out
  * of an upload has it taken out here, each time it is read, and the stored file is left as it is.
  */

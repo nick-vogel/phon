@@ -1,8 +1,12 @@
-import { runInDurableObject } from 'cloudflare:test'
+import { evictDurableObject, runInDurableObject } from 'cloudflare:test'
 import { env, exports } from 'cloudflare:workers'
 import type { Member } from '@phon/api-types'
-import { describe, expect, it } from 'vitest'
-import { enterBirthdate as storeEntry } from '../src/birthdates.ts'
+import { describe, expect, it, vi } from 'vitest'
+import {
+  approveBirthdate as approveStored,
+  enterBirthdate as storeEntry,
+} from '../src/birthdates.ts'
+import { ChurchDirectory } from '../src/church-directory.ts'
 import {
   approveBirthdate,
   asMember,
@@ -605,6 +609,68 @@ describe('a birthdate a person enters that makes them 18 or older', () => {
     expect(await readBirthdateRequests(churchId, 'ada')).toEqual({ requests: [] })
   })
 
+  it('is cleared by a 13 to 17 birthdate Planning Center refuses, since the person has said it is wrong', async () => {
+    fakeExpoPush()
+    const { people, churchId } = await syncedChurch()
+    expect((await enterBirthdate(churchId, 'ned', birthdateFor(30))).status).toBe(200)
+    people.refuseNext()
+
+    expect((await enterBirthdate(churchId, 'ned', birthdateFor(17))).status).toBe(502)
+
+    expect(people.writes()).toEqual([])
+    expect(await readBirthdateRequests(churchId, 'ada')).toEqual({ requests: [] })
+    expect((await readBirthdate(churchId, 'ned')).pendingBirthdate).toBeNull()
+  })
+
+  it('is approved only as the date the admin saw, and an approval of an earlier one changes nothing', async () => {
+    fakeExpoPush()
+    const { people, churchId } = await syncedChurch()
+    const [seen, entered] = [birthdateFor(30), birthdateFor(31)]
+    expect((await enterBirthdate(churchId, 'ned', seen)).status).toBe(200)
+    expect((await enterBirthdate(churchId, 'ned', entered)).status).toBe(200)
+
+    const refused = await approveBirthdate(churchId, 'ada', 'ned', { birthdate: seen })
+
+    expect(refused.status).toBe(409)
+    expect(await refused.json()).toEqual({ problem: 'birthdate-changed' })
+    expect(people.writes()).toEqual([])
+    expect(await readBirthdate(churchId, 'ned')).toEqual({
+      birthdate: null,
+      pendingBirthdate: entered,
+      ageGroup: 'minor',
+    })
+    // A body that does not say which date the admin saw is no approval of the one waiting.
+    for (const body of [{ birthdate: 19990505 }, { birthdate: null }, [entered]]) {
+      expect((await approveBirthdate(churchId, 'ada', 'ned', body)).status).toBe(400)
+    }
+    expect(people.writes()).toEqual([])
+
+    const approved = await approveBirthdate(churchId, 'ada', 'ned', { birthdate: entered })
+    expect(approved.status).toBe(204)
+    expect(people.writes().map((write) => write.birthdate)).toEqual([entered])
+  })
+
+  it('is declined only as the date the admin saw, and a decline of an earlier one keeps it waiting', async () => {
+    fakeExpoPush()
+    const { churchId } = await syncedChurch()
+    const [seen, entered] = [birthdateFor(30), birthdateFor(31)]
+    expect((await enterBirthdate(churchId, 'ned', seen)).status).toBe(200)
+    expect((await enterBirthdate(churchId, 'ned', entered)).status).toBe(200)
+
+    const refused = await declineBirthdate(churchId, 'ada', 'ned', { birthdate: seen })
+
+    expect(refused.status).toBe(409)
+    expect(await refused.json()).toEqual({ problem: 'birthdate-changed' })
+    expect((await declineBirthdate(churchId, 'ada', 'ned', { birthdate: null })).status).toBe(400)
+    expect((await readBirthdateRequests(churchId, 'ada')).requests).toMatchObject([
+      { personId: 'ned', birthdate: entered },
+    ])
+
+    const declined = await declineBirthdate(churchId, 'ada', 'ned', { birthdate: entered })
+    expect(declined.status).toBe(204)
+    expect(await readBirthdateRequests(churchId, 'ada')).toEqual({ requests: [] })
+  })
+
   it('answers 502 to an approval Planning Center refuses, and keeps the request', async () => {
     fakeExpoPush()
     const { people, churchId } = await syncedChurch()
@@ -663,6 +729,181 @@ describe('a birthdate a person enters that makes them 18 or older', () => {
     ] as const) {
       const response = await exports.default.fetch(`https://phon.test${path}`, { method })
       expect(response.status, path).toBe(401)
+    }
+  })
+})
+
+describe('a birthdate entered while an approval waits on Planning Center', () => {
+  /** A church whose member Ned waits for an admin to approve `seen`. */
+  async function churchWithRequest(seen: string) {
+    fakeExpoPush()
+    const { people, churchId } = await syncedChurch()
+    expect((await enterBirthdate(churchId, 'ned', seen)).status).toBe(200)
+    return { people, churchId }
+  }
+
+  it('refuses the approval of the earlier adult date and keeps the new one waiting', async () => {
+    const [seen, entered] = [birthdateFor(30), birthdateFor(31)]
+    const { churchId, people } = await churchWithRequest(seen)
+    // Not through the route: an answer held inside another request stalls the entry beside it.
+    const held = network.holdNextPath('GET', `${PLANNING_CENTER}/people/v2/people/ned`)
+    const approval = approveStored(env, { churchId, personId: 'ada' }, 'ned', seen)
+    await held.reached
+    const entry = await enterBirthdate(churchId, 'ned', entered)
+    held.release()
+    const result = {
+      entry: entry.status,
+      approval: await approval,
+      writes: people.writes().map((write) => write.birthdate),
+      status: await readBirthdate(churchId, 'ned'),
+      requests: (await readBirthdateRequests(churchId, 'ada')).requests.length,
+    }
+    expect(result).toEqual({
+      entry: 200,
+      approval: 'changed',
+      writes: [],
+      status: { birthdate: null, pendingBirthdate: entered, ageGroup: 'minor' },
+      requests: 1,
+    })
+  })
+
+  it('never writes the adult date over an under-18 one the person has entered since', async () => {
+    const [seen, entered] = [birthdateFor(30), birthdateFor(15)]
+    const { churchId, people } = await churchWithRequest(seen)
+    // Not through the route: an answer held inside another request stalls the entry beside it.
+    const held = network.holdNextPath('GET', `${PLANNING_CENTER}/people/v2/people/ned`)
+    const approval = approveStored(env, { churchId, personId: 'ada' }, 'ned', seen)
+    await held.reached
+    const entry = await enterBirthdate(churchId, 'ned', entered)
+    held.release()
+    await approval
+    expect({
+      entry: entry.status,
+      writes: people.writes().map((write) => write.birthdate),
+      status: await readBirthdate(churchId, 'ned'),
+    }).toEqual({
+      entry: 200,
+      writes: [entered],
+      status: { birthdate: entered, pendingBirthdate: null, ageGroup: 'minor' },
+    })
+  })
+
+  it('never writes the adult date over an under-18 one that Planning Center is still being sent', async () => {
+    const [seen, entered] = [birthdateFor(30), birthdateFor(15)]
+    const { churchId, people } = await churchWithRequest(seen)
+    const url = `${PLANNING_CENTER}/people/v2/people/ned`
+    // Neither goes through the route: an answer held inside a request stalls the ones beside it.
+    const read = network.holdNextPath('GET', url)
+    const approval = approveStored(env, { churchId, personId: 'ada' }, 'ned', seen)
+    await read.reached
+    const write = network.holdNextPath('PATCH', url)
+    const entry = storeEntry(env, { churchId, personId: 'ned' }, entered)
+    await write.reached
+    read.release()
+    const approved = await approval
+    write.release()
+    await entry
+    await runScheduled()
+    expect({
+      approved,
+      writes: people.writes().map((made) => made.birthdate),
+      status: await readBirthdate(churchId, 'ned'),
+    }).toEqual({
+      approved: 'not-found',
+      writes: [entered],
+      status: { birthdate: entered, pendingBirthdate: null, ageGroup: 'minor' },
+    })
+  })
+
+  /** Approves Ned's waiting date, held while Planning Center answers the write. */
+  async function approvalBeingWritten(churchId: string, seen: string) {
+    const write = network.holdNextPath('PATCH', `${PLANNING_CENTER}/people/v2/people/ned`)
+    const approval = approveStored(env, { churchId, personId: 'ada' }, 'ned', seen)
+    await write.reached
+    return { approval, release: write.release }
+  }
+
+  it('is not saved while the approval is being written, so a person told it is saved keeps it', async () => {
+    const [seen, entered] = [birthdateFor(30), birthdateFor(15)]
+    const { churchId, people } = await churchWithRequest(seen)
+    const { approval, release } = await approvalBeingWritten(churchId, seen)
+    const during = await enterBirthdate(churchId, 'ned', entered)
+    const waiting = (await readBirthdateRequests(churchId, 'ada')).requests.length
+    release()
+    const approved = await approval
+    await runScheduled()
+    expect({
+      during: during.status,
+      waiting,
+      approved,
+      after: (await enterBirthdate(churchId, 'ned', entered)).status,
+      writes: people.writes().map((made) => made.birthdate),
+      birthdate: (await readBirthdate(churchId, 'ned')).birthdate,
+    }).toEqual({
+      during: 502,
+      waiting: 1,
+      approved: 'approved',
+      after: 409,
+      writes: [seen],
+      birthdate: seen,
+    })
+  })
+
+  it('is not saved while the approval is being written, though the directory could have left memory', async () => {
+    const [seen, entered] = [birthdateFor(30), birthdateFor(15)]
+    const { churchId } = await churchWithRequest(seen)
+    const { approval, release } = await approvalBeingWritten(churchId, seen)
+    // Not awaited before the entry: an eviction waits for whatever keeps the directory in memory.
+    const evicted = evictDurableObject(env.CHURCH_DIRECTORY.getByName(churchId))
+    await Promise.race([evicted, new Promise((resolve) => setTimeout(resolve, 1_000))])
+    const during = (await enterBirthdate(churchId, 'ned', entered)).status
+    release()
+    const approved = await approval
+    await evicted
+    expect({ during, approved }).toEqual({ during: 502, approved: 'approved' })
+  })
+
+  it('is taken again once the approval has failed, unless another one is still being written', async () => {
+    const [seen, entered] = [birthdateFor(30), birthdateFor(15)]
+    const { churchId, people } = await churchWithRequest(seen)
+    people.refuseNext()
+    const first = await approvalBeingWritten(churchId, seen)
+    people.refuseNext()
+    const second = await approveStored(env, { churchId, personId: 'gil' }, 'ned', seen)
+    const during = (await enterBirthdate(churchId, 'ned', entered)).status
+    first.release()
+    expect({
+      second,
+      during,
+      first: await first.approval,
+      after: (await enterBirthdate(churchId, 'ned', entered)).status,
+      writes: people.writes().map((made) => made.birthdate),
+    }).toEqual({
+      second: 'write-failed',
+      during: 502,
+      first: 'write-failed',
+      after: 200,
+      writes: [entered],
+    })
+  })
+
+  it('is taken a minute later when the approval could not say its write was over', async () => {
+    const [seen, entered] = [birthdateFor(30), birthdateFor(15)]
+    const { churchId, people } = await churchWithRequest(seen)
+    people.refuseNext()
+    const ending = vi.spyOn(ChurchDirectory.prototype, 'endApproval').mockImplementation(() => {
+      throw new Error('The directory is gone')
+    })
+    try {
+      expect(await approveStored(env, { churchId, personId: 'ada' }, 'ned', seen)).toBe(
+        'write-failed',
+      )
+      expect((await enterBirthdate(churchId, 'ned', entered)).status).toBe(502)
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 60_001 })
+      expect((await enterBirthdate(churchId, 'ned', entered)).status).toBe(200)
+    } finally {
+      vi.useRealTimers()
+      ending.mockRestore()
     }
   })
 })

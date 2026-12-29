@@ -3,7 +3,7 @@ import { readFlag } from './flags.ts'
 import { badRequest, methodNotAllowed, notFound } from './http.ts'
 import type { Identity } from './identity.ts'
 import { MAX_IMAGE_BYTES } from './images.ts'
-import { sha256 } from './session.ts'
+import { keyedHash } from './keyed-hash.ts'
 
 /**
  * GIF search, proxied through KLIPY (phon#15) so the KLIPY key never leaves the Worker.
@@ -18,7 +18,8 @@ import { sha256 } from './session.ts'
  * image, so the post gate decides there.
  *
  * While the `ops_gif_search` flag is off (phon#49), both answer 503 before KLIPY is asked, so the
- * KLIPY quota is spent on nothing.
+ * KLIPY quota is spent on nothing. With no `EMAIL_HASH_KEY`, which the ID KLIPY gets is made with,
+ * both answer 502 and log it, and KLIPY is not asked either.
  */
 
 /** KLIPY's API host (docs.klipy.com). */
@@ -58,6 +59,14 @@ export async function answerGifs(
   }
   const page = pageText === null ? 1 : Number(pageText)
 
+  let customer: string
+  try {
+    customer = await customerId(env, identity)
+  } catch (error) {
+    console.error('Making the ID KLIPY gets failed, so KLIPY was not asked', error)
+    return unavailable()
+  }
+
   const key = env.KLIPY_API_KEY
   const list = new URL(`${KLIPY_API}/${encodeURIComponent(key)}/gifs/${from}`)
   if (from === 'search') list.searchParams.set('q', q)
@@ -65,7 +74,7 @@ export async function answerGifs(
   list.searchParams.set('per_page', String(PER_PAGE))
   list.searchParams.set('content_filter', 'high')
   list.searchParams.set('format_filter', 'gif')
-  list.searchParams.set('customer_id', await customerId(identity))
+  list.searchParams.set('customer_id', customer)
 
   let body: unknown
   try {
@@ -80,11 +89,13 @@ export async function answerGifs(
 }
 
 /**
- * The stable, anonymous ID KLIPY asks for: the hex SHA-256 of `<churchId>:<personId>`, so KLIPY
- * gets no name, no email and no Planning Center ID.
+ * The stable, anonymous `customer_id` KLIPY asks for (docs.klipy.com/gifs-api/gifs-search-api.md):
+ * a keyed hash of the church and the person, so KLIPY gets no name, no email and no Planning Center
+ * ID, and cannot find one by hashing guesses. Its prefix keeps it from ever being a hash that email
+ * code sign-in stores (`keyed-hash.ts`).
  */
-function customerId(identity: Identity): Promise<string> {
-  return sha256(`${identity.churchId}:${identity.personId}`)
+function customerId(env: Env, identity: Identity): Promise<string> {
+  return keyedHash(env, `klipy customer:${identity.churchId}:${identity.personId}`)
 }
 
 /** Phon's answer from KLIPY's, or null when KLIPY's is not the documented shape. */

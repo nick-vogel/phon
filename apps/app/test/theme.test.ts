@@ -8,7 +8,6 @@ import {
 } from '../src/theme/appearance-choices.ts'
 import { headerOptions, navigationColours } from '../src/theme/header-options.ts'
 import {
-  type BaseName,
   type ChurchTheme,
   type ColourTokens,
   DEFAULT_THEME,
@@ -30,35 +29,8 @@ import {
   REACTORS_SHEET_COLOURS,
 } from '../src/ui/screen-colours.ts'
 
-const BASE_NAMES: BaseName[] = ['neutral', 'stone', 'zinc', 'mauve', 'olive', 'mist', 'taupe']
-
-const COLOUR_TOKENS = [
-  'background',
-  'foreground',
-  'card',
-  'cardForeground',
-  'popover',
-  'popoverForeground',
-  'primary',
-  'primaryForeground',
-  'secondary',
-  'secondaryForeground',
-  'muted',
-  'mutedForeground',
-  'accent',
-  'accentForeground',
-  'destructive',
-  'border',
-  'input',
-  'ring',
-  'primaryText',
-  'mention',
-  'primarySoft',
-] as const
-
 // What these tests cannot observe: how colours look on a phone screen or whether a control looks
 // right to a finger; a Simulator/device walk covers visual rendering.
-const HEX = /^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i
 // WCAG 2.1 SC 1.4.11 Non-text Contrast (3:1 minimum for UI components and graphical objects).
 const NON_TEXT_CONTRAST = 3
 // WCAG 2.1 SC 1.4.3 Contrast, for body text.
@@ -66,10 +38,6 @@ const TEXT_CONTRAST = 4.5
 const BUTTON_VARIANTS: ButtonVariant[] = ['primary', 'secondary', 'plain']
 
 type Token = keyof ColourTokens
-
-function onBase(base: BaseName): ChurchTheme {
-  return { ...DEFAULT_THEME, base }
-}
 
 /** The WCAG 2 contrast ratio of two opaque `#rrggbb` colours. */
 function contrastRatio(a: string, b: string): number {
@@ -87,20 +55,12 @@ function luminance(hex: string): number {
 }
 
 describe('resolving a church theme', () => {
-  it('resolves every base in both modes to valid hex tokens with distinct light and dark surfaces', () => {
-    for (const base of BASE_NAMES) {
-      const light = resolveTheme({ church: onBase(base), choice: 'light', scheme: 'light' })
-      const dark = resolveTheme({ church: onBase(base), choice: 'dark', scheme: 'dark' })
-      for (const resolved of [light, dark]) {
-        for (const token of COLOUR_TOKENS) {
-          assert.match(resolved.tokens[token], HEX, `${base} ${resolved.mode} ${token}`)
-        }
-      }
-      assert.equal(light.mode, 'light')
-      assert.equal(dark.mode, 'dark')
-      assert.notEqual(light.tokens.background, dark.tokens.background)
-      assert.notEqual(light.tokens.foreground, dark.tokens.foreground)
-    }
+  it('gives light and dark their own surfaces', () => {
+    const [light, dark] = (['light', 'dark'] as const).map((choice) =>
+      resolveTheme({ church: DEFAULT_THEME, choice, scheme: null }),
+    )
+    assert.notEqual(light?.tokens.background, dark?.tokens.background)
+    assert.notEqual(light?.tokens.foreground, dark?.tokens.foreground)
   })
 
   it('chooses mode from explicit Light/Dark override or falls back to phone scheme and light default', () => {

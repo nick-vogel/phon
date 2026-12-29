@@ -1,5 +1,5 @@
 import type { Person, Role } from '@phon/api-types'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { Alert, RefreshControl, ScrollView, StyleSheet, View } from 'react-native'
 import { endSessions, getPeople, ServerError, setRole } from '../src/api/client'
 import type { ThemeTokens } from '../src/theme/theme'
@@ -7,6 +7,7 @@ import { useTheme } from '../src/theme/use-theme'
 import { ListRow } from '../src/ui/list-row'
 import { SECTION_COLOURS } from '../src/ui/list-row-colours'
 import { SectionFooter, SectionHeader } from '../src/ui/section-header'
+import { useAdminList } from '../src/use-admin-list'
 
 /** How each role reads on screen. */
 const ROLE_LABELS: Record<Role, string> = {
@@ -19,10 +20,7 @@ const CANNOT_HOLD_ROLE_TEXT =
   "Under 18 or no birthdate on file, so they can't be an admin or chat admin."
 const ROLES: Role[] = ['member', 'chat-admin', 'admin']
 
-type Load =
-  | { state: 'loading' }
-  | { state: 'loaded'; people: Person[] }
-  | { state: 'failed'; message: string }
+const readPeople = async (): Promise<Person[]> => (await getPeople()).people
 
 /** What the last change came to: a done line, or a failure line. */
 type Notice = { text: string; failed: boolean }
@@ -33,30 +31,18 @@ type Notice = { text: string; failed: boolean }
  * phone. The server decides whether a change is allowed, and the screen shows its refusal.
  */
 export default function Roles() {
-  const [load, setLoad] = useState<Load>({ state: 'loading' })
+  const { load, reload } = useAdminList(readPeople, describeLoad)
   const [notice, setNotice] = useState<Notice | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const { tokens } = useTheme()
   const styles = useMemo(() => stylesFor(tokens), [tokens])
 
-  const refresh = useCallback(async () => {
-    try {
-      setLoad({ state: 'loaded', people: (await getPeople()).people })
-    } catch (error) {
-      setLoad({ state: 'failed', message: describeLoad(error) })
-    }
-  }, [])
-
-  useEffect(() => {
-    void refresh()
-  }, [refresh])
-
   const onRefresh = useCallback(async () => {
     setRefreshing(true)
-    await refresh()
+    await reload()
     setRefreshing(false)
-  }, [refresh])
+  }, [reload])
 
   const choose = async (person: Person, role: Role) => {
     if (role === person.role) return
@@ -64,7 +50,7 @@ export default function Roles() {
     setNotice(null)
     try {
       await setRole(person.personId, role)
-      await refresh()
+      await reload()
     } catch (error) {
       setNotice({ text: describeChange(error, person), failed: true })
     }
@@ -123,7 +109,7 @@ export default function Roles() {
         </View>
       )}
       {load.state === 'loaded' &&
-        load.people.map((person) => (
+        load.list.map((person) => (
           <View key={person.personId}>
             <SectionHeader title={person.name} />
             {ROLES.map((role, index) => (
