@@ -1,8 +1,9 @@
-import { exports } from 'cloudflare:workers'
+import { env, exports } from 'cloudflare:workers'
 import type { GifSearchRefusal, GifSearchResults } from '@phon/api-types'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { requestWith } from './support/bindings.ts'
 import { asMember, seedChurch } from './support/church.ts'
-import { turnFlag } from './support/flags.ts'
+import { turnFlag, withTurnedFlags } from './support/flags.ts'
 import {
   fakeKlipy,
   KLIPY_SEARCH,
@@ -11,6 +12,7 @@ import {
   klipyCalls,
   klipyItem,
 } from './support/klipy.ts'
+import { loggedWhile } from './support/logged.ts'
 import { network } from './support/network.ts'
 
 const ben = { personId: 'ben', name: 'Ben Okafor' }
@@ -137,7 +139,8 @@ describe('searching GIFs', () => {
     expect(query.get('customer_id')).toMatch(/^[0-9a-f]{64}$/)
   })
 
-  it('gives KLIPY the ID it has always known the person by', async () => {
+  // phon#156: a plain hash of two guessable IDs is confirmed by hashing them again.
+  it('gives KLIPY an ID for the person that takes the key to make', async () => {
     const { churchId } = await seedChurch({
       churchId: 'klipy-customer',
       people: [ben],
@@ -147,11 +150,36 @@ describe('searching GIFs', () => {
 
     await asMember(churchId, 'ben', '/gifs?q=hello')
 
-    // `printf 'klipy-customer:ben' | shasum -a 256`
+    // `printf 'klipy customer:klipy-customer:ben' | openssl dgst -sha256 -hmac 'phon-test-email-hash-key'`
     expect(klipy.queries()[0]?.get('customer_id')).toBe(
-      '2f42689ce082282259ae47b436f3e47b7e194f8ccd7a4d0c43547180ce15981d',
+      'b9e25605f94dc449bd2a0476f57db98202ac142d3ebeedbe791006595094d172',
     )
   })
+
+  it.each([
+    ['empty', ''],
+    ['unset', undefined],
+  ])(
+    'answers 502 and asks KLIPY nothing when the key is %s, and logs its name',
+    async (_case, key) => {
+      const churchId = await church()
+      fakeKlipy({ pages: [[klipyItem('wave')]], trending: [[klipyItem('wave')]] })
+      const noKey = { ...withTurnedFlags(env), EMAIL_HASH_KEY: key } as Env
+
+      for (const path of ['/gifs?q=hello', '/gifs/trending']) {
+        let answered: Response | undefined
+        const lines = await loggedWhile(async () => {
+          answered = await requestWith(noKey, churchId, 'ben', path)
+        })
+
+        expect(answered?.status, path).toBe(502)
+        expect(await answered?.text(), path).toBe('GIF search is unavailable')
+        expect(lines, path).toHaveLength(1)
+        expect(lines[0], path).toContain('EMAIL_HASH_KEY')
+      }
+      expect(klipyCalls()).toEqual([])
+    },
+  )
 
   it('asks for the page the app asks for, and says when it is the last', async () => {
     const churchId = await church()

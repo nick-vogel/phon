@@ -77,6 +77,7 @@ import {
   mentionQuery,
   mentionSuggestions,
 } from '../../src/mention-completion'
+import { isTooLong, TOO_LONG_NOTICE } from '../../src/message-limit'
 import {
   type ChannelFacts,
   type ChannelNotice,
@@ -653,11 +654,14 @@ export default function ChannelScreen() {
   const user = useMemo(() => (me === null ? undefined : { _id: me.personId, name: me.name }), [me])
 
   // The chat library clears the composer before it calls `onSend`, so a send the socket cannot
-  // take is refused here, at the button, and the typed text stays in the composer.
+  // take is refused here, at the button, and the typed text stays in the composer. A text past the
+  // limit is not handed to the button, which then disables itself as with nothing to send, while
+  // the field keeps it and the footer's banner says why.
   const renderSend = useCallback(
     (props: SendProps<IMessage>) => (
       <Send
         {...props}
+        text={isTooLong(props.text ?? '') ? '' : props.text}
         // Always shown, so the field keeps its place (phon#5). The library (7.2.0) then disables it
         // with nothing to send, as `test/router/channel-composer.test.tsx` checks.
         isSendButtonAlwaysVisible
@@ -742,6 +746,7 @@ export default function ChannelScreen() {
   const toggleTeamAnnouncement = useCallback(() => setAsTeamAnnouncement((on) => !on), [])
   const toggleUrgent = useCallback(() => setAsUrgent((on) => !on), [])
   const banners = useMemo(() => noticeBanners(facts, notice, pending), [facts, notice, pending])
+  const tooLong = isTooLong(draft)
   const reconnectNow = useCallback(() => retryRef.current?.(), [])
   const renderChatFooter = useCallback(
     () => (
@@ -754,6 +759,7 @@ export default function ChannelScreen() {
             action={banner.reconnect ? { label: 'Reconnect', onPress: reconnectNow } : undefined}
           />
         ))}
+        {tooLong && composing && <Banner icon={Info} text={TOO_LONG_NOTICE} />}
         <MentionSuggestions
           suggestions={suggestions}
           onPick={(person) => {
@@ -772,6 +778,8 @@ export default function ChannelScreen() {
     ),
     [
       banners,
+      tooLong,
+      composing,
       reconnectNow,
       suggestions,
       area,
@@ -812,7 +820,9 @@ export default function ChannelScreen() {
 
   // Uploads each picked image in turn, the caption and the send options with the first, and sends
   // nothing itself: the library is told `null`, and each message shows when the server's `message`
-  // frame arrives. The options reset after a pick, as after a send.
+  // frame arrives. The options reset after a pick, as after a send. The library's menu has a caption
+  // field only with its photo grid, which `attachments` turns off, so the caption is always empty.
+  // Turning the grid on needs the message limit checked here first, with the caption kept.
   const onPick = useCallback(
     (attachments: PickedAttachment[], { caption }: { caption: string }) => {
       const images = attachments.flatMap((attachment) =>

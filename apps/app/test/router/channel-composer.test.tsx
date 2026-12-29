@@ -1,5 +1,12 @@
-import type { ChannelPeople, Flags, Gif, GifSearchResults } from '@phon/api-types'
+import {
+  type ChannelPeople,
+  type Flags,
+  type Gif,
+  type GifSearchResults,
+  MAX_MESSAGE_LENGTH,
+} from '@phon/api-types'
 import { fireEvent, screen, testRouter, waitFor } from 'expo-router/testing-library'
+import { AccessibilityInfo } from 'react-native'
 import { tapSend } from './bubble-gestures'
 import { installChannelSocket } from './channel-socket'
 import { layOutChat } from './chat-layout'
@@ -245,6 +252,36 @@ describe('the @mention list', () => {
     await type('@Sam meet @Sam re')
     expect(offered()).toEqual(['@Sam Reed'])
   })
+})
+
+// phon#156: a paste past the limit stays whole in the field, rather than being cut without a word.
+test('a message past the limit stays in the field, says so once to a screen reader too, and sends once it is shortened', async () => {
+  const announce = AccessibilityInfo.announceForAccessibility as jest.Mock
+  const socket = installChannelSocket()
+  await openChannel()
+  await layOutChat()
+  announce.mockClear()
+  const field = screen.getByPlaceholderText('Type a message...')
+  const longest = 'a'.repeat(MAX_MESSAGE_LENGTH)
+
+  await fireEvent.changeText(field, `${longest}b`)
+  await fireEvent.changeText(field, `${longest}bc`)
+
+  expect(field).toHaveDisplayValue(`${longest}bc`)
+  expect(screen.getByRole('alert', { name: /too long/ })).toBeOnTheScreen()
+  expect(announce.mock.calls).toEqual([[expect.stringContaining('4,000')]])
+  expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
+  await tapSend()
+  expect(socket.sent).toEqual([])
+  expect(field).toHaveDisplayValue(`${longest}bc`)
+
+  // The library takes the spaces off the ends as it sends, so they do not count.
+  await fireEvent.changeText(field, `${longest} `)
+
+  expect(screen.queryByRole('alert')).toBeNull()
+  await tapSend()
+  expect(socket.sent).toMatchObject([{ type: 'send', body: longest }])
+  expect(field).toHaveDisplayValue('')
 })
 
 // phon#158: Alerts opens over the channel screen, which stays mounted and gains focus again on Back.

@@ -1,5 +1,6 @@
 import * as SecureStore from 'expo-secure-store'
 import { store, useStore } from '../store'
+import { unfinishedSignOuts } from './unfinished-sign-outs'
 
 /**
  * The one place the app keeps its Phon session. Every server call reads the token from here.
@@ -20,16 +21,26 @@ export interface SessionState {
 const state = store<SessionState>({ loaded: false, token: null })
 let loading: Promise<void> | null = null
 
-/** Reads the stored session once. A store that cannot be read counts as signed out. */
+/** The sessions a sign-out on this phone has left to finish. */
+export const signOutsToFinish = unfinishedSignOuts(SecureStore)
+
+/**
+ * Reads the stored session once. A store that cannot be read counts as signed out, and so does a
+ * session the person signed out of that is still stored. Nothing is deleted here, so a good session
+ * is back at the next start that can read both.
+ */
 export function loadSession(): Promise<void> {
   if (loading === null) {
-    loading = SecureStore.getItemAsync(SESSION_STORAGE_KEY)
-      .catch(() => null)
-      .then((stored) => {
-        // A sign-in that finished while the store was being read wins over what was stored.
-        if (state.get().loaded) return
-        state.set({ loaded: true, token: stored === '' ? null : stored })
-      })
+    loading = Promise.all([
+      SecureStore.getItemAsync(SESSION_STORAGE_KEY).catch(() => null),
+      signOutsToFinish.list().catch(() => null),
+    ]).then(([stored, signedOut]) => {
+      // A sign-in that finished while the store was being read wins over what was stored.
+      if (state.get().loaded) return
+      const over =
+        stored === null || stored === '' || signedOut === null || signedOut.includes(stored)
+      state.set({ loaded: true, token: over ? null : stored })
+    })
   }
   return loading
 }
@@ -50,6 +61,18 @@ export async function clearSession(token?: string): Promise<void> {
   await SecureStore.deleteItemAsync(SESSION_STORAGE_KEY)
 }
 
+/**
+ * Deletes a session the phone still stores after its sign-out, and no other: a start that could not
+ * read the store shows no one signed in, though a good session may be in it. Answers whether it is
+ * gone. While someone is signed in the store is theirs to write, so nothing is deleted.
+ */
+export async function forgetStoredSession(token: string): Promise<boolean> {
+  if ((await SecureStore.getItemAsync(SESSION_STORAGE_KEY)) !== token) return true
+  if (state.get().token !== null) return false
+  await SecureStore.deleteItemAsync(SESSION_STORAGE_KEY)
+  return true
+}
+
 /** Calls `listener` whenever the session changes. Returns the unsubscribe. */
 export const subscribeSession = state.subscribe
 
@@ -61,6 +84,11 @@ export function useSession(): SessionState {
 /** The current bearer token, or null when signed out. */
 export function bearerToken(): string | null {
   return state.get().token
+}
+
+/** The church a session is for: the server makes a token as `<churchId>.<secret>`. */
+export function churchOf(token: string): string {
+  return token.slice(0, token.lastIndexOf('.'))
 }
 
 /** The `Authorization` header for the current token, or no header when there is none. */
