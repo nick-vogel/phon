@@ -33,6 +33,9 @@ function git(cwd, ...args) {
   })
 }
 
+/** Whether `path` is a folder itself. A link to one leads out of the tree. */
+const isFolder = (path) => lstatSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false
+
 const paths = (list) => list.split('\0').filter(Boolean)
 
 /**
@@ -75,8 +78,9 @@ function borrowPackages(root, tree) {
   }
   symlinkSync(realpathSync(join(root, 'node_modules')), join(tree, 'node_modules'))
   for (const group of ['apps', 'packages']) {
-    if (!existsSync(join(tree, group))) continue
+    if (!isFolder(join(tree, group))) continue
     for (const name of readdirSync(join(tree, group))) {
+      if (!isFolder(join(tree, group, name))) continue
       // pnpm reads this file from the package it works in, and not from the root.
       if (existsSync(join(tree, group, name, 'package.json'))) {
         copyFileSync(NO_INSTALLS, join(tree, group, name, '.pnpmfile.cjs'))

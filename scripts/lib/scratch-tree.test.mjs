@@ -101,6 +101,8 @@ describe('a scratch tree', { timeout: 30_000 }, () => {
     (how) => {
       symlinkSync('nowhere', join(root, 'broken'))
       put('.git/elsewhere/index.js', 'elsewhere\n')
+      put('.git/elsewhere/package.json', '{}\n')
+      put('.git/elsewhere/node_modules/.bin/tool', '')
       rmSync(join(root, 'packages/types'), { recursive: true })
       symlinkSync(join(root, '.git/elsewhere'), join(root, 'packages/types'))
       if (how === 'staged') gitIn(root, 'add', '.')
@@ -109,8 +111,27 @@ describe('a scratch tree', { timeout: 30_000 }, () => {
       expect(readlinkSync(join(tree, 'broken'))).toBe('nowhere')
       expect(readlinkSync(join(tree, 'packages/types'))).toBe(join(root, '.git/elsewhere'))
       expect(text(root, '.git/elsewhere/index.js')).toBe('elsewhere\n')
+      expect(readdirSync(join(root, '.git/elsewhere')).toSorted()).toEqual([
+        'index.js',
+        'node_modules',
+        'package.json',
+      ])
     },
   )
+
+  it('writes nothing behind a folder of packages that is a link', () => {
+    put('.git/elsewhere/types/package.json', '{}\n')
+    put('.git/elsewhere/types/node_modules/.bin/tool', '')
+    rmSync(join(root, 'packages'), { recursive: true })
+    symlinkSync(join(root, '.git/elsewhere'), join(root, 'packages'))
+
+    const tree = scratch()
+    expect(readlinkSync(join(tree, 'packages'))).toBe(join(root, '.git/elsewhere'))
+    expect(readdirSync(join(root, '.git/elsewhere/types')).toSorted()).toEqual([
+      'node_modules',
+      'package.json',
+    ])
+  })
 
   it('holds a commit alone when one is named', () => {
     put('apps/server/index.js', 'two\n')
