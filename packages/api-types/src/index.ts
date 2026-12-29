@@ -1,6 +1,13 @@
 /**
- * The wire types the server and the phone app share. Types only: nothing here runs.
+ * The wire types the server and the phone app share, and the one limit both of them check.
  */
+
+/**
+ * The most characters a message's text, or a photo's caption, may hold, counted as a JavaScript
+ * string's `length`. The server refuses a longer one and stores nothing, and the app does not send
+ * it. A longer message stored before the limit still reads as it was sent.
+ */
+export const MAX_MESSAGE_LENGTH = 4000
 
 /** One stored message in one church's channel. */
 export interface Message {
@@ -64,8 +71,9 @@ export interface Reaction {
 
 /**
  * The answer to `POST /channels/:channelId/images` (201): the message it posted. The upload is a
- * `multipart/form-data` body with one `image` file part, an optional `body` caption part, and an
- * optional `teamAnnouncement` or `urgent` part, which asks for that option only when it is `true`.
+ * `multipart/form-data` body with one `image` file part, an optional `body` caption part of at most
+ * `MAX_MESSAGE_LENGTH` characters (400 for a longer one), and an optional `teamAnnouncement` or
+ * `urgent` part, which asks for that option only when it is `true`.
  */
 export interface ImagePosted {
   message: Message
@@ -113,7 +121,7 @@ export interface GifSearchRefusal {
 }
 
 /** The flags the server reads, by name (phon#49). */
-export type FlagName = 'ops_gif_search'
+export type FlagName = 'ops_gif_search' | 'release_push_taps'
 
 /**
  * Each flag's value, as the server reads it. The app holds no value of its own: a flag missing
@@ -151,7 +159,8 @@ export interface ChannelAuthor {
  * @mentions, by person ID; the server keeps only those who may open the channel.
  * `teamAnnouncement` asks to post a team announcement, which only the team's leaders may, and
  * `urgent` an urgent message, which only admins and chat admins may. A send that asks for one its
- * sender may not post is refused with an `error` frame and stored nowhere.
+ * sender may not post, or whose body is longer than `MAX_MESSAGE_LENGTH`, is refused with an
+ * `error` frame and stored nowhere.
  *
  * `clientId` is an ID the app makes for one message, 8 to 64 letters, digits, hyphens and
  * underscores, such as a UUID, and sends again with the same message when it tries again. The
@@ -364,6 +373,25 @@ export interface BirthdateRequestList {
 }
 
 /**
+ * What the app sends with an approval (`POST /birthdate-requests/:personId/approval`) or a decline
+ * (`DELETE /birthdate-requests/:personId`): the birthdate the admin saw (`YYYY-MM-DD`), which is the
+ * only one the choice is for. An older app sends no body, and its choice takes the birthdate that
+ * is waiting.
+ */
+export interface BirthdateDecision {
+  birthdate: string
+}
+
+/**
+ * The 409 to an approval or a decline whose birthdate is no longer the one waiting: the person entered another
+ * since, and nothing changed. The 409 for a birthdate Planning Center already holds has no such
+ * body.
+ */
+export interface BirthdateChanged {
+  problem: 'birthdate-changed'
+}
+
+/**
  * Every current person of the church with no birthdate on file, sorted by name
  * (`GET /people/without-birthdate`, admins only).
  */
@@ -570,7 +598,8 @@ export type ConnectRequest = SignInRequest
 
 /**
  * Why connecting the sync account was refused: the account is not a Planning Center organization
- * administrator, or the connect itself failed and can be tried again.
+ * administrator, or the connect failed, or Planning Center did not answer that check. The last two
+ * can be tried again.
  */
 export interface ConnectRefusal {
   problem: 'not-administrator' | 'connect-failed'
@@ -659,8 +688,8 @@ export interface EmailSignInRefusal {
 /**
  * Why connecting a church (`POST /auth/connect`, which adds the person as an admin) was refused:
  * the person is not a Planning Center organization administrator (`not-administrator`), the age
- * rule keeps them out of Phon (`not-eligible`), or the sign-in itself failed and can be tried
- * again.
+ * rule keeps them out of Phon (`not-eligible`), or the sign-in failed, or Planning Center did not
+ * answer the administrator check. The last two can be tried again.
  */
 export interface ChurchConnectRefusal {
   problem: 'not-administrator' | 'not-eligible' | 'sign-in-failed'

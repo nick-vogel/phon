@@ -7,6 +7,9 @@ export default defineConfig({
   test: {
     include: ['scripts/**/*.test.mjs'],
     isolate: false,
+    // Many of these tests start git and Node over and over. The longest takes 1 s on a quiet
+    // machine, and took 30 s at a load of 145 on 14 cores (2026-12-29).
+    testTimeout: 60_000,
     maxWorkers: process.env.CI ? 4 : 2,
   },
 })

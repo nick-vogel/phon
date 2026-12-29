@@ -8,7 +8,7 @@ const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send'
 /** The most messages Expo takes in one request. */
 const EXPO_BATCH_LIMIT = 100
 
-/** The longest a push body's message text may be before it is cut. */
+/** The longest a push body's message text may be before it is cut, in UTF-16 units. */
 const MAX_PUSH_TEXT = 180
 
 /** The Android notification channel the app creates for message alerts. */
@@ -83,15 +83,15 @@ export interface ExpoPushMessage<Data extends object = MessagePushData> {
 /**
  * One Expo push message per device: `#<channel>` as the title, `<author>: <text>` as the body. An
  * image with no caption reads `<author> posted an image`. An urgent message is titled
- * `Urgent in #<channel>` and a team announcement `Team announcement in #<channel>`.
+ * `Urgent in #<channel>` and a team announcement `Team announcement in #<channel>`. A long text is
+ * cut (`cutText`).
  */
 export function pushMessages(
   message: Message,
   context: PushContext,
   targets: PushTarget[],
 ): ExpoPushMessage[] {
-  const text =
-    message.body.length > MAX_PUSH_TEXT ? `${message.body.slice(0, MAX_PUSH_TEXT)}…` : message.body
+  const text = cutText(message.body)
   const body =
     message.image !== null && message.body === ''
       ? `${context.authorName} posted an image`
@@ -104,6 +104,17 @@ export function pushMessages(
         : `#${context.channelName}`
   const data = { channelId: message.channelId, messageId: message.id }
   return targets.map((target) => pushTo(target, target.interruptionLevel, { title, body, data }))
+}
+
+/**
+ * A message's text for a push: whole when it fits in `MAX_PUSH_TEXT`, and otherwise cut there with
+ * an ellipsis, or before the character the limit falls inside. A character is what a reader sees as
+ * one, so an emoji joined from several code points is kept whole or left out.
+ */
+function cutText(text: string): string {
+  if (text.length <= MAX_PUSH_TEXT) return text
+  const cutOff = new Intl.Segmenter().segment(text).containing(MAX_PUSH_TEXT)
+  return `${text.slice(0, cutOff?.index)}…`
 }
 
 /**
@@ -196,12 +207,15 @@ export function newAdminPushes(
 /**
  * Sends a church's pushes to Expo, only to the devices the registry lists for that church: a row a
  * church still holds for a device that moved on reaches no one. When the registry cannot answer,
- * nothing is sent and the failure is logged, which keeps message text in its church.
+ * nothing is sent and the failure is logged, which keeps message text in its church. `stillDue` is
+ * asked right before each request to Expo, and nothing more is sent once it says no, as for a
+ * message deleted by then.
  */
 export async function sendPushes(
   env: Env,
   churchId: string,
   messages: ExpoPushMessage<object>[],
+  stillDue: () => boolean = () => true,
 ): Promise<void> {
   if (messages.length === 0) return
   let owned: Set<string>
@@ -215,6 +229,7 @@ export async function sendPushes(
   await sendToExpo(
     churchId,
     messages.filter((message) => owned.has(message.to)),
+    stillDue,
   )
 }
 
@@ -229,8 +244,13 @@ export async function sendPushes(
  * batch, so the batch is sent again as one request per project, and the tokens `details` leaves out
  * as one more. Those requests are not split again. The log names counts only, never a token.
  */
-async function sendToExpo(churchId: string, messages: ExpoPushMessage<object>[]): Promise<void> {
+async function sendToExpo(
+  churchId: string,
+  messages: ExpoPushMessage<object>[],
+  stillDue: () => boolean,
+): Promise<void> {
   for (let start = 0; start < messages.length; start += EXPO_BATCH_LIMIT) {
+    if (!stillDue()) return
     const batch = messages.slice(start, start + EXPO_BATCH_LIMIT)
     const refusal = await postToExpo(churchId, batch)
     if (refusal === null) continue
@@ -243,6 +263,7 @@ async function sendToExpo(churchId: string, messages: ExpoPushMessage<object>[])
       `Expo push refused ${batch.length} messages for holding tokens of ${groups.length} Expo projects; sending each apart`,
     )
     for (const group of groups) {
+      if (!stillDue()) return
       const again = await postToExpo(churchId, group)
       if (again !== null) {
         console.error(`Expo push refused ${group.length} messages with ${again.status}`)

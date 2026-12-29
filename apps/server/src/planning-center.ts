@@ -181,36 +181,48 @@ export interface OrganizationAdministrator {
 
 /**
  * The account an access token belongs to, when it is a Planning Center organization administrator
- * (`site_administrator` on `GET /people/v2/me`), with what its profile says of its age; null
- * otherwise. The one administrator check: connecting a sync account uses it, and so does
- * connecting a church, which adds the person as an admin. Anything but a clear yes, a refused
- * call included, is null.
+ * (`site_administrator` on `GET /people/v2/me`), with what its profile says of its age. The one
+ * administrator check: connecting a sync account uses it, and so does connecting a church, which
+ * adds the person as an admin. Only a clear yes is a profile.
+ *
+ * `not-administrator` is a clear no: `site_administrator: false`, or a 403. Planning Center answers
+ * 403 to a person with no access to People, which its organization administrators always have.
+ * Anything else is `failed`, no answer at all: a call that failed, any other refusal, or a body
+ * that does not say. A 401 is one of those, since it refuses the token and says nothing of the
+ * person.
  */
 export async function readOrganizationAdministrator(
   accessToken: string,
-): Promise<OrganizationAdministrator | null> {
+): Promise<OrganizationAdministrator | 'not-administrator' | 'failed'> {
   let response: Response
   try {
     response = await planningCenterFetch('/people/v2/me', {
       headers: { authorization: `Bearer ${accessToken}` },
     })
   } catch {
-    return null
+    return 'failed'
   }
-  if (!response.ok) return null
+  if (!response.ok) {
+    await response.body?.cancel()
+    return response.status === 403 ? 'not-administrator' : 'failed'
+  }
   try {
     const body = (await response.json()) as { data?: Resource }
     const me = body.data
-    if (me?.attributes?.site_administrator !== true) return null
+    if (me?.attributes?.site_administrator === false) return 'not-administrator'
+    if (me?.attributes?.site_administrator !== true) return 'failed'
     return { birthdate: personBirthdate(me), child: me.attributes.child === true }
   } catch {
-    return null
+    return 'failed'
   }
 }
 
-/** Whether the account an access token belongs to is an organization administrator. */
+/**
+ * Whether the account an access token belongs to is an organization administrator: true only for a
+ * clear yes, so a check that failed counts as a no.
+ */
 export async function isOrganizationAdministrator(accessToken: string): Promise<boolean> {
-  return (await readOrganizationAdministrator(accessToken)) !== null
+  return typeof (await readOrganizationAdministrator(accessToken)) !== 'string'
 }
 
 /**

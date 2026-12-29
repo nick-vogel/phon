@@ -1,14 +1,18 @@
 import { exports } from 'cloudflare:workers'
 import type { Message } from '@phon/api-types'
 import { describe, expect, it } from 'vitest'
+import { holdDirectoryCall } from './support/bindings.ts'
 import {
   asMember,
   deleteMessage,
+  type MemberSocket,
   openSocket,
+  pinMessage,
   postMessage,
   postOn,
   readHistory,
   seedChurch,
+  unpinMessage,
 } from './support/church.ts'
 import { ana, ben, cy, dee, fay, general, staff } from './support/fixtures.ts'
 
@@ -146,5 +150,103 @@ describe('a delete the channel refuses', () => {
     })
 
     expect(response.status).toBe(405)
+  })
+})
+
+// phon#156: the channel waits on the church directory before it sends a frame, and a delete can land
+// during that wait.
+describe('a message deleted while the channel is about to send it', () => {
+  const CLIENT_ID = '6f1c2b0e-4a57-4d4e-9d1c-0b7e2f6a9c11'
+
+  /**
+   * Ben's message in General, with Ben, Cy and Ana, an admin, there. The channel starts to send it,
+   * is held at the directory while Ben deletes it, and goes on. Answers what each person got from
+   * the delete on, up to a later message.
+   */
+  async function deletedDuring(
+    start: (at: { churchId: string; messageId: string; bens: MemberSocket }) => unknown,
+    before: (at: { churchId: string; messageId: string }) => Promise<unknown> = async () => {},
+  ) {
+    const { churchId } = await seedChurch({ people: [ana, ben, cy, fay], channels: [general] })
+    const bens = await openSocket(churchId, 'ben', 'general')
+    bens.send({ type: 'send', body: 'Wrong room', clientId: CLIENT_ID })
+    const frame = await bens.nextFrame()
+    if (frame.type !== 'message') throw new Error(`Answered ${JSON.stringify(frame)}`)
+    const messageId = frame.message.id
+    await before({ churchId, messageId })
+    const cys = await openSocket(churchId, 'cy', 'general')
+    const anas = await openSocket(churchId, 'ana', 'general')
+    const sockets = [bens, cys, anas]
+    const seen = sockets.map((socket) => socket.received().length)
+    const held = await holdDirectoryCall(churchId, 'general', 'openersOf')
+
+    const started = start({ churchId, messageId, bens })
+    await held.reached()
+    expect((await deleteMessage(churchId, 'ben', 'general', messageId)).status).toBe(204)
+    held.open()
+    await started
+    await held.restore()
+    cys.send({ type: 'send', body: 'See you Sunday' })
+
+    const got = await Promise.all(
+      sockets.map(async (socket, index) => {
+        for (;;) {
+          const next = await socket.nextFrame()
+          if (next.type === 'message' && next.message.body === 'See you Sunday') break
+        }
+        return socket.received().slice(seen[index], -1)
+      }),
+    )
+    for (const socket of sockets) socket.close()
+    return { messageId, bens: got[0], cys: got[1], anas: got[2] }
+  }
+
+  /** What the delete alone sends an admin. */
+  const marked = (id: string) =>
+    expect.objectContaining({
+      type: 'updated',
+      message: expect.objectContaining({ id, deleted: expect.objectContaining({ by: 'ben' }) }),
+    })
+
+  it.each([
+    ['pinned', pinMessage, async () => {}],
+    [
+      'unpinned',
+      unpinMessage,
+      ({ churchId, messageId }: { churchId: string; messageId: string }) =>
+        pinMessage(churchId, 'fay', 'general', messageId),
+    ],
+  ])('does not come back when it was being %s', async (_label, change, before) => {
+    const { messageId, bens, cys, anas } = await deletedDuring(async (at) => {
+      expect((await change(at.churchId, 'fay', 'general', at.messageId)).status).toBe(204)
+    }, before)
+
+    expect(bens).toEqual([{ type: 'removed', messageId }])
+    expect(cys).toEqual([{ type: 'removed', messageId }])
+    expect(anas).toEqual([marked(messageId)])
+  })
+
+  it('does not come back when its author was sending it again, who is told it is gone', async () => {
+    const { messageId, bens, cys } = await deletedDuring(({ bens }) => {
+      bens.send({ type: 'send', body: 'Wrong room', clientId: CLIENT_ID })
+    })
+
+    expect(bens).toEqual([
+      { type: 'removed', messageId },
+      { type: 'removed', messageId, clientId: CLIENT_ID },
+    ])
+    expect(cys).toEqual([{ type: 'removed', messageId }])
+  })
+
+  it('has no reaction sent for it after it is gone', async () => {
+    const { messageId, bens, cys, anas } = await deletedDuring(({ messageId, bens }) => {
+      bens.send({ type: 'react', messageId, emoji: '👍' })
+    })
+
+    expect(bens).toEqual([{ type: 'removed', messageId }])
+    expect(cys).toEqual([{ type: 'removed', messageId }])
+    // The marked copy carries the reaction, which was stored before the delete.
+    expect(anas).toEqual([marked(messageId)])
+    expect(anas?.[0]).toMatchObject({ message: { reactions: [{ emoji: '👍' }] } })
   })
 })

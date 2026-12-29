@@ -1,5 +1,5 @@
 import type { BirthdateRequest } from '@phon/api-types'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native'
 import {
   approveBirthdate,
@@ -12,11 +12,10 @@ import { useTheme } from '../src/theme/use-theme'
 import { ListRow } from '../src/ui/list-row'
 import { SECTION_COLOURS } from '../src/ui/list-row-colours'
 import { SectionFooter } from '../src/ui/section-header'
+import { useAdminList } from '../src/use-admin-list'
 
-type Load =
-  | { state: 'loading' }
-  | { state: 'loaded'; requests: BirthdateRequest[] }
-  | { state: 'failed'; message: string }
+const readRequests = async (): Promise<BirthdateRequest[]> =>
+  (await getBirthdateRequests()).requests
 
 /** What the last choice came to: a done line, or a failure line. */
 type Notice = { text: string; failed: boolean }
@@ -24,40 +23,30 @@ type Notice = { text: string; failed: boolean }
 /**
  * The admin's approval screen: every self-entered birthdate that makes the person 18 or older,
  * oldest first, with Approve and Decline. An approved birthdate is added to the person's Planning
- * Center profile. The list loads again after each choice, and the server decides who may choose.
+ * Center profile. Either choice is only for the birthdate the admin saw: when the person entered
+ * another since, the screen says so and shows the new one. The list loads again after each choice, and the
+ * server decides who may choose.
  */
 export default function BirthdateRequests() {
-  const [load, setLoad] = useState<Load>({ state: 'loading' })
+  const { load, reload } = useAdminList(readRequests, describeLoad)
   const [notice, setNotice] = useState<Notice | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const { tokens } = useTheme()
   const styles = useMemo(() => stylesFor(tokens), [tokens])
 
-  const refresh = useCallback(async () => {
-    try {
-      setLoad({ state: 'loaded', requests: (await getBirthdateRequests()).requests })
-    } catch (error) {
-      setLoad({ state: 'failed', message: describeLoad(error) })
-    }
-  }, [])
-
-  useEffect(() => {
-    void refresh()
-  }, [refresh])
-
   const onRefresh = useCallback(async () => {
     setRefreshing(true)
-    await refresh()
+    await reload()
     setRefreshing(false)
-  }, [refresh])
+  }, [reload])
 
   const decide = async (request: BirthdateRequest, approve: boolean) => {
     setBusy(request.personId)
     setNotice(null)
     try {
-      if (approve) await approveBirthdate(request.personId)
-      else await declineBirthdate(request.personId)
+      if (approve) await approveBirthdate(request)
+      else await declineBirthdate(request)
       setNotice({
         text: approve ? `Approved for ${request.name}.` : `Declined for ${request.name}.`,
         failed: false,
@@ -65,7 +54,7 @@ export default function BirthdateRequests() {
     } catch (error) {
       setNotice({ text: describeDecision(error, request), failed: true })
     }
-    await refresh()
+    await reload()
     setBusy(null)
   }
 
@@ -97,13 +86,13 @@ export default function BirthdateRequests() {
           <SectionFooter text={load.message} />
         </View>
       )}
-      {load.state === 'loaded' && load.requests.length === 0 && (
+      {load.state === 'loaded' && load.list.length === 0 && (
         <View style={styles.top}>
           <SectionFooter text={'No birthdates are waiting for approval.'} />
         </View>
       )}
       {load.state === 'loaded' &&
-        load.requests.map((request) => (
+        load.list.map((request) => (
           <View key={request.personId} style={styles.group}>
             <ListRow title={request.name} subtitle={`Entered ${request.birthdate}`} first />
             <ListRow
@@ -140,6 +129,9 @@ function describeDecision(error: unknown, request: BirthdateRequest): string {
   }
   if (error instanceof ServerError && error.problem === 'not-found') {
     return `${request.name}'s request is no longer waiting.`
+  }
+  if (error instanceof ServerError && error.problem === 'birthdate-changed') {
+    return `${request.name} entered a different birthdate. Check the new one below.`
   }
   if (error instanceof ServerError && error.problem === 'conflict') {
     return `Planning Center already has a birthdate for ${request.name}.`

@@ -182,6 +182,43 @@ describe('a chat admin creating a channel', () => {
     expect((await listChannels(churchId, 'ben')).channels.map((c) => c.id)).toEqual(['general'])
   })
 
+  it('answers 409 for the same name in another case beyond A to Z, or in another Unicode form', async () => {
+    const { churchId } = await seedChurch({
+      people: PEOPLE,
+      channels: [{ channelId: 'exodo', name: '\u00c9xodo', kind: 'open' }],
+    })
+
+    // One letter with its accent, in lower case, then a letter and a combining accent in each case.
+    for (const name of ['\u00e9xodo', 'e\u0301xodo', 'E\u0301xodo']) {
+      expect((await create(churchId, 'ben', { name, kind: 'open' })).status).toBe(409)
+    }
+    expect((await create(churchId, 'ben', { name: 'Exodo', kind: 'open' })).status).toBe(201)
+  })
+
+  it('may take the name of a channel they cannot open, and learns nothing of it', async () => {
+    const { churchId } = await seedChurch({
+      people: PEOPLE,
+      channels: [
+        {
+          channelId: 'staff',
+          name: 'Staff',
+          kind: 'private',
+          members: ['ana', 'cy', 'dee'],
+        },
+      ],
+    })
+
+    // Ana is an admin, who reads every channel, so for her the name is taken.
+    expect((await create(churchId, 'ana', { name: 'staff', kind: 'open' })).status).toBe(409)
+
+    expect((await create(churchId, 'ben', { name: 'staff', kind: 'open' })).status).toBe(201)
+    expect((await create(churchId, 'ben', { name: 'staff', kind: 'open' })).status).toBe(409)
+    expect((await listChannels(churchId, 'cy')).channels.map((c) => c.kind).sort()).toEqual([
+      'open',
+      'private',
+    ])
+  })
+
   it('never takes a channel ID from the request', async () => {
     const { churchId } = await seedChurch({ people: PEOPLE, channels: [general] })
 

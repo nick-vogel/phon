@@ -5,6 +5,7 @@ import { REGISTRY_NAME } from '../src/registry-name.ts'
 import { enterBirthdate, json, readBirthdate, seedChurch } from './support/church.ts'
 import { fetchDeployed, runScheduled } from './support/deployed.ts'
 import { EXPO_PUSH_ENDPOINT, fakeExpoPush, registerAll, tokenOf } from './support/expo-push.ts'
+import { DEFAULT_FLAGS } from './support/flags.ts'
 import {
   asSession,
   connectChurch,
@@ -215,6 +216,70 @@ async function listChurches(): Promise<ChurchList> {
   return (await response.json()) as ChurchList
 }
 
+describe('an administrator check with no clear yes', () => {
+  /** What `GET /people/v2/me` answers, and whether that is a clear no. */
+  const ANSWERS: Array<[what: string, no: boolean, answer: () => Response]> = [
+    ['no answer', false, () => Response.error()],
+    ['a server error', false, () => new Response('Try again later', { status: 500 })],
+    ['a rate limit', false, () => Response.json({ errors: [] }, { status: 429 })],
+    ['a refused token', false, () => Response.json({ errors: [] }, { status: 401 })],
+    ['a body that is no JSON', false, () => new Response('<html>')],
+    ['a body of null', false, () => Response.json(null)],
+    [
+      'a person with no word on it',
+      false,
+      () => Response.json({ data: { type: 'Person', id: 'cy', attributes: {} } }),
+    ],
+    ['no access to People', true, () => Response.json({ errors: [] }, { status: 403 })],
+  ]
+
+  it('connects no one, and says it failed unless Planning Center said no', async () => {
+    const planningCenter = fakePlanningCenter()
+    fakeServices(planningCenter, { syncPersonId: 'cy', teams: ONE_TEAM })
+    const seen: unknown[] = []
+
+    for (const [what, , answer] of ANSWERS) {
+      network.stub('GET', `${PLANNING_CENTER}/people/v2/me`, () => {
+        const response = answer()
+        if (response.type === 'error') throw new TypeError('Network connection lost')
+        return response
+      })
+      const organizationId = newOrganizationId()
+      const cy = { organizationId, personId: 'cy', administrator: true }
+      const sync = await connectSyncAccount(planningCenter, cy)
+      const church = await connectChurch(planningCenter, cy)
+      const later = await signIn(planningCenter, { organizationId, personId: 'cy' })
+      seen.push([
+        what,
+        [sync.session.status, JSON.parse(sync.sessionBody)],
+        [church.session.status, JSON.parse(church.sessionBody)],
+        JSON.parse(later.sessionBody),
+      ])
+    }
+    await runScheduled()
+
+    const unknown = { problem: 'not-known' }
+    expect(seen).toEqual(
+      ANSWERS.map(([what, no]) =>
+        no
+          ? [
+              what,
+              [403, { problem: 'not-administrator' }],
+              [403, { problem: 'not-administrator' }],
+              unknown,
+            ]
+          : [
+              what,
+              [400, { problem: 'connect-failed' }],
+              [400, { problem: 'sign-in-failed' }],
+              unknown,
+            ],
+      ),
+    )
+    expect(servicesCalls()).toEqual([])
+  })
+})
+
 describe("connecting the sync account, and the church's name", () => {
   it("stores the church's Planning Center name, read with the sync account's token and the User-Agent", async () => {
     const planningCenter = fakePlanningCenter()
@@ -384,7 +449,7 @@ describe('connecting a church, which names its first admin', () => {
       canManageBirthdates: true,
       canModerate: true,
       avatar: null,
-      flags: { ops_gif_search: false },
+      flags: DEFAULT_FLAGS,
     })
   })
 

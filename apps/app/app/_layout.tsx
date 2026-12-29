@@ -2,15 +2,18 @@ import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router'
 import * as SplashScreen from 'expo-splash-screen'
 import { StatusBar } from 'expo-status-bar'
 import { useEffect, useMemo, useState } from 'react'
-import { Platform, StyleSheet, Text, View } from 'react-native'
+import { AppState, Platform, StyleSheet, Text, View } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { KeyboardProvider } from 'react-native-keyboard-controller'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
+import { forgetImages } from '../src/api/images'
 import { loadSession, useSession } from '../src/api/session'
 import { showMentionBadge } from '../src/app-badge'
 import { startCrashReporting } from '../src/crash-reporting'
+import { useOpenTappedPush } from '../src/open-tapped-push'
 import { loadOversightNotice, useOversightNotice } from '../src/oversight-notice'
 import { keepRegisteredForPush, setAppBadgeCount } from '../src/push'
+import { finishSignOuts } from '../src/sign-out'
 import { loadAppearance, useAppearance } from '../src/theme/appearance'
 import { headerOptions, navigationColours } from '../src/theme/header-options'
 import { useTheme } from '../src/theme/use-theme'
@@ -68,6 +71,15 @@ export default function RootLayout() {
     loadAppearance()
   }, [])
 
+  // A sign-out the server never answered is finished at the next start, or as the app comes back.
+  useEffect(() => {
+    void finishSignOuts()
+    const foreground = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void finishSignOuts()
+    })
+    return () => foreground.remove()
+  }, [])
+
   useEffect(() => {
     if (session.token !== null) loadOversightNotice()
   }, [session.token])
@@ -78,10 +90,18 @@ export default function RootLayout() {
     return keepRegisteredForPush()
   }, [session.token])
 
-  // Signed out, there are no mentions to count, so the last member's number leaves the app icon:
-  // when the session ends, whoever ended it, and at a signed-out start. Nothing waits for it.
+  // A tapped notification waits behind every screen that comes before the channels.
+  useOpenTappedPush({
+    ready: ready && !updateRequired,
+    signedOut: session.loaded && session.token === null,
+  })
+
+  // Signed out, there are no mentions to count, so the last member's number leaves the app icon,
+  // and their photos leave the phone: when the session ends, whoever ended it, and at a signed-out
+  // start. Nothing waits for either.
   useEffect(() => {
     if (session.loaded && session.token === null) {
+      forgetImages()
       void showMentionBadge([], setAppBadgeCount, Platform.OS)
     }
   }, [session.loaded, session.token])
