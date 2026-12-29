@@ -1,0 +1,167 @@
+import { spawnSync } from 'node:child_process'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { gitIn, initScratchRepo } from './scratch-repo.mjs'
+import { makeScratchTree } from './scratch-tree.mjs'
+
+const NO_INSTALLS = fileURLToPath(new URL('./no-installs.pnpmfile.cjs', import.meta.url))
+const LOCK = "lockfileVersion: '9.0'\n\nimporters:\n\n  .: {}\n"
+
+let root
+/** Where this test's scratch trees go, away from the ones other checkouts make. */
+let trees
+
+function put(file, text) {
+  mkdirSync(dirname(join(root, file)), { recursive: true })
+  writeFileSync(join(root, file), text)
+}
+
+const scratch = (options) => makeScratchTree(root, options)
+const text = (...file) => readFileSync(join(...file), 'utf8')
+
+// Each test starts git many times, which takes seconds on a loaded machine.
+describe('a scratch tree', { timeout: 30_000 }, () => {
+  /** A checkout with one app, one package the app links to, and packages installed. */
+  beforeEach(async () => {
+    root = realpathSync(await initScratchRepo('scratch-tree-'))
+    trees = join(root, '.git/trees')
+    mkdirSync(trees)
+    vi.stubEnv('TMPDIR', trees)
+    put('.gitignore', 'node_modules/\n.env\n')
+    put('package.json', '{ "name": "scratch", "private": true }\n')
+    put('pnpm-lock.yaml', LOCK)
+    put('apps/server/index.js', 'one\n')
+    put('apps/server/old.js', 'old\n')
+    put('packages/types/index.js', 'types\n')
+    gitIn(root, 'add', '.')
+    gitIn(root, 'commit', '-q', '-m', 'First commit')
+    gitIn(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+    put('node_modules/.pnpm/lock.yaml', LOCK)
+    put('apps/server/node_modules/.vite/results.json', '{}')
+    symlinkSync('../../../packages/types', join(root, 'apps/server/node_modules/types'))
+  }, 30_000)
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  it('holds the uncommitted work of the checkout, and none of its ignored files', () => {
+    put('apps/server/index.js', 'two\n')
+    gitIn(root, 'add', '.')
+    put('apps/server/index.js', 'three\n')
+    put('apps/server/new file.js', 'new\n')
+    put('.env', 'SECRET=1\n')
+    rmSync(join(root, 'apps/server/old.js'))
+
+    const tree = scratch()
+    expect(text(tree, 'apps/server/index.js')).toBe('three\n')
+    expect(text(tree, 'apps/server/new file.js')).toBe('new\n')
+    expect(existsSync(join(tree, 'apps/server/old.js'))).toBe(false)
+    expect(existsSync(join(tree, '.env'))).toBe(false)
+  })
+
+  it('holds a commit alone when one is named', () => {
+    put('apps/server/index.js', 'two\n')
+    const tree = scratch({ at: 'origin/main' })
+    expect(text(tree, 'apps/server/index.js')).toBe('one\n')
+    expect(gitIn(tree, 'status', '--porcelain')).toBe('')
+  })
+
+  it('takes a change without changing the checkout', () => {
+    const tree = scratch()
+    writeFileSync(join(tree, 'apps/server/index.js'), 'broken\n')
+    gitIn(tree, 'add', '.')
+    expect(text(root, 'apps/server/index.js')).toBe('one\n')
+    expect(gitIn(root, 'status', '--porcelain')).toBe('')
+  })
+
+  it("links the installed packages, and reaches its own copy of the workspace's", () => {
+    const tree = scratch()
+    expect(lstatSync(join(tree, 'node_modules')).isSymbolicLink()).toBe(true)
+    writeFileSync(join(tree, 'packages/types/index.js'), 'changed types\n')
+    expect(text(tree, 'apps/server/node_modules/types/index.js')).toBe('changed types\n')
+    expect(existsSync(join(tree, 'apps/server/node_modules/.vite'))).toBe(false)
+  })
+
+  it('can be made from another scratch tree', () => {
+    const tree = scratch()
+    writeFileSync(join(tree, 'apps/server/index.js'), 'again\n')
+    const second = makeScratchTree(tree)
+    expect(text(second, 'apps/server/index.js')).toBe('again\n')
+    expect(realpathSync(join(second, 'node_modules'))).toBe(join(root, 'node_modules'))
+  })
+
+  it("knows the checkout's origin/main, and cannot push to the checkout", () => {
+    gitIn(root, 'checkout', '-q', '-b', 'work')
+    put('apps/server/index.js', 'work\n')
+    gitIn(root, 'commit', '-q', '-am', 'Work')
+    gitIn(root, 'branch', '-qf', 'main', 'work')
+
+    const tree = scratch()
+    expect(gitIn(tree, 'rev-parse', 'origin/main')).toBe(gitIn(root, 'rev-parse', 'work~1'))
+    expect(() => gitIn(tree, 'push', 'origin', 'HEAD:refs/heads/from-scratch')).toThrow()
+    expect(gitIn(root, 'branch', '--list', 'from-scratch')).toBe('')
+  })
+
+  it('refuses packages that are not the ones its lockfile names, and leaves nothing behind', () => {
+    put('node_modules/.pnpm/lock.yaml', `${LOCK}packages: {}\n`)
+    expect(() => scratch()).toThrow(/Pass --install/)
+    rmSync(join(root, 'node_modules'), { recursive: true })
+    expect(() => scratch()).toThrow(/no packages installed/)
+    expect(() => scratch({ at: 'no-such-commit' })).toThrow()
+    expect(readdirSync(trees)).toEqual([])
+  })
+
+  it('gets packages of its own with `install`, whatever the checkout has installed', () => {
+    rmSync(join(root, 'node_modules'), { recursive: true })
+    const tree = scratch({ install: true })
+    expect(existsSync(join(tree, '.pnpmfile.cjs'))).toBe(false)
+    expect(lstatSync(join(tree, 'node_modules')).isDirectory()).toBe(true)
+    expect(existsSync(join(root, 'node_modules'))).toBe(false)
+  })
+
+  it('stops an install that would change the packages of the checkout', () => {
+    const tree = scratch()
+    const env = { ...process.env, CI: 'true' }
+    const result = spawnSync('pnpm', ['install', '--offline'], { cwd: tree, env, encoding: 'utf8' })
+    expect(result.status).not.toBe(0)
+    expect(result.stdout + result.stderr).toContain('--install')
+    expect(text(root, 'node_modules/.pnpm/lock.yaml')).toBe(LOCK)
+    expect(readdirSync(join(root, 'node_modules'))).toEqual(['.pnpm'])
+  })
+})
+
+describe('the pnpm commands a scratch tree refuses', () => {
+  const refused = (...args) => spawnSync('node', [NO_INSTALLS, ...args]).status !== 0
+
+  it.each([
+    [[]],
+    [['install', '--frozen-lockfile']],
+    [['--filter', '@phon/server', 'add', 'hono']],
+    [['-w', 'remove', 'vitest']],
+    [['-C', 'apps/app', 'up']],
+  ])('refuses pnpm %j', (args) => {
+    expect(refused(...args)).toBe(true)
+  })
+
+  it.each([
+    [['test']],
+    [['--filter', '@phon/server', 'test']],
+    [['exec', 'vitest', 'run', '-t', 'add']],
+    [['-s', 'lint']],
+  ])('runs pnpm %j', (args) => {
+    expect(refused(...args)).toBe(false)
+  })
+})

@@ -38,3 +38,8 @@ without making a laptop chug.
    `scripts/`.
 6. **Turn a simulator or emulator off when the check on it ends.** An idle booted iPhone simulator held 10.7 GB of
    memory on 2026-12-27, for as long as it stayed booted. Closing the Device panel leaves it running.
+7. **Break or compare code in a scratch tree, never in a copy of the checkout.** `node scripts/scratch-tree.mjs`
+   prints the path of a throwaway tree with the current files, uncommitted ones included, and `--at origin/main` gives a
+   commit's. It took 0.5 s on 2026-12-29, where copies of the whole checkout took 16 to 55 s. Every suite and check runs
+   there. It borrows this checkout's packages through a link, so pass `--install` before you edit a file under
+   `node_modules` or change a dependency there. Remove the tree with `rm -rf` when done.
