@@ -463,6 +463,6 @@ Nick asked for the three items at MEDIUM or higher under "Open, after the rework
 | MEDIUM, a package folder that is a link out of the tree                   | `8de4694`                       | red to green: 4 tests. The script refuses such a checkout, in both modes, and removes what it made                                                                        |
 | MEDIUM, a tree made from a tree where pnpm installed for one folder alone | `b22076e`                       | the refusal is right, since the packages are not all there. A test holds the way out: `--install` works from such a tree. The script's header and `testing.md` now say so |
 
-A scoped verify pass at `2258bce` found both fixes good for Phon and nothing at MEDIUM or higher. `d93e1c5` closes three of its four LOWs: a package behind a linked folder of packages was not checked, the message was wrong for an absolute link into the checkout, and the script's header said "needs" where "can need" is true. One stays open:
+A scoped verify pass at `2258bce` found both fixes good for Phon and nothing at MEDIUM or higher. `d93e1c5` and `eb9d93c` close three of its four LOWs: a package behind a linked folder of packages was not checked, the message was wrong for an absolute link into the checkout, and the script's header said "needs" where "can need" is true. One stays open:
 
 - LOW: a relative link that leads out of the checkout leads nowhere in the tree, so the tree is made without that package. Nothing is written behind it.
