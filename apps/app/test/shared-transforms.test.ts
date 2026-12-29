@@ -15,6 +15,8 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, it, type TestContext } from 'node:test'
 
 const require = createRequire(import.meta.url)
+/** The same object the store has, so a test can watch or stop what it writes. */
+const fs = require('node:fs') as typeof import('node:fs')
 const { shareTransforms, createTransformer } = require('./router/shared-transforms.js')
 
 const PACKAGE = 'node_modules/.pnpm/list@1.0.0/node_modules/list/index.js'
@@ -88,11 +90,20 @@ function run(root: string, how: Run = {}) {
   return { result: transformer.process(...ask), compiled: compiled.length > before }
 }
 
+/** The files the store holds: what it compiled, and the lists of what compiled that. */
+function kept() {
+  const all = readdirSync(store, { recursive: true, encoding: 'utf8' }).filter((name) =>
+    /\w{64}\.json/.test(name),
+  )
+  return {
+    entries: all.filter((name) => !name.includes('compilers')),
+    lists: all.filter((name) => name.includes('compilers')),
+  }
+}
+
 /** Puts other code in the one entry the store holds. */
 function spoil() {
-  const [entry = ''] = readdirSync(store, { recursive: true, encoding: 'utf8' }).filter((name) =>
-    /\w{64}\.json$/.test(name),
-  )
+  const [entry = ''] = kept().entries
   const text = readFileSync(join(store, entry), 'utf8')
   assert.ok(text.includes(SOURCE))
   writeFileSync(join(store, entry), text.replace(SOURCE, 'stale'))
@@ -261,6 +272,41 @@ describe('the store of compiled packages the checkouts share', () => {
       rmSync(store, { recursive: true })
       run(one)
     }
+  })
+
+  for (const part of ['entries', 'lists'] as const) {
+    it(`compiles again when one of its ${part} is cut short, and mends it`, () => {
+      const one = checkout('one')
+      const { result } = run(one)
+      const [name = ''] = kept()[part]
+      const whole = readFileSync(join(store, name), 'utf8')
+      writeFileSync(join(store, name), whole.slice(0, -5))
+      assert.deepEqual(run(one), { result, compiled: true })
+      assert.equal(readFileSync(join(store, name), 'utf8'), whole)
+      assert.equal(run(one).compiled, false)
+    })
+  }
+
+  // Threads of one process share its id, so a name made of that alone is not enough.
+  it('writes each time to a name of its own, and leaves none behind', (t) => {
+    const names: string[] = []
+    const { writeFileSync: original } = fs
+    t.mock.method(fs, 'writeFileSync', (file: string, text: string) => {
+      names.push(file)
+      original(file, text)
+    })
+    const one = checkout('one')
+    run(one)
+    rmSync(store, { recursive: true })
+    run(one)
+    const partial = names.filter((name) => name.startsWith(store))
+    assert.ok(partial.length > 0)
+    assert.equal(new Set(partial).size, partial.length)
+    assert.ok(
+      Object.values(kept())
+        .flat()
+        .every((name) => name.endsWith('.json')),
+    )
   })
 
   it('fails under `verify` when the store holds other code than Babel makes now', () => {

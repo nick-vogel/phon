@@ -10,7 +10,7 @@
  * `PHON_JEST_STORE=verify` compiles every stored file again and fails on a difference, and
  * `PHON_JEST_STORE=off` and `jest --no-cache` leave the store alone. CI does not use it (`jest.config.js`).
  */
-const { createHash } = require('node:crypto')
+const { createHash, randomUUID } = require('node:crypto')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
@@ -144,14 +144,14 @@ function makeCompiler(packagesRoot, folder) {
       if (id === null) {
         const text = JSON.stringify(loaded.sort().map((name) => [name, hashOf(name)]))
         id = sha(text)
-        if (read(listOf(id)) === null) write(listOf(id), text)
+        if (read(listOf(id)) !== text) write(listOf(id), text)
       }
       return id
     },
     /** Whether this checkout has each file of a list as the list has it. */
     has(name) {
       if (!same.has(name)) {
-        const files = JSON.parse(read(listOf(name)) ?? 'null')
+        const files = parse(read(listOf(name)))
         same.set(name, files?.every(([file, hash]) => hashOf(file) === hash) ?? false)
       }
       return same.get(name)
@@ -184,12 +184,26 @@ function read(file) {
   }
 }
 
+/** What a file of the store holds, or `null` when it is damaged. */
+function parse(text) {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return null
+  }
+}
+
 /** Other workers and checkouts read while this writes, so a file appears whole or not at all. */
 function write(file, text) {
-  const partial = `${file}.${process.pid}`
+  const partial = `${file}.${randomUUID()}`
   fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(partial, text)
-  fs.renameSync(partial, file)
+  try {
+    fs.writeFileSync(partial, text)
+    fs.renameSync(partial, file)
+  } catch (error) {
+    fs.rmSync(partial, { force: true })
+    throw error
+  }
 }
 
 /** `result` as text, without the copy of its source map that Babel puts at the end of the code. */
@@ -198,8 +212,7 @@ function serialize({ code, map }) {
   return JSON.stringify({ code: inline ? code.replace(INLINE_MAP, '') : code, map, inline })
 }
 
-function deserialize(text) {
-  const { code, map, inline } = JSON.parse(text)
+function deserialize({ code, map, inline }) {
   if (!inline) return { code, map }
   const encoded = Buffer.from(JSON.stringify(map)).toString('base64')
   return {
@@ -317,8 +330,9 @@ function shareTransforms(base, options, { root = STORE, mode = process.env.PHON_
       if (entry === null) return base.process(...source)
       if (verified?.file === entry.file) return verified.result
       const stored = find(entry)
-      if (stored !== null && mode !== 'verify') return deserialize(entry.store.unpack(stored))
-      return compileInto(entry, stored, ...source)
+      if (stored === null || mode === 'verify') return compileInto(entry, stored, ...source)
+      const whole = parse(entry.store.unpack(stored))
+      return whole === null ? compileInto(entry, null, ...source) : deserialize(whole)
     },
   }
 }
