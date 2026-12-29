@@ -1,36 +1,3 @@
-diff --git a/lib/Bubble/BubbleMenu.d.ts b/lib/Bubble/BubbleMenu.d.ts
-index 7de6edfd6168076e2971f039e1c3be10b89230ec..577020e489732dd4981a36755869104151e059e0 100644
---- a/lib/Bubble/BubbleMenu.d.ts
-+++ b/lib/Bubble/BubbleMenu.d.ts
-@@ -12,10 +12,18 @@ interface PickerAnchor {
-     pageY: number;
-     bubbleWidth: number;
-     bubbleHeight: number;
-+    /** The space under the bubble that belongs to the message, from the bubble's left edge. */
-+    below?: {
-+        left: number;
-+        width: number;
-+        height: number;
-+    };
- }
- /** The long-press overlay's state: open or not, where the bubble and the finger were. */
- export declare function useBubbleMenu(): {
-     bubbleContainerRef: AnimatedRef<Animated.View>;
-+    /** The whole message: the bubble, and a custom reactions display under it. */
-+    messageContainerRef: AnimatedRef<Animated.View>;
-     pillRefs: ReactionPillRefs;
-     reactionTarget: ReactionTarget | undefined;
-     measureReaction: (emoji: string) => void;
-@@ -31,7 +39,8 @@ export declare function useBubbleMenu(): {
-     setIsLifted: React.Dispatch<React.SetStateAction<boolean>>;
-     open: (touchX?: number, touchY?: number) => void;
-     close: () => void;
--    measureBubble: () => void;
-+    /** Measures the bubble's frame on the UI thread, then calls `onMeasured` on the JS thread. */
-+    measureBubble: (onMeasured?: () => void) => void;
- };
- export type BubbleMenuState = ReturnType<typeof useBubbleMenu>;
- /**
 diff --git a/lib/Bubble/BubbleMenu.js b/lib/Bubble/BubbleMenu.js
 index 70f005a8f4ddedaed61c3543ff8d63346b05ffca..f5e1e33c3d746c93b7bd17beb744b3a3c18428e8 100644
 --- a/lib/Bubble/BubbleMenu.js
@@ -169,29 +136,6 @@ index 70f005a8f4ddedaed61c3543ff8d63346b05ffca..f5e1e33c3d746c93b7bd17beb744b3a3
      $[47] = pickerProps;
      $[48] = t9;
    } else {
-diff --git a/lib/Bubble/PressableBubbleRow.d.ts b/lib/Bubble/PressableBubbleRow.d.ts
-index 0c33639af9e903c138bfb1c64c54be9e4aa618a4..0734691dedcdf8abbda036b2bc9b6d5875057d2d 100644
---- a/lib/Bubble/PressableBubbleRow.d.ts
-+++ b/lib/Bubble/PressableBubbleRow.d.ts
-@@ -11,7 +11,9 @@ export type PressableBubbleRowProps<TMessage extends IMessage> = {
-     onPressMessage?: (context: unknown, message: TMessage) => void;
-     /** The long-press fired; the finger's window coordinates, when known. */
-     onLongPressStart: (touchX?: number, touchY?: number) => void;
--    measureBubble: () => void;
-+    /** Opens the overlay on a double tap. The double tap is off when it is not given. */
-+    onDoubleTap?: (touchX?: number, touchY?: number) => void;
-+    measureBubble: (onMeasured?: () => void) => void;
-     context: unknown;
-     currentMessage: TMessage;
-     rowSurfaceStyle: StyleProp<ViewStyle>;
-@@ -29,5 +31,5 @@ export type PressableBubbleRowProps<TMessage extends IMessage> = {
-  * shared value and a UI-thread worklet on every message in the conversation for a scale animation
-  * most of them could never play.
-  */
--export declare const PressableBubbleRow: <TMessage extends IMessage>({ isGestureEnabled, isLifted, onPressMessage, onLongPressStart, measureBubble, context, currentMessage, rowSurfaceStyle, wrapperStyleList, bubbleContainerRef, children, }: PressableBubbleRowProps<TMessage>) => React.JSX.Element;
-+export declare const PressableBubbleRow: <TMessage extends IMessage>({ isGestureEnabled, isLifted, onPressMessage, onLongPressStart, onDoubleTap, measureBubble, context, currentMessage, rowSurfaceStyle, wrapperStyleList, bubbleContainerRef, children, }: PressableBubbleRowProps<TMessage>) => React.JSX.Element;
- //# sourceMappingURL=PressableBubbleRow.d.ts.map
-\ No newline at end of file
 diff --git a/lib/Bubble/PressableBubbleRow.js b/lib/Bubble/PressableBubbleRow.js
 index c9959c244cadbb5fe610c21b260a771502e86950..90a213b511293a5aeab3979ef5d3735328621304 100644
 --- a/lib/Bubble/PressableBubbleRow.js
@@ -513,38 +457,6 @@ index 35ca1e21aad49f99713dd600f9975ccd445c1b42..debd25a334be16f546a4bcf712e72632
      $[19] = t2;
    } else {
      t2 = $[19];
-diff --git a/lib/Reactions/types.d.ts b/lib/Reactions/types.d.ts
-index 1cac3e600a6a13ffcfb93f460c038b958829142e..58da0d64f19d40a2189f44e275f6d84faa4575b8 100644
---- a/lib/Reactions/types.d.ts
-+++ b/lib/Reactions/types.d.ts
-@@ -76,6 +76,8 @@ export interface ReactionPickerProps<TMessage extends IMessage> {
-     bubbleWidth?: number;
-     /** Measured height of the bubble container */
-     bubbleHeight?: number;
-+    /** How far the message goes on under its bubble; pass it to `ContextMenu` so the bar opens clear of it. */
-+    belowHeight?: number;
-     /** Where the finger was, in window coordinates; the bar opens beside it. */
-     touchX?: number;
-     touchY?: number;
-diff --git a/lib/components/ContextMenu/MenuCard.d.ts b/lib/components/ContextMenu/MenuCard.d.ts
-index 84375e62e1e8e53d39cc053eac9889adaa9735fa..0b9648f679fcfd240966061d7ea15f060a16bbf4 100644
---- a/lib/components/ContextMenu/MenuCard.d.ts
-+++ b/lib/components/ContextMenu/MenuCard.d.ts
-@@ -5,11 +5,13 @@ import { MessageMenuItem } from '../../Models';
- import { ChatTheme } from '../../Theme';
- import { Styles } from './styles';
- /** The action card: unrolls from the top, and fades away while the reactions panel is open. */
--export declare const MenuCard: ({ items, revealMs, top, left, isExpanded, reveal, menuFade, onLayout, onPress, styles, theme, }: {
-+export declare const MenuCard: ({ items, revealMs, top, left, shift, isExpanded, reveal, menuFade, onLayout, onPress, styles, theme, }: {
-     items: MessageMenuItem[];
-     revealMs: number;
-     top: number;
-     left: number;
-+    /** How far the card has glided from `top` as the message moved. */
-+    shift: SharedValue<number>;
-     isExpanded: boolean;
-     reveal: SharedValue<number>;
-     menuFade: SharedValue<number>;
 diff --git a/lib/components/ContextMenu/MenuCard.js b/lib/components/ContextMenu/MenuCard.js
 index 05dc3751a81e350cba2b99e4a9ce917d76ad3cd3..0e16354ab3216a66d1636a48bd1ce4e8d8946475 100644
 --- a/lib/components/ContextMenu/MenuCard.js
@@ -569,28 +481,6 @@ index 05dc3751a81e350cba2b99e4a9ce917d76ad3cd3..0e16354ab3216a66d1636a48bd1ce4e8
    }));
    let t1;
    if ($[0] !== items) {
-diff --git a/lib/components/ContextMenu/ReactionsBar.d.ts b/lib/components/ContextMenu/ReactionsBar.d.ts
-index ee3d8aa35defd45cc15c68133045d3f9ac45f65b..68a51b327ec4245a237a221430ba928398dec279 100644
---- a/lib/components/ContextMenu/ReactionsBar.d.ts
-+++ b/lib/components/ContextMenu/ReactionsBar.d.ts
-@@ -8,7 +8,7 @@ import { ContextMenuReactions } from './types';
-  * The reactions pill with its "thought bubble" tail, and the panel the expand button grows it
-  * into.
-  */
--export declare const ReactionsBar: ({ reactions, quickEmojis, flyingEmoji, hasExpand, isExpanded, isRTL, barLeft, barWidth, pillTop, panelLeft, panelTop, panelWidth, panelHeight, barIn, expand, onReaction, onExpand, onExpandedSelect, onAccessoryLayout, styles, theme, }: {
-+export declare const ReactionsBar: ({ reactions, quickEmojis, flyingEmoji, hasExpand, isExpanded, isRTL, barLeft, barWidth, pillTop, panelLeft, panelTop, panelShift, panelWidth, panelHeight, barIn, expand, onReaction, onExpand, onExpandedSelect, onAccessoryLayout, styles, theme, }: {
-     reactions?: ContextMenuReactions;
-     quickEmojis: string[];
-     /** The emoji flying to the message, if any; its cell is left empty. */
-@@ -21,6 +21,8 @@ export declare const ReactionsBar: ({ reactions, quickEmojis, flyingEmoji, hasEx
-     pillTop: number;
-     panelLeft: number;
-     panelTop: number;
-+    /** How far the panel has glided from `panelTop` as the message moved. */
-+    panelShift: SharedValue<number>;
-     panelWidth: number;
-     panelHeight: number;
-     barIn: SharedValue<number>;
 diff --git a/lib/components/ContextMenu/ReactionsBar.js b/lib/components/ContextMenu/ReactionsBar.js
 index 9fe163fa60daf6878a032f06268e5ea84f153a16..e25c0d619c2f5603aa17a38a1acda0a905d99c8a 100644
 --- a/lib/components/ContextMenu/ReactionsBar.js
@@ -787,59 +677,6 @@ index b5e2acbac722deff06a1d39e3bc659cd90e3aa3a..1113943ed6592bf0e11a8340387c7529
      $[80] = panelWidth;
      $[81] = pillTop;
      $[82] = quickEmojis;
-diff --git a/lib/components/ContextMenu/placement.d.ts b/lib/components/ContextMenu/placement.d.ts
-index 48d4dec41931d6dd0d43caa013097f5a64e25346..0caaf310a2f410fbc8ad7ae70678032d4120d0de 100644
---- a/lib/components/ContextMenu/placement.d.ts
-+++ b/lib/components/ContextMenu/placement.d.ts
-@@ -6,6 +6,7 @@ export interface MenuAnchor {
-     pageY: number;
-     bubbleWidth: number;
-     bubbleHeight: number;
-+    belowHeight: number;
-     touchX: number;
-     touchY: number;
- }
-@@ -20,6 +21,8 @@ export interface MenuPlacementInput {
-     pageY: number;
-     bubbleWidth: number;
-     bubbleHeight: number;
-+    /** How far the message goes on under its bubble, 0 when it ends with it. */
-+    belowHeight: number;
-     screenWidth: number;
-     screenHeight: number;
-     insets: {
-@@ -34,19 +37,30 @@ export interface MenuPlacementInput {
-     /** The picked reaction's pill, relative to the bubble, once it is known. */
-     reactionTarget?: ReactionTarget;
- }
--export declare const placeMenu: ({ openAnchor, pageX, pageY, bubbleWidth, bubbleHeight, screenWidth, screenHeight, insets, isRTL, hasReactions, barWidth, rowCount, menuWidth, reactionTarget, }: MenuPlacementInput) => {
-+export declare const placeMenu: ({ openAnchor, pageX, pageY, bubbleWidth, bubbleHeight, belowHeight, screenWidth, screenHeight, insets, isRTL, hasReactions, barWidth, rowCount, menuWidth, reactionTarget, }: MenuPlacementInput) => {
-     hasMenu: boolean;
-     containerLeft: number;
-     containerWidth: number;
-     containerTop: number;
-+    /** How far the message has moved since the overlay opened. */
-+    movedBy: number;
-+    /** Whether the card goes from one side of the message to the other after it. */
-+    changesSide: boolean;
-+    /** How far the layer with the bar and the card moves after it. */
-     followDy: number;
-     barLeft: number;
-     pillTop: number;
-     menuLeft: number;
-+    /** The card's top in that layer as the overlay opened, and now. */
-+    openMenuTop: number;
-     menuTop: number;
-+    /** Whether the card changes sides from a place the message now covers. */
-+    isCardInTheWay: boolean;
-     panelWidth: number;
-     panelHeight: number;
-     panelLeft: number;
-+    /** The expanded panel's top in that layer as the overlay opened, and now. */
-+    openPanelTop: number;
-     panelTop: number;
-     flightTarget: FlightTarget;
- };
 diff --git a/lib/components/ContextMenu/placement.js b/lib/components/ContextMenu/placement.js
 index 49371d0e20d7c900ef28624d9cba6dd753d41a3e..2cff3548c9d655ee5723bba31841ca4e3e046f3a 100644
 --- a/lib/components/ContextMenu/placement.js
@@ -975,22 +812,6 @@ index 49371d0e20d7c900ef28624d9cba6dd753d41a3e..2cff3548c9d655ee5723bba31841ca4e
      panelTop,
      flightTarget
    };
-diff --git a/lib/components/ContextMenu/types.d.ts b/lib/components/ContextMenu/types.d.ts
-index bc2cdecfd8defb17d82e761a998580ec9c354250..0e2dfc57b58dde467a64e394f08ab3aed4f9e5df 100644
---- a/lib/components/ContextMenu/types.d.ts
-+++ b/lib/components/ContextMenu/types.d.ts
-@@ -36,6 +36,11 @@ export interface ContextMenuProps {
-     pageY?: number;
-     bubbleWidth?: number;
-     bubbleHeight?: number;
-+    /**
-+     * How far the message goes on under its bubble, such as a custom reactions display, so the
-+     * menu opens clear of it.
-+     */
-+    belowHeight?: number;
-     /**
-      * Where the finger was, in window coordinates. The menu opens beside it; without it
-      * the menu opens beside the bubble's middle.
 diff --git a/lib/components/TouchableOpacity.js b/lib/components/TouchableOpacity.js
 index 3a7740d0b35eef1d7ace7118c98eedb85cd886b4..c0251b2f0ded6bd2ae588d0c32cd4dc6a9be0bdc 100644
 --- a/lib/components/TouchableOpacity.js
@@ -1074,25 +895,6 @@ index 56d1c7b5befb65782aed63570185dcb624505565..1f0c9de259c434442cc1fa175c7619de
      } : {
        width,
        height
-diff --git a/lib/components/messagePress.d.ts b/lib/components/messagePress.d.ts
-index 26d7220d1855fa2e9d75fd44d76957a97c28229f..322a0c450c15ded57c337aff46758df5fb98c3e7 100644
---- a/lib/components/messagePress.d.ts
-+++ b/lib/components/messagePress.d.ts
-@@ -1,4 +1,14 @@
-+import React from 'react';
- export declare const PRESS_HOLD_MS = 400;
-+export declare const DOUBLE_TAP_MS = 300;
-+export declare const TAP_HOLD_MS = 500;
-+export declare const IS_LIFT_HELD_BACK: boolean;
-+/**
-+ * Given inside a bubble whose double tap is on: it runs a single tap's action once the double-tap
-+ * window has passed, unless a second tap comes first, which opens the overlay instead. A tap held
-+ * for `holdMs` or longer does nothing. Absent anywhere else, where a tap acts at once.
-+ */
-+export declare const DoubleTapWindowContext: React.Context<((action: () => void, holdMs?: number) => void) | undefined>;
- /**
-  * Spread onto a tappable inside a bubble (photo, location card, play button...).
-  * Holding it as long as the message long-press takes counts as a long-press, so
 diff --git a/lib/components/messagePress.js b/lib/components/messagePress.js
 index d9ebd031c94aa4868966305be38a6326fede1549..eab3a9e22e075879e7610e7d95cebd221b3d3f3a 100644
 --- a/lib/components/messagePress.js
@@ -1122,19 +924,6 @@ index d9ebd031c94aa4868966305be38a6326fede1549..eab3a9e22e075879e7610e7d95cebd22
  const noop = () => {};
  
  /**
-diff --git a/lib/i18n.d.ts b/lib/i18n.d.ts
-index 742f1ca2e89b4ac27129aedab94cf8dbb22bd0e3..e626dfa64e060fd5a4eca4f2deaa32345e599dcb 100644
---- a/lib/i18n.d.ts
-+++ b/lib/i18n.d.ts
-@@ -95,6 +95,8 @@ export interface ChatLabels {
-     actionDelete: string;
-     /** Message context menu: send a message that failed again. */
-     actionRetry: string;
-+    /** Screen-reader action on a message that opens its reaction bar, where a double tap opens it. */
-+    reactAction: string;
-     /** Emoji keyboard: the search field placeholder. */
-     emojiSearch: string;
-     /** Emoji keyboard: the recents tab. */
 diff --git a/lib/i18n.js b/lib/i18n.js
 index 09d9160e66625ab7c17c158851ad8377fbea6ea8..28c609b448ffb43be1a2c3a288a53c768ccfc3ca 100644
 --- a/lib/i18n.js
