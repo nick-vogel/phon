@@ -1,20 +1,21 @@
-import type {
-  BirthdateRequestList,
-  BirthdateStatus,
-  ChannelAlerts,
-  ChannelHistory,
-  ChannelList,
-  ChannelMembers,
-  ChannelPeople,
-  ChannelSummary,
-  GroupTypeList,
-  ImagePosted,
-  Member,
-  OversightLog,
-  OversightNotice,
-  PeopleList,
-  PeopleWithoutBirthdate,
-  QuietHoursSetting,
+import {
+  type BirthdateRequestList,
+  type BirthdateStatus,
+  type ChannelAlerts,
+  type ChannelHistory,
+  type ChannelList,
+  type ChannelMembers,
+  type ChannelPeople,
+  type ChannelSummary,
+  type GroupTypeList,
+  type ImagePosted,
+  MAX_MESSAGE_LENGTH,
+  type Member,
+  type OversightLog,
+  type OversightNotice,
+  type PeopleList,
+  type PeopleWithoutBirthdate,
+  type QuietHoursSetting,
 } from '@phon/api-types'
 import { refuseOutdatedApp } from './app-version.ts'
 import { approveBirthdate, enterBirthdate, type WriteRefusal } from './birthdates.ts'
@@ -515,10 +516,11 @@ async function deleteMessage(
  * `POST /channels/:channelId/images`: a member posts an image, with an optional caption, marked a
  * team announcement or urgent as a send frame may be. The post
  * gate comes first, so a person who may not post here learns nothing from the upload: a channel
- * they may not open answers 404, and one they may only read 403. The image is checked, loses its
- * metadata, and is put in R2 under a key built from the caller's identity and the gated channel,
- * then posted the way a text message is. A post the channel refuses has its file deleted, and one
- * that fails has it deleted once the channel says no message has the image or will.
+ * they may not open answers 404, and one they may only read 403. The image is checked and
+ * loses its metadata, and a caption longer than `MAX_MESSAGE_LENGTH` answers 400. Then the image is
+ * put in R2 under a key built from the caller's identity and the gated channel, and posted the way
+ * a text message is. A post the channel refuses has its file deleted, and one that fails has it
+ * deleted once the channel says no message has the image or will.
  */
 async function postImage(
   request: Request,
@@ -547,6 +549,8 @@ async function postImage(
   if (typeof image === 'string') return imageRefused(image)
   const caption = form.get('body') ?? ''
   if (typeof caption !== 'string') return badRequest()
+  // 400 and not 413, which an installed app shows as an image that is too large.
+  if (caption.length > MAX_MESSAGE_LENGTH) return badRequest()
   // Read as the send frame reads them: only `true` asks for either.
   const flags: PostFlags = {
     teamAnnouncement: form.get('teamAnnouncement') === 'true',

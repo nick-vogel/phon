@@ -1,6 +1,6 @@
 import { runInDurableObject } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
-import type { Message, ServerFrame } from '@phon/api-types'
+import { MAX_MESSAGE_LENGTH, type Message, type ServerFrame } from '@phon/api-types'
 import { describe, expect, it, vi } from 'vitest'
 import { Channel, channelObjectName } from '../src/channel.ts'
 import type { ChurchDirectory } from '../src/church-directory.ts'
@@ -192,6 +192,78 @@ describe('a send the channel cannot store', () => {
     expect(told.type).toBe('error')
     const [after] = (await readHistory(churchId, 'ben', 'sunday-team')).messages
     expect(after?.reactions).toEqual([])
+    anaSocket.close()
+  })
+})
+
+// phon#156: a text too large to store used to pass the post gate, which counts its @mentions, and
+// then fail, so each try raised the badge for a message nobody got.
+describe('a text at the message limit', () => {
+  const LONGEST = 'a'.repeat(MAX_MESSAGE_LENGTH)
+  const TOO_LONG = `${LONGEST}a`
+
+  it.each([
+    { sent: 'with a client ID', id: { clientId: FIRST_ID } },
+    { sent: 'with none', id: {} },
+  ])(
+    'is refused past it when sent $sent, with the limit named, no @mention counted and nothing stored',
+    async ({ id }) => {
+      const churchId = await seeded()
+      const anaSocket = await openSocket(churchId, 'ana', 'sunday-team')
+
+      anaSocket.send({ type: 'send', body: TOO_LONG, mentions: ['ben'], ...id })
+
+      expect(await anaSocket.nextFrame()).toEqual({
+        type: 'error',
+        reason: expect.stringContaining('4,000'),
+        ...id,
+      })
+      expect(await mentionTotal(churchId, 'ben')).toBe(0)
+      expect((await readHistory(churchId, 'ben', 'sunday-team')).messages).toEqual([])
+      anaSocket.close()
+    },
+  )
+
+  it('is refused past it without asking the church directory', async () => {
+    const churchId = await seeded()
+    const anaSocket = await openSocket(churchId, 'ana', 'sunday-team')
+    const restore = await failDirectory(churchId)
+
+    anaSocket.send({ type: 'send', body: TOO_LONG, clientId: FIRST_ID })
+    const told = await anaSocket.nextFrame()
+    await restore()
+
+    expect(told).toMatchObject({ type: 'error', reason: expect.stringContaining('4,000') })
+    anaSocket.close()
+  })
+
+  it('is stored whole when it is exactly that long', async () => {
+    const churchId = await seeded()
+    const anaSocket = await openSocket(churchId, 'ana', 'sunday-team')
+
+    anaSocket.send({ type: 'send', body: LONGEST, clientId: FIRST_ID })
+
+    expect((await nextOfType(anaSocket, 'message')).message.body).toBe(LONGEST)
+    anaSocket.close()
+  })
+
+  it('still reads whole when it was stored longer before the limit, and its repeated send is answered as stored', async () => {
+    const churchId = await seeded()
+    const anaSocket = await openSocket(churchId, 'ana', 'sunday-team')
+    anaSocket.send({ type: 'send', body: 'Set-up at 7', clientId: FIRST_ID })
+    const { message } = await nextOfType(anaSocket, 'message')
+    await runInDurableObject(channelOf(churchId), (_channel: Channel, state) => {
+      state.storage.sql.exec('UPDATE messages SET body = ? WHERE id = ?', TOO_LONG, message.id)
+    })
+
+    anaSocket.send({ type: 'send', body: TOO_LONG, clientId: FIRST_ID })
+
+    expect(await anaSocket.nextFrame()).toMatchObject({
+      type: 'message',
+      message: { id: message.id, body: TOO_LONG },
+    })
+    const [read] = (await readHistory(churchId, 'ben', 'sunday-team')).messages
+    expect(read?.body).toBe(TOO_LONG)
     anaSocket.close()
   })
 })

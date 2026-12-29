@@ -1,12 +1,13 @@
 import { DurableObject } from 'cloudflare:workers'
-import type {
-  ChannelHistory,
-  ChannelSummary,
-  LastMessage,
-  Message,
-  MessageImage,
-  Reaction,
-  ServerFrame,
+import {
+  type ChannelHistory,
+  type ChannelSummary,
+  type LastMessage,
+  MAX_MESSAGE_LENGTH,
+  type Message,
+  type MessageImage,
+  type Reaction,
+  type ServerFrame,
 } from '@phon/api-types'
 import type { ChannelOpener, PostAccess, PostFlags } from './church-directory.ts'
 import { pushMessages, sendPushes } from './expo-push.ts'
@@ -877,7 +878,8 @@ export class Channel extends DurableObject<Env> {
    * Stores and broadcasts one send, once the church directory says its holder may post here, then
    * hands it to the alerts. The directory is asked on every send, so a role change takes effect on
    * the next message, and it keeps only the @mentions the channel's members can receive. A send
-   * that asks to be a team announcement or urgent, and may not be, is refused whole.
+   * that asks to be a team announcement or urgent, and may not be, is refused whole, and so is a
+   * text longer than `MAX_MESSAGE_LENGTH`, before the directory is asked.
    *
    * A send whose client ID its holder already used here is not posted again, so its @mentions are
    * not counted twice: the holder's socket gets the stored message again, or a `removed` frame when
@@ -922,6 +924,12 @@ export class Channel extends DurableObject<Env> {
         )
         return
       }
+    }
+    // Before the post gate, which counts the @mentions of a message it lets through. After the
+    // repeated send, so a longer message stored before the limit is still answered as stored.
+    if (frame.body.length > MAX_MESSAGE_LENGTH) {
+      answer(TOO_LONG)
+      return
     }
     let posted: Awaited<ReturnType<Channel['post']>>
     try {
@@ -1157,6 +1165,9 @@ const POST_REFUSALS: Record<PostRefusal, string> = {
   'not-team-leader': "Only this team's leaders post team announcements here.",
   'not-urgent-sender': 'Only admins and chat admins mark a message urgent.',
 }
+
+/** The error frame a text over the limit gets. An installed app shows it word for word. */
+const TOO_LONG = `The message was not sent. It is longer than ${MAX_MESSAGE_LENGTH.toLocaleString('en-US')} characters.`
 
 /** A well-formed `react` or `unreact` frame. */
 interface ReactionFrame {

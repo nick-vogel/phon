@@ -1,116 +1,192 @@
-# Pre-PR review: phon#156 three server faults (adversarial)
+# Pre-PR review: phon#156 The private check prints no path that holds a term
 
-**Branch:** `phon-156-server-faults` vs `origin/main` (merge-base `e243281e9a461e549af774c10320bf6f7a391df8`, Merge pull request #180 from nick-vogel/phon-10-shared-store)
-**Reviewed at:** HEAD `eba09810d3e3026de848cea99db911884be1be98` (phon#156 pre-PR review 4) + 0 files with uncommitted changes, 18 files total, +953 / −98
-**Reviewed against:** the brief for this ticket (three server faults, six acceptance criteria), the epic phon#156, `.claude/rules/testing.md` and `.claude/rules/public-repository.md`. The findings of reviews 3 and 4 were not used. Only the header of review 4 was read, for the format.
+**Branch:** `phon-156-masked-paths` vs `origin/main` (merge-base `e243281e9a461e549af774c10320bf6f7a391df8`, Merge pull request #180 from nick-vogel/phon-10-shared-store)
+**Reviewed at:** HEAD `d5dfaedc780c5c74c47948cd491babb8c0672664` (phon#156 Private check: a path that holds a term is not printed), with no uncommitted changes and no untracked files. 2 files, +28 / −6
+**Reviewed against:** the task brief `brief-mask.md` (its three criteria are quoted under "The brief" below), epic phon#156, `AGENTS.md` and `.claude/rules/`
 **Date:** 2026-12-28
-**Reviewer:** Claude Opus 5.6 (high), adversarial pass
+**Reviewer:** Claude Opus 5.6 (high), 1 code-review agent + verify pass
+
+This doc is number 5 because the unmerged branch `phon-156-sign-out` already holds numbers 1 to 4 in this folder.
+
+## The brief
+
+1. No finding, in the tree or in a range, prints a path that holds a term, for a finding about the path or about the file's text.
+2. The finding still gives the term's line in the list and, in a range, the commit.
+3. Every term and address found before is still found.
 
 ## What was verified and how
 
-Ten attacks were executed, all against the real Worker, channel object, church directory and storage of the server test runtime. Nine of them lived in a scratch file that is now deleted. The one that broke is preserved under `repro/`.
+"The base" is a scratch checkout of the merge-base. All terms and names in the runs are invented.
 
-| Check                                                              | Method                                                                                  | Result                                                                                    |
-| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| Setup: server suite at HEAD                                        | `pnpm exec vitest run` in `apps/server`                                                 | 46 files, 985 tests pass. The `node --test` half of the package's test script was not run |
-| Setup: private terms and addresses                                 | `pnpm check:private`, with the repro in the tree                                        | exit 0                                                                                    |
-| 1. An admin's own message is deleted while they send it again      | `repro/admin-repeat.test.ts`: real frames, folded by the app's own reducers             | **Broke**, 2 of 2 cases                                                                   |
-| 2. A photo's post waits behind another send when it is given up on | Worker's call failed while the channel was held on the earlier send                     | Held: refused before it is stored, no file, no message                                    |
-| 3. The channel object is reset while the photo's post waits        | `state.abort()` during the held post gate, no stand-in for the Worker's calls           | Held: no file, no message                                                                 |
-| 4. The channel object is reset right after the photo is stored     | `state.abort()` after the post answered, then the real `abandonImage` on the new object | Held: message and file both there                                                         |
-| 5. The message INSERT itself fails                                 | A SQL trigger that aborts the INSERT                                                    | Held: no file, and the next photo posts with 201                                          |
-| 6. The post fails, and then the delete of its file fails too       | R2 stand-in whose `delete` throws                                                       | Held: the caller gets the first failure, one log line                                     |
-| 7. An unpin lands while the pin waits                              | Directory held during the pin                                                           | Held: the last frame shows no pin                                                         |
-| 8. A push is queued behind a deleted one                           | Registry held during the first message's pushes, first message deleted                  | Held: only the second message is pushed, to both devices                                  |
-| 9. Email hashes changed by the move to `keyed-hash.ts`             | Compared with `openssl dgst -sha256 -hmac` for a code and for an address                | Held: equal to both                                                                       |
-| 10. The order of GIF search's answers with an empty key            | Empty query, unknown person, flag off                                                   | Held: 400, 404 and 503                                                                    |
-| The recommended fix for finding 1                                  | Applied in a scratch copy of HEAD outside the repository                                | Repro passes 2 of 2, server suite passes 985 of 985, `tsc -p .` is clean                  |
+| Check                                                              | Method                                                                                                                                                  | Result                                                       |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| The check's own tests                                              | `npx vitest run --config vitest.config.mjs scripts/check-private-terms.test.mjs`                                                                        | 46 pass                                                      |
+| The other script tests                                             | the same command without that file                                                                                                                      | 114 pass in 10 files                                         |
+| Lint                                                               | `biome check` on the two changed files                                                                                                                  | Pass                                                         |
+| Privacy                                                            | `pnpm check:private` on the tree and on `origin/main..HEAD`, with the maintainer's list                                                                 | Exit 0 for both                                              |
+| Criterion 1, ordinary names                                        | `repro/masked-paths.sh`, plus the branch's own tests                                                                                                    | Holds                                                        |
+| Criterion 1, names git quotes in a diff header                     | `repro/masked-paths.sh`                                                                                                                                 | Fails in a range (finding 1)                                 |
+| Criterion 2                                                        | Read, and seen in every run                                                                                                                             | Holds                                                        |
+| Criterion 3                                                        | Both versions on this repository's tree and on `HEAD~15..HEAD`, with a list of three common words, comparing each distinct pair of commit and list line | The pairs are identical. Fewer lines are printed (finding 2) |
+| New and changed tests against the base                             | The branch's test file run in the base checkout                                                                                                         | 3 of 3 fail there, each on an assertion                      |
+| The `core.quotePath` line has a test                               | Removed it in a scratch checkout                                                                                                                        | The new test fails                                           |
+| Speed, since `shown` now runs every term for each line of the tree | Tree mode with 15 invented terms, one run each                                                                                                          | 0.52 s on the base, 0.57 s at HEAD                           |
+| App and server suites, type check                                  | Not run: neither imports this script                                                                                                                    | Left to CI                                                   |
 
-**Overall:** The photo, push and keyed-hash changes held against every attack run. One acceptance criterion breaks at its letter: an admin can lose the marked copy of their own deleted message from an open screen. It needs a narrow timing, nothing stored is lost, and reopening the channel brings it back.
+**Overall:** The branch does what it set out to do for every name git prints plainly, names outside ASCII included. Two LOW findings remain: a file name with a quote, a backslash or a tab can still be printed in a range, and several masked files can share one printed line. Neither lets a term pass the check. One question about hyphenated names is for the maintainer.
+
+## Approach decisions
+
+- A masked path is a fixed text in place of the name, as commit `4a0e6ff` (phon#107 look for IP addresses in the private terms check) did for addresses. Both findings keep that, and change addresses and terms together.
+- The path that `shown` tests is the file's real name, never git's printed form of it.
 
 ## Confirmed Issues
 
-### 1. An admin whose own message is deleted while they send it again loses the marked copy — LOW
+### 1. In a range, a path that git quotes in the diff header can still be printed — LOW
 
-- **Location:** `apps/server/src/channel.ts:921`
-- **Attribution:** pre-existing, exposed. The base already answered a repeated send of a deleted message with `removed`, whoever sent it (`git show e243281e9a461e549af774c10320bf6f7a391df8:apps/server/src/channel.ts`, lines 900 to 905). Commit `03419a4` (phon#156 keep a message deleted during a wait off the screen) moved the read after the wait, so a delete during the wait now reaches that answer too. At the base the same timing was also wrong, in another way: the repro run on the base source leaves the message on the admin's screen with no deleted mark.
-- **Real-world trigger:** an admin's send gets no answer for 15 seconds, so the app shows it as not sent, though the server stores it. The admin taps Send again. While the channel waits on the directory for that repeat, a chat admin removes the message, or the admin deletes it on another device. The window is one directory call, so this is rare. A delete that reaches the admin's screen before the repeat settles the send, so no repeat follows it.
-- **Severity reason:** LOW. The path is real but narrow, the loss is one mark on one open screen, the stored message and the history answer are right, and reopening the channel shows it again. It touches no sign-in, permission, stored data or secret.
+- **Location:** `scripts/check-private-terms.mjs:378-379`, and the comment at line 357
+- **Attribution:** pre-existing, untouched. The repro prints the same names on the base. The branch's `core.quotePath=false` closed the same gap for names outside ASCII only.
+- **Real-world trigger:** a commit adds a file whose name holds a term with a double quote or a backslash in it, or with a tab or a line break between its words, and the file's text holds a term too. None is known: on the review date no term in the maintainer's list held a quote or a backslash, and git quoted no path in this repository's history. LOW for that reason. Upgrade to MEDIUM if a term with a double quote (a nickname, for example) goes on the list.
 
 **Evidence**
 
-```ts
-const sent = this.sentBefore(holder, frame.clientId)
-if (sent === null) return
-send(
-  ws,
-  sent.deleted_at === null
-    ? { type: 'message', message: this.ownCopy(sent) }
-    : { type: 'removed', messageId: sent.id, clientId: frame.clientId },
-)
+```js
+} else if (width === 0 && line.startsWith('+++ '))
+  file = shown(line.replace(/^\+\+\+ (b\/)?/, ''))
 ```
 
-**Failure mode**: the admin's socket gets `message`, then `updated` with the deleted mark, which is the delete's own frame, then `removed` for the same message. The app takes the message out of view. It also records the ID as removed, so the next history read on that opening of the screen leaves it out, though the server's history still holds it, marked. The criterion says "An admin who may still see deleted messages loses nothing."
+**Failure mode:** `core.quotePath=false` stops git from quoting letters outside ASCII. Git still quotes a name with a double quote, a backslash or a control character. `shown` then tests the escaped form, which the term does not match:
 
-**Recommended fix**: ask the directory whether the sender sees deleted messages in the same wait, and send such a sender the marked copy as `updated`.
+```text
+commit f6d2c2a, "b/Joe \"Bee\" Hall.md"  holds the term on line 2
+commit a2a8f4b, "b/Example\tFellowship.md" holds the term on line 2
+commit 1070da3, "b/a\tEXF.md" holds the term on line 2
+```
+
+The same line trusts the `b/` prefix. With `diff.dstPrefix` set to `new` in the user's git config, `EXF.md` is read as `newEXF.md`, and a `word:` term no longer matches it. The finding about the path itself, and the tree mode, read names with `-z` and are masked in all of these cases.
+
+**Recommended fix**
 
 ```diff
-         let reachable: () => Reader[]
-+        let seesDeleted: boolean
-         try {
--          reachable = await this.audience(holder.churchId, holder.channelId)
-+          const [audience, overseers] = await Promise.all([
-+            this.audience(holder.churchId, holder.channelId),
-+            this.env.CHURCH_DIRECTORY.getByName(holder.churchId).overseers(holder.churchId, [
-+              holder.personId,
-+            ]),
-+          ])
-+          reachable = audience
-+          seesDeleted = overseers.length > 0
-         } catch (error) {
++const pathEscapes = { a: '\x07', b: '\b', t: '\t', n: '\n', v: '\v', f: '\f', r: '\r' }
++const headerPath = (header) => {
++  const name = header.replace(/^\+\+\+ /, '').replace(/\t$/, '')
++  const path = name.startsWith('"')
++    ? name
++        .slice(1, -1)
++        .replace(/\\([0-7]{3}|.)/g, (_, code) =>
++          code.length === 3
++            ? String.fromCharCode(Number.parseInt(code, 8))
++            : (pathEscapes[code] ?? code),
++        )
++    : name
++  return path.replace(/^b\//, '')
++}
 ```
 
 ```diff
-           sent.deleted_at === null
-             ? { type: 'message', message: this.ownCopy(sent) }
--            : { type: 'removed', messageId: sent.id, clientId: frame.clientId },
-+            : seesDeleted
-+              ? { type: 'updated', message: this.ownCopy(sent) }
-+              : { type: 'removed', messageId: sent.id, clientId: frame.clientId },
+       '--no-ext-diff',
++      '--dst-prefix=b/',
+       sha,
 ```
+
+```diff
+-      } else if (width === 0 && line.startsWith('+++ '))
+-        file = shown(line.replace(/^\+\+\+ (b\/)?/, ''))
++      } else if (width === 0 && line.startsWith('+++ ')) file = shown(headerPath(line))
+```
+
+This was run in a scratch checkout together with finding 2's fix: the repro exits 0, the 46 tests pass, and lint passes.
 
 **Remediation brief**
 
-- **Design intent:** a deleted message's row is kept. Someone who sees deleted messages gets it as `updated` with its `deleted` mark, and everyone else gets `removed`. `markDeleted` follows that rule through the directory's `overseers`, and the repeated send does not. The row must be read after the last wait, so the content sent is what stands at that moment. The app settles a pending send on an author's own `updated` that carries the client ID (`settleByFrame`, `apps/app/src/pending-sends.ts`), so the app needs no change.
-- **Full surface:** `apps/server/src/channel.ts:902` to `:923` (the repeated send). Its doc comment above `handleSend` at `:888`, `README.md:100`, and `packages/api-types/src/index.ts:161` each say a repeated send of a deleted message gets `removed`, so each needs the exception for a sender who sees deleted messages. The symmetric place is `markDeleted` at `apps/server/src/channel.ts:645`, which is already right.
-- **Must preserve:** a sender who does not see deleted messages still gets `removed` with the client ID, pinned by "sent again after its author deleted it" in `apps/server/test/send-delivery.test.ts` and "does not come back when its author was sending it again" in `apps/server/test/deleted-messages.test.ts`. The repeat is never stored a second time. A socket that lost the channel gets nothing. The row is read after the wait. When either directory call fails, the sender is told "The message was not sent. Try again.", the send stays unanswered in no other way, and a later try gets the right answer. The fix adds one directory call to each repeated send and none to a first send.
-- **Do not touch:** the early returns on a deleted message in `broadcastUpdate` and `handleReaction`, which held (see the dismissals on pins and reactions).
-- **Proof:** from the repo root, `pnpm --filter @phon/server exec vitest run --config ../../docs/reviews/phon-156/repro/vitest.config.ts --root .` fails 2 of 2 now and must pass 2 of 2 after. Move the case into `apps/server/test/deleted-messages.test.ts` as the lasting test.
+- **Design intent:** the range mode reads each commit twice. `diff-tree -z` gives the real names, for findings about a name. `git show` gives the text, and its `+++` header is the only source of the name in a finding about the text. `shown` can mask a name only when it gets the real one. The decoder reads single octal codes only, so it needs `core.quotePath=false` to stay: with it, git writes letters outside ASCII as they are and uses octal for control characters alone.
+- **Full surface:** `scripts/check-private-terms.mjs:378-379` (the header), `:358-370` (the `git show` arguments), and `scripts/check-private-terms.test.mjs`, where a case joins "names no path that holds a term beside a term in the file, in the tree or in a range" at line 303. Use an invented term with a double quote, such as `Joe "Bee" Hall`, in the list and in the file's name, with another term in the file's text, and assert the masked form and the absence of `Bee`. The names at lines 317-332 and 397-408 come from `-z` and need no change.
+- **Must preserve:** `core.quotePath=false`; an added line that starts with `++ ` read as a line, not a header (test at line 285); `/dev/null` for a deleted file. Two outputs change on purpose: a finding about the text no longer prints the tab git puts after a name that holds a space, and a harmless quoted name prints as its real name.
+- **Do not touch:** the pattern flags and `path.search(pattern)` (see Dismissed).
+- **Proof:** `bash docs/reviews/phon-156/repro/masked-paths.sh scripts/check-private-terms.mjs`. The first four cases print `FAIL` now and must print `ok`. The new test must fail before the fix.
+
+### 2. Several masked files can share one printed line, so the output looks like one problem — LOW
+
+- **Location:** `scripts/check-private-terms.mjs:267-272` and `:412`
+- **Attribution:** introduced for terms. On the base two such files print two findings, at HEAD one. The mask for addresses, from `4a0e6ff`, already did this.
+- **Real-world trigger:** two files named after the same church are tracked, or one commit adds both. The maintainer renames one, runs the check again, and it fails again with the same line. The check still exits 1 until every one is gone, so nothing private passes. That is why it is LOW.
+
+**Evidence**
+
+```js
+return terms.some(({ pattern }) => path.search(pattern) >= 0)
+  ? '(a name that holds a term)'
+  : path
+```
+
+```js
+for (const each of new Set(found)) console.error(`check:private: ${each}`)
+```
+
+**Failure mode:** the mask is the same text for every file, and the `Set` drops equal lines. `retired-host-01-a.md` and `retired-host-01-b.md` give one line, in the tree and in a range. Findings about the text collapse too, when two masked files hold the same term on the same line number, or anywhere in the same commit.
+
+**Recommended fix:** number each masked file from the second one on.
+
+```diff
++const masked = new Map()
+ const shown = (path) => {
+-  if (holdsIPv4(path) || holdsIPv6(path)) return '(a name that holds an address)'
+-  return terms.some(({ pattern }) => path.search(pattern) >= 0)
+-    ? '(a name that holds a term)'
+-    : path
++  const holds =
++    holdsIPv4(path) || holdsIPv6(path)
++      ? 'an address'
++      : terms.some(({ pattern }) => path.search(pattern) >= 0)
++        ? 'a term'
++        : null
++  if (holds === null) return path
++  if (!masked.has(path)) masked.set(path, masked.size + 1)
++  const number = masked.get(path)
++  return number === 1 ? `(a name that holds ${holds})` : `(name ${number} that holds ${holds})`
+ }
+```
+
+With both fixes, the comparison run for criterion 3 prints as many lines as the base again.
+
+**Remediation brief**
+
+- **Design intent:** a finding names a place without naming the term. The number separates one hidden file from another within a run and links a file's name finding to its text findings. It says nothing about the name.
+- **Full surface:** `shown` alone, for both kinds of mask. Its callers are lines 330-331, 379, 398-399 and 405-407. Do finding 1 first: until then the `+++` header gives a name with a space a trailing tab, so one file would get two numbers in a range.
+- **Must preserve:** the first masked name keeps its present text, which the tests at lines 294, 303, 314 and 588 assert. The `Set` stays: one file with a term in several hunks of a commit prints once. An address takes precedence over a term in the label, as now.
+- **Do not touch:** the `Set` at line 412.
+- **Proof:** the repro of finding 1. Its two "two files" cases print `FAIL` now and must print `ok`. Add a test that commits two files whose names hold one term and expects two findings, in the tree and in a range.
+
+## Needs Further Investigation
+
+### A. A name that spells a term with hyphens is printed — a decision for the maintainer
+
+With the term `Example Fellowship` and a file `example-fellowship.md` whose text holds the term, both versions print `example-fellowship.md:1 holds the term on line 1`. A reader learns the term. This is outside the brief as the check defines it: words match across white space and wrapped lines, never across a hyphen, so to the check that name holds no term. The same definition lets such a name pass with no finding at all, on the base too. What settles it: whether the list should hold the hyphenated form of each name of more than one word (no code change), or whether the check should match hyphens, underscores and joined words in paths (its own ticket).
 
 ## Reviewed and Dismissed
 
-- held: a photo's post queued behind another send and then given up on. Executed as attack 2: no file and no message.
-- held: a reset of the channel object while the photo's post waits. Executed as attack 3: no file and no message.
-- held: a reset right after the photo is stored. Executed as attack 4: the message keeps its file.
-- held: an INSERT that fails inside the channel. Executed as attack 5: the file is deleted and the channel goes on posting.
-- held: a failed delete of the file after a failed post. Executed as attack 6: the first failure reaches the caller.
-- held: an unpin during a pin's wait. Executed as attack 7: the update carries the message as it stands, with no pin.
-- held: a live message queued behind a deleted one's pushes. Executed as attack 8: its pushes leave.
-- held: changed email hashes. Executed as attack 9: a code and an address hash as `openssl` hashes them.
-- held: a changed order of GIF search's refusals with no key. Executed as attack 10: 400, 404 and 503 as documented.
-- cleared: a KLIPY hash equal to a stored email hash. `apps/server/src/session.ts:14` allows no space in a church ID and `apps/server/src/email-sign-in.ts` accepts only six digits as a code, so no email text can start with `klipy customer:`.
-- cleared: two people given one KLIPY ID. `apps/server/src/session.ts:14` allows no colon in a church ID, so the church and person parts cannot shift into each other.
-- cleared: a message deleted between its INSERT and its first broadcast. `apps/server/src/channel.ts:1022` onward awaits nothing until the broadcast is done.
-- cleared: a report push that carries a deleted message's text. `apps/server/src/expo-push.ts`, `reportPushMessages`, sends the channel's name and IDs only.
-- cleared: a reaction lost from an admin's marked copy. `apps/server/src/channel.ts`, `markDeleted`, reads the reactions in the same step as the delete, after any reaction already stored.
-- cleared: a socket left open after its holder lost the channel, since an update that is dropped no longer walks the sockets. `markDeleted` asks the directory again and closes them. When that call fails too, the next frame does.
-- cleared: an empty push list, whose early return was removed from `alert`. `apps/server/src/expo-push.ts:209` returns before the registry is asked.
-- cleared: an image ID given up on that blocks a later photo. `apps/server/src/worker.ts:566` makes a new random ID for every post.
-- not run: a caption over SQLite's size limit. A 3 MB caption was stored with 201 in the test runtime, so the attack never reached the limit. Attack 5 covers the same path with a failing INSERT.
-- not run: a real R2 or network failure on the deployed Worker. This pass has no deployed environment.
+- `path.search(pattern)` with a global pattern disturbs `scan`: no. `search` starts at 0 and restores `lastIndex`.
+- `shown` slows the tree mode: not in a way that matters. The two single runs were 0.05 s apart.
+- `/dev/null` in a deleted file's header: a deletion has no added line, so it prints nothing. The test at line 331 covers the name.
+- A path that holds an address and a term shows only the address label: intended precedence. The finding still gives the term's line in the list.
+- The findings print the list's own path, and a refused range prints the range: neither is a repository path, both are as on the base, and the person who runs the check chose both.
+- A name whose accents are stored as separate characters does not match a term stored with joined ones: a limit of what the check finds, the same on the base, and not a masking fault.
+
+## Minor / nits
+
+- `scripts/check-private-terms.mjs:357`: "so a term in it is seen" holds for letters outside ASCII only. Finding 1's fix makes it true for every name.
+
+## Test quality
+
+Tests added: 1, and 2 changed. Green against the base: 0. Tautology shapes found: 0. The absence checks in them stand beside a check that the masked form is present, so none is a removal test. Missing: a name git quotes (finding 1) and two masked files (finding 2).
+
+## Before opening the PR
+
+- **CI readiness:** script tests, lint and the private check pass. The app and server suites and the type check were not run here.
+- **Commit hygiene:** the branch's one commit has the noreply author address. Commit this doc and its repro with it.
+- **Likely reviewer asks:** why two files print one line.
 
 ## Verdict
 
-One proven break, LOW: finding 1, a follow-up and not a merge blocker. No CRITICAL, HIGH or MEDIUM break. Nothing found here blocks the pull request.
-
-The test in `repro/` is not committed. It fails until finding 1, which is finding 2 of review 3, is fixed.
+**Ready with follow-ups.** No CRITICAL, HIGH or MEDIUM finding. Nothing blocks the pull request. Findings 1 and 2 are LOW and touch the function this branch changes, so fixing them here costs less than a ticket. Criterion 2 holds. Criterion 3 holds for what is found, with fewer lines printed. Criterion 1 holds except for names git quotes and an unusual diff prefix, in a range.
