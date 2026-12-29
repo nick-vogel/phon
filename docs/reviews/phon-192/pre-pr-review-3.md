@@ -560,3 +560,18 @@ Not ready to merge as-is: 6 proven breaks — 0 CRITICAL, 0 HIGH, 3 MEDIUM, 3 LO
 
 - **Merge blockers (MEDIUM):** Findings 1, 2, and 3 must be fixed before merging.
 - **Follow-ups (LOW):** Findings 4, 5, and 6 can be fixed in the same remediation pass or tracked as follow-ups.
+
+## Remediation: 2026-12-29
+
+| Finding       | Commit                                                                                                             | Proof                                                                                   | Comments added | Verify verdict               |
+| ------------- | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- | -------------- | ---------------------------- |
+| 1 (MEDIUM)    | `d005e54` phon#192 pre-PR review 3 finding 1: threads wrote to one name, and a damaged file failed every later run | red to green: `node docs/reviews/phon-192/repro/worker-threads-write.cjs`, and 3 tests  | 1              | fixed                        |
+| 2 (MEDIUM)    | `74fcf2e` phon#192 pre-PR review 3 finding 2: a cache folder that cannot be written to failed the whole suite      | red to green: `node docs/reviews/phon-192/repro/readonly-store.cjs`, and 10 tests       | 5              | fixed                        |
+| 3 (MEDIUM)    | `1801ccf` phon#192 pre-PR review 3 finding 3: Babel options that lead to local code did not stop the sharing       | red to green: `node docs/reviews/phon-192/repro/babel-extends-plugins.cjs`, and 5 tests | 1              | fixed                        |
+| 4, 5, 6 (LOW) | not fixed                                                                                                          |                                                                                         |                | deferred, for the end report |
+
+## Approach decisions
+
+- The store takes only the Babel options that the Expo preset has today, with presets from installed packages only, and shares nothing for any other option (finding 3). A list of the options that can lead to local code would miss the next one. So a bare name such as `presets: ['other']`, which nothing here uses, no longer shares either.
+- An error counts as "this folder cannot be used" only for `EACCES`, `EPERM`, `EROFS` and `ENOSPC` (finding 2). Under `verify` the same error fails the run, since nothing would be compared.
+- `verify` still fails on a damaged entry, and an ordinary run compiles the file again and mends it (finding 1).
