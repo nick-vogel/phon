@@ -195,6 +195,30 @@ describe('a chat admin creating a channel', () => {
     expect((await create(churchId, 'ben', { name: 'Exodo', kind: 'open' })).status).toBe(201)
   })
 
+  it('may take the name of a channel they cannot open, and learns nothing of it', async () => {
+    const { churchId } = await seedChurch({
+      people: PEOPLE,
+      channels: [
+        {
+          channelId: 'staff',
+          name: 'Staff',
+          kind: 'private',
+          members: ['ana', 'cy', 'dee'],
+        },
+      ],
+    })
+
+    // Ana is an admin, who reads every channel, so for her the name is taken.
+    expect((await create(churchId, 'ana', { name: 'staff', kind: 'open' })).status).toBe(409)
+
+    expect((await create(churchId, 'ben', { name: 'staff', kind: 'open' })).status).toBe(201)
+    expect((await create(churchId, 'ben', { name: 'staff', kind: 'open' })).status).toBe(409)
+    expect((await listChannels(churchId, 'cy')).channels.map((c) => c.kind).sort()).toEqual([
+      'open',
+      'private',
+    ])
+  })
+
   it('never takes a channel ID from the request', async () => {
     const { churchId } = await seedChurch({ people: PEOPLE, channels: [general] })
 
