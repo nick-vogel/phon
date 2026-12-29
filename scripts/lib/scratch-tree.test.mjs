@@ -153,6 +153,16 @@ describe('a scratch tree', { timeout: 30_000 }, () => {
     expect(readdirSync(trees)).toEqual([])
   })
 
+  it('refuses a package that leads out of the checkout behind a folder of packages that is a link', () => {
+    put('.git/elsewhere/package.json', '{}\n')
+    renameSync(join(root, 'packages'), join(root, 'libs'))
+    symlinkSync('libs', join(root, 'packages'))
+    expect(text(scratch(), 'packages/types/index.js')).toBe('types\n')
+
+    symlinkSync(join(root, '.git/elsewhere'), join(root, 'libs/out'))
+    expect(() => scratch()).toThrow(ScratchTreeError)
+  })
+
   it('takes a package folder that leads to another one in the checkout, or nowhere, and a file that leads out', () => {
     put('packages/types/node_modules/.bin/tool', 'run tool\n')
     symlinkSync('types', join(root, 'packages/alias'))

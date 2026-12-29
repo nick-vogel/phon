@@ -33,6 +33,9 @@ function git(cwd, ...args) {
 /** Whether `path` is a folder itself. A link to one leads out of the tree. */
 const isFolder = (path) => lstatSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false
 
+/** Whether `path` is a folder, or a link to one. */
+const leadsToFolder = (path) => existsSync(path) && statSync(path).isDirectory()
+
 const paths = (list) => list.split('\0').filter(Boolean)
 
 /**
@@ -67,14 +70,14 @@ function carryUncommitted(root, tree) {
 function workspaceFolders(tree) {
   const found = []
   for (const group of ['apps', 'packages']) {
-    const names = isFolder(join(tree, group)) ? readdirSync(join(tree, group)) : []
+    const names = leadsToFolder(join(tree, group)) ? readdirSync(join(tree, group)) : []
     for (const path of [group, ...names.map((name) => join(group, name))]) {
       const full = join(tree, path)
-      if (path !== group && isFolder(full)) found.push(path)
-      if (!existsSync(full) || !statSync(full).isDirectory()) continue
+      if (path !== group && isFolder(join(tree, group)) && isFolder(full)) found.push(path)
+      if (!leadsToFolder(full)) continue
       if (relative(tree, realpathSync(full)).split(sep)[0] === '..') {
         throw new ScratchTreeError(
-          `${path} is a link that leads out of the checkout, and pnpm would install packages there. A scratch tree cannot hold it.`,
+          `${path} is a link that leads out of the scratch tree, and pnpm would install packages there.`,
         )
       }
     }
