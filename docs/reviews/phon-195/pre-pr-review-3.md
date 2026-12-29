@@ -79,3 +79,9 @@ Add a [transfer timeout](https://curl.se/docs/manpage.html#-m) to the existing e
 ## Verdict
 
 One MEDIUM merge blocker, finding 1. Zero CRITICAL, HIGH or LOW breaks.
+
+## Remediation: 2026-12-29
+
+| Finding    | Commit                                                                                                  | Proof                                                            | Comments added | Verify verdict |
+| ---------- | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | -------------- | -------------- |
+| 1 (MEDIUM) | `a79fbeb` phon#195 pre-PR review 3 finding 1: a server that never answers held the example loop forever | red to green: `node docs/reviews/phon-195/repro/health-wait.mjs` | 0              | fixed          |
