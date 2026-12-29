@@ -144,6 +144,31 @@ function deserialize(text) {
   }
 }
 
+/** `base` with the cache keys it has under the preset alone. Jest puts its whole configuration in them. */
+function withPresetKeys(base) {
+  let from
+  let preset
+  const asPreset = (transformOptions) => {
+    if (transformOptions.configString !== from) {
+      from = transformOptions.configString
+      const config = JSON.parse(from)
+      config.transform = config.transform.map((entry) => {
+        const [files, transformer, own] = entry
+        return transformer === __filename ? [files, own.babelJest, own.options] : entry
+      })
+      preset = JSON.stringify(config)
+    }
+    return { ...transformOptions, configString: preset }
+  }
+  return {
+    ...base,
+    getCacheKey: (source, filename, transformOptions) =>
+      base.getCacheKey(source, filename, asPreset(transformOptions)),
+    getCacheKeyAsync: (source, filename, transformOptions) =>
+      base.getCacheKeyAsync(source, filename, asPreset(transformOptions)),
+  }
+}
+
 /** `base` (what `babel-jest` makes), with the store in front of its `process`. */
 function shareTransforms(base, options, { root = STORE, mode = process.env.PHON_JEST_STORE } = {}) {
   if (mode === 'off') return base
@@ -200,5 +225,5 @@ function shareTransforms(base, options, { root = STORE, mode = process.env.PHON_
 module.exports = {
   shareTransforms,
   createTransformer: ({ babelJest, options }) =>
-    shareTransforms(require(babelJest).default.createTransformer(options), options),
+    shareTransforms(withPresetKeys(require(babelJest).default.createTransformer(options)), options),
 }

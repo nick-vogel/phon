@@ -13,7 +13,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, it, type TestContext } from 'node:test'
 
-const { shareTransforms } = createRequire(import.meta.url)('./router/shared-transforms.js')
+const require = createRequire(import.meta.url)
+const { shareTransforms, createTransformer } = require('./router/shared-transforms.js')
 
 const PACKAGE = 'node_modules/.pnpm/list@1.0.0/node_modules/list/index.js'
 const SOURCE = 'export const list = 1'
@@ -163,7 +164,7 @@ describe('the store of compiled packages the checkouts share', () => {
     put(plugin, 'module.exports = {}')
     const tomorrow = new Date(Date.now() + 86_400_000)
     utimesSync(plugin, tomorrow, tomorrow)
-    createRequire(import.meta.url)(plugin)
+    require(plugin)
 
     run(one)
     assert.equal(run(one).compiled, true)
@@ -192,4 +193,32 @@ describe('the store of compiled packages the checkouts share', () => {
     assert.equal(left.includes('old'), false)
     assert.equal(left.includes('recent'), true)
   })
+
+  // Jest names its own cached files by a hash of this text, which holds each transform and its options.
+  for (const mode of ['share', 'off', 'verify']) {
+    it(`leaves Jest's own cache keys as the preset has them, under \`${mode}\``, async (t) => {
+      setEnv(t, 'PHON_JEST_STORE', mode)
+      const babelJest = join(folder, 'babel-jest.js')
+      put(
+        babelJest,
+        `const key = (source, file, { configString }) => configString
+        const make = () => ({ getCacheKey: key, getCacheKeyAsync: async (...all) => key(...all) })
+        exports.default = { createTransformer: make }`,
+      )
+      const config = (js: unknown[]) =>
+        JSON.stringify({ rootDir: folder, transform: [['png$', 'assets.js', {}], js] })
+      const options = { caller: { name: 'metro' } }
+      const preset = config(['js$', babelJest, options])
+      const configString = config([
+        'js$',
+        require.resolve('./router/shared-transforms.js'),
+        { babelJest, options },
+      ])
+
+      const transformer = createTransformer({ babelJest, options })
+      const jest = { configString, config: { rootDir: folder, cwd: folder, cache: true } }
+      assert.equal(transformer.getCacheKey(SOURCE, 'app.ts', jest), preset)
+      assert.equal(await transformer.getCacheKeyAsync(SOURCE, 'app.ts', jest), preset)
+    })
+  }
 })
