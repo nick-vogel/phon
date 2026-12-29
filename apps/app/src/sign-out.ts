@@ -1,5 +1,5 @@
-import { signOut } from './api/client'
-import { bearerToken, useSession } from './api/session'
+import { finishSignOuts as finishOnServer, signOut } from './api/client'
+import { bearerToken, loadSession, useSession } from './api/session'
 import { registeredPushToken } from './push'
 import { store, useStore } from './store'
 
@@ -21,6 +21,22 @@ export async function signOutOnThisPhone(): Promise<void> {
   } finally {
     if (signingOut.get() === token) signingOut.set(null)
   }
+}
+
+let finishing: Promise<void> | null = null
+
+/**
+ * Finishes the sign-outs that an earlier try on this phone left, once at a time. What fails stays
+ * for the next call: the layout makes one at a start and one whenever the app comes to the front.
+ */
+export function finishSignOuts(): Promise<void> {
+  finishing ??= loadSession()
+    .then(() => finishOnServer(registeredPushToken))
+    .catch(() => {})
+    .finally(() => {
+      finishing = null
+    })
+  return finishing
 }
 
 /** Whether the current session is being signed out, for the row that starts it. */
