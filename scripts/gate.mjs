@@ -20,13 +20,16 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   })
 }
 
+let endTurn
 try {
   const print = (line) => console.log(line)
-  const done = await takeTurn(TURN_PORT, { print })
+  endTurn = await takeTurn(TURN_PORT, { print })
   const failed = await runChecks(CHECKS, { print, running })
-  await done()
   process.exitCode = failed.length === 0 ? 0 : 1
 } catch (error) {
   console.error(`gate: ${messageOf(error)}`)
   process.exitCode = 1
+  stopAll(running)
+} finally {
+  await endTurn?.()
 }

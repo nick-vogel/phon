@@ -53,28 +53,37 @@ export function stopAll(running) {
 /** Runs one command with its output in `file`. Answers whether it exited with 0. */
 async function run([command, ...args], file, running) {
   const log = createWriteStream(file)
-  // A group of its own, so that stopping the gate stops what `pnpm` started too.
-  const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], detached: true })
-  running.add(child)
-  child.stdout.pipe(log, { end: false })
-  child.stderr.pipe(log, { end: false })
-  const passed = await new Promise((resolve) => {
-    child.once('error', (error) => {
+  const written = finished(log)
+  const ended = new Promise((resolve) => {
+    const cannotStart = (error) => {
       log.write(`could not run ${command}: ${error.message}\n`)
       resolve(false)
-    })
-    // A check that a signal ended has no exit code, and did not pass.
-    child.once('close', (code) => resolve(code === 0))
+    }
+    try {
+      // A group of its own, so that stopping the gate stops what `pnpm` started too.
+      const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], detached: true })
+      running.add(child)
+      child.stdout.pipe(log, { end: false })
+      child.stderr.pipe(log, { end: false })
+      child.once('error', cannotStart)
+      child.once('close', () => running.delete(child))
+      // A check that a signal ended has no exit code, and did not pass.
+      child.once('close', (code) => resolve(code === 0))
+    } catch (error) {
+      cannotStart(error)
+    }
   })
-  running.delete(child)
+  // Without its output a check has no result, so the whole gate fails, and the caller stops the rest.
+  const passed = await Promise.race([ended, written])
   log.end()
-  await finished(log)
+  await written
   return passed
 }
 
 /**
  * Runs every check at the same time, and prints a line for each as it ends and the output of those
- * that failed. `checks` maps a name to its command. Answers the names of the checks that failed.
+ * that failed. `checks` maps a name to its command. Answers the names of the checks that failed. When
+ * it throws, `running` holds the checks that still run.
  */
 export async function runChecks(checks, { print, running = new Set() }) {
   const start = performance.now()

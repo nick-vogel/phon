@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -94,16 +94,30 @@ describe('the checks of the gate', () => {
         exits: node('console.log("on stdout"); console.error("on stderr"); process.exitCode = 3'),
         killed: node('process.kill(process.pid, "SIGKILL")'),
         missing: ['no-such-command-here'],
+        // Node throws this one at once, where it reports a missing command as an event.
+        unreachable: [join(REPO_ROOT, 'package.json', 'command')],
       },
       { print },
     )
-    expect(failed).toEqual(['exits', 'killed', 'missing'])
+    expect(failed).toEqual(['exits', 'killed', 'missing', 'unreachable'])
     const output = printed.join('\n')
     expect(output).toContain('on stdout')
     expect(output).toContain('on stderr')
     expect(output).toContain('could not run no-such-command-here')
     expect(output).not.toContain('quiet')
-    expect(printed.at(-1)).toMatch(/FAILED exits, killed, missing \(1 of 4 passed/)
+    expect(output).toMatch(/could not run .+package\.json\/command: .*ENOTDIR/)
+    expect(printed.at(-1)).toMatch(/FAILED exits, killed, missing, unreachable \(1 of 5 passed/)
+  })
+
+  it('stop when an output cannot be kept, and the gate fails', async () => {
+    const running = new Set()
+    const slow = node('setInterval(() => {}, 1000)')
+    // The name is too long for a file.
+    const checks = { slow, ['a'.repeat(300)]: slow }
+    await expect(runChecks(checks, { print, running })).rejects.toThrow(/ENAMETOOLONG/)
+    expect(running.size).toBeGreaterThan(0)
+    stopAll(running)
+    await until(() => expect(running.size).toBe(0))
   })
 
   it('show the end of a long output, and name the file that holds all of it', async () => {
@@ -130,6 +144,30 @@ describe('the checks of the gate', () => {
     expect(await done).toEqual(['parent'])
     const grandchild = Number(readFileSync(pidFile, 'utf8'))
     await until(() => expect(() => process.kill(grandchild, 0)).toThrow())
+  })
+})
+
+describe('the command', () => {
+  it('ends, and frees its turn, when the checks cannot start', async () => {
+    // A copy, on any free port: this suite also runs inside a gate, which holds the real one.
+    cpSync(join(REPO_ROOT, 'scripts/lib'), join(dir, 'scripts/lib'), { recursive: true })
+    const gate = readFileSync(join(REPO_ROOT, 'scripts/gate.mjs'), 'utf8')
+    const onAnyPort = gate.replace(/(?<=const TURN_PORT = )\d+/, '0')
+    expect(onAnyPort).not.toBe(gate)
+    writeFileSync(join(dir, 'scripts/gate.mjs'), onAnyPort)
+
+    const child = spawn('node', [join(dir, 'scripts/gate.mjs')], {
+      env: { ...process.env, TMPDIR: join(dir, 'missing') },
+      timeout: 20_000,
+      killSignal: 'SIGKILL',
+    })
+    let output = ''
+    child.stderr.on('data', (text) => {
+      output += text
+    })
+    const code = await new Promise((resolve) => child.once('close', resolve))
+    expect(output).toMatch(/^gate: .*ENOENT/)
+    expect(code).toBe(1)
   })
 })
 
