@@ -309,6 +309,57 @@ describe('the store of compiled packages the checkouts share', () => {
     )
   })
 
+  /** What the system answers in a sandbox, or on a disk that is full or read-only. */
+  const refuse = (code: string) => () => {
+    throw Object.assign(new Error(`${code}: refused`), { code })
+  }
+
+  for (const code of ['EACCES', 'EPERM', 'EROFS', 'ENOSPC']) {
+    it(`compiles without a store when making one answers ${code}, and fails under \`verify\``, (t) => {
+      const one = checkout('one')
+      t.mock.method(fs, 'mkdirSync', refuse(code))
+      assert.equal(run(one).compiled, true)
+      assert.throws(() => run(one, { mode: 'verify' }), { code })
+    })
+
+    it(`reads a store it cannot write to (${code}), and compiles what that lacks`, (t) => {
+      const one = checkout('one')
+      run(one)
+      const { entries } = kept()
+      for (const name of ['mkdirSync', 'writeFileSync', 'renameSync', 'utimesSync'] as const) {
+        t.mock.method(fs, name, refuse(code))
+      }
+      assert.equal(run(one).compiled, false)
+      run(one, { mode: 'verify' })
+      assert.equal(run(one, { source: 'other' }).compiled, true)
+      assert.deepEqual(kept().entries, entries)
+    })
+  }
+
+  it('compiles without a store it may not read', (t) => {
+    const one = checkout('one')
+    run(one)
+    t.mock.method(fs, 'accessSync', refuse('EPERM'))
+    assert.equal(run(one).compiled, true)
+    assert.throws(() => run(one, { mode: 'verify' }), { code: 'EPERM' })
+  })
+
+  it('writes no entry whose list of compiler files it could not write', (t) => {
+    const { writeFileSync: original } = fs
+    t.mock.method(fs, 'writeFileSync', (file: string, text: string) => {
+      if (file.includes('compilers')) refuse('ENOSPC')()
+      original(file, text)
+    })
+    run(checkout('one'))
+    assert.deepEqual(kept(), { entries: [], lists: [] })
+  })
+
+  it('still fails on any other error of the disk', (t) => {
+    const one = checkout('one')
+    t.mock.method(fs, 'renameSync', refuse('EIO'))
+    assert.throws(() => run(one), { code: 'EIO' })
+  })
+
   it('fails under `verify` when the store holds other code than Babel makes now', () => {
     const one = checkout('one')
     run(one)

@@ -24,6 +24,9 @@ const STORE = path.join(
 const PACKAGES = '/node_modules/.pnpm/'
 const KEPT_DAYS = 30
 
+/** The errors of a folder that cannot be used, as in a sandbox. The tests then run without it. */
+const REFUSED = new Set(['EACCES', 'EPERM', 'EROFS', 'ENOSPC'])
+
 /** The environment names that Babel, the Expo preset and the worklets plugin read. */
 const ENV_NAMES = /^(EXPO_|BABEL_|BROWSERSLIST|WORKLETS_|REANIMATED_|NODE_ENV$)/
 
@@ -138,13 +141,13 @@ function makeCompiler(packagesRoot, folder) {
       look()
       return edited
     },
-    /** The name of the list of loaded files, which is in the store from then on. */
+    /** The name of the list of loaded files, which is in the store from then on, or `null`. */
     id() {
       look()
       if (id === null) {
         const text = JSON.stringify(loaded.sort().map((name) => [name, hashOf(name)]))
-        id = sha(text)
-        if (read(listOf(id)) !== text) write(listOf(id), text)
+        const name = sha(text)
+        if (read(listOf(name)) === text || write(listOf(name), text)) id = name
       }
       return id
     },
@@ -156,6 +159,17 @@ function makeCompiler(packagesRoot, folder) {
       }
       return same.get(name)
     },
+  }
+}
+
+/** Whether `action` was allowed. Any other error is thrown. */
+function allowed(action) {
+  try {
+    action()
+    return true
+  } catch (error) {
+    if (REFUSED.has(error.code)) return false
+    throw error
   }
 }
 
@@ -171,8 +185,9 @@ function openStore(root, name) {
       if (days > KEPT_DAYS) fs.rmSync(old, { recursive: true, force: true })
     }
   }
-  fs.utimesSync(folder, now, now)
-  return folder
+  fs.accessSync(folder, fs.constants.R_OK | fs.constants.X_OK)
+  // One that can only be read is still of use.
+  allowed(() => fs.utimesSync(folder, now, now))
 }
 
 function read(file) {
@@ -193,17 +208,22 @@ function parse(text) {
   }
 }
 
-/** Other workers and checkouts read while this writes, so a file appears whole or not at all. */
+/**
+ * Other workers and checkouts read while this writes, so a file appears whole or not at all. Answers
+ * whether it could.
+ */
 function write(file, text) {
   const partial = `${file}.${randomUUID()}`
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  try {
-    fs.writeFileSync(partial, text)
-    fs.renameSync(partial, file)
-  } catch (error) {
-    fs.rmSync(partial, { force: true })
-    throw error
-  }
+  return allowed(() => {
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    try {
+      fs.writeFileSync(partial, text)
+      fs.renameSync(partial, file)
+    } catch (error) {
+      fs.rmSync(partial, { force: true })
+      throw error
+    }
+  })
 }
 
 /** `result` as text, without the copy of its source map that Babel puts at the end of the code. */
@@ -261,7 +281,12 @@ function shareTransforms(base, options, { root = STORE, mode = process.env.PHON_
   function makeStore(packagesRoot, appRoot) {
     if (configuresBabel(packagesRoot, appRoot, options)) return null
     const paths = portable(packagesRoot, appRoot)
-    const folder = openStore(root, toolchain(packagesRoot, appRoot, options, paths.pack))
+    const name = toolchain(packagesRoot, appRoot, options, paths.pack)
+    const open = () => openStore(root, name)
+    // Under `verify`, a store that cannot be used is a failure: nothing would be compared.
+    if (mode === 'verify') open()
+    else if (!allowed(open)) return null
+    const folder = path.join(root, name)
     return { ...paths, folder, compiler: makeCompiler(packagesRoot, folder) }
   }
 
@@ -300,7 +325,10 @@ function shareTransforms(base, options, { root = STORE, mode = process.env.PHON_
     if (stored !== null && stored !== text) {
       throw new Error(`The shared Jest store holds other code for ${source[1]}: ${file}`)
     }
-    if (stored === null && !store.compiler.edited()) write(file, `${store.compiler.id()}\n${text}`)
+    if (stored === null && !store.compiler.edited()) {
+      const compiler = store.compiler.id()
+      if (compiler !== null) write(file, `${compiler}\n${text}`)
+    }
     return result
   }
 
