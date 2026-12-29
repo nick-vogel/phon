@@ -29,28 +29,32 @@ const NO_CHECKS = ['open-pr', 'check']
 
 /** Each command line a workflow runs, from a step with or without a name, on one line or in a block. */
 function commandsIn(workflow) {
-  const jobs = workflow.slice(workflow.search(/^jobs:$/m)).split(/^ {2}(?=[\w-]+:$)/m)
+  // Any key at this depth is a job, whatever its line holds.
+  const jobs = workflow.slice(workflow.search(/^jobs:/m)).split(/^ {2}(?=[^\s#])/m)
   const lines = jobs
     .slice(1)
-    .filter((job) => !NO_CHECKS.includes(job.slice(0, job.indexOf(':'))))
+    .filter((job) => !NO_CHECKS.some((name) => job.startsWith(`${name}:`)))
     .flatMap((job) => job.split('\n'))
     .filter((line) => !/^\s*(#|$)/.test(line))
   return lines.flatMap((line, i) => {
     const [, before, inline] = line.match(/^(.*\brun['"]?\s*:)\s*(.*)$/) ?? []
     if (before === undefined) return []
-    if (!/^[|>]/.test(inline)) return [inline]
     const depth = before.search(/['"]?run/)
     const after = lines.slice(i + 1)
     const end = after.findIndex((next) => next.search(/\S/) <= depth)
-    return after.slice(0, end === -1 ? undefined : end).map((command) => command.trim())
+    const more = after.slice(0, end === -1 ? undefined : end).map((command) => command.trim())
+    return /^[|>]/.test(inline) ? more : [[inline, ...more].join(' ')]
   })
 }
+
+/** An install and nothing else: options, each with at most one quoted value. */
+const INSTALL = /^pnpm install(?: --[\w-]+(?: '[^']*')?)*$/
 
 /** What `ci.yml` runs and the gate does not, installs aside. */
 function missingFromGate(workflow) {
   const inGate = Object.values(CHECKS).map((command) => command.join(' '))
   return commandsIn(workflow).filter(
-    (command) => !command.startsWith('pnpm install ') && !inGate.includes(command),
+    (command) => !INSTALL.test(command) && !inGate.includes(command),
   )
 }
 
@@ -69,6 +73,8 @@ describe('the checks of the gate', () => {
     ['in a block', '      - run: |\n          pnpm lint\n          node new.mjs'],
     ['in a named block', '      - name: New\n        run: >-\n          node new.mjs'],
     ['as a flow mapping', '      - { run: node new.mjs }'],
+    ['after an install', '      - run: pnpm install --frozen-lockfile && node new.mjs'],
+    ['on the next line', '      - run: pnpm install --frozen-lockfile\n          && node new.mjs'],
   ])('miss a new check in CI %s', (_, step) => {
     const lint = '      - run: pnpm lint\n'
     expect(ci).toContain(lint)
@@ -76,6 +82,14 @@ describe('the checks of the gate', () => {
       expect.stringContaining('node new.mjs'),
     ])
   })
+
+  it.each(['audit:', 'audit: # a comment', 'audit: ', '"audit":'])(
+    'miss a check in a new CI job, written %j',
+    (job) => {
+      const last = `${ci}\n  ${job}\n    steps:\n      - run: node new.mjs\n`
+      expect(missingFromGate(last)).toEqual(['node new.mjs'])
+    },
+  )
 
   it('run at the same time', async () => {
     // Each one ends only once the other has started.
