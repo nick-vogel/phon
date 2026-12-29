@@ -14,7 +14,7 @@ import {
   symlinkSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative, sep } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { envWithoutGitDiscovery } from './repo-root.mjs'
 
 /** A problem the caller can solve, told in one line. */
@@ -84,10 +84,11 @@ function linkPackages(root, from, to) {
     else if (name.startsWith('@')) linkPackages(root, source, target)
     else if (!existsSync(source)) symlinkSync(readlinkSync(source), target)
     else {
-      const real = realpathSync(source)
-      const inRoot = relative(realpathSync(root), real).split(sep)
+      const link = lstatSync(source).isSymbolicLink() ? readlinkSync(source) : source
+      // By its text, since `from` can itself be a link to the folder of another checkout.
+      const inRoot = relative(root, resolve(from, link)).split(sep)
       const ofWorkspace = inRoot[0] !== '..' && !inRoot.includes('node_modules')
-      symlinkSync(ofWorkspace ? readlinkSync(source) : real, target)
+      symlinkSync(ofWorkspace ? link : realpathSync(source), target)
     }
   }
 }

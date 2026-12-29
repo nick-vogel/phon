@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { gitIn, initScratchRepo } from './scratch-repo.mjs'
 import { makeScratchTree } from './scratch-tree.mjs'
 
@@ -215,6 +215,23 @@ describe('a scratch tree', { timeout: 30_000 }, () => {
     expect(lstatSync(join(tree, 'node_modules')).isDirectory()).toBe(true)
     expect(text(tree, 'node_modules/@scope/tool/index.js')).toBe('tool\n')
     expect(everythingIn(join(root, '.git/installed'))).toEqual(before)
+  })
+
+  it("reaches its own copy of the workspace's where an app has a link to the packages of another", () => {
+    const other = `${root}-other`
+    onTestFinished(() => rmSync(other, { recursive: true, force: true }))
+    mkdirSync(join(other, 'apps/server'), { recursive: true })
+    mkdirSync(join(other, 'packages/types'), { recursive: true })
+    writeFileSync(join(other, 'packages/types/index.js'), 'types of the other\n')
+    renameSync(join(root, 'node_modules'), join(other, 'node_modules'))
+    renameSync(join(root, 'apps/server/node_modules'), join(other, 'apps/server/node_modules'))
+    symlinkSync(join(other, 'node_modules'), join(root, 'node_modules'))
+    symlinkSync(join(other, 'apps/server/node_modules'), join(root, 'apps/server/node_modules'))
+
+    const tree = scratch()
+    expect(text(tree, 'apps/server/node_modules/@scope/tool/index.js')).toBe('tool\n')
+    writeFileSync(join(tree, 'packages/types/index.js'), 'changed types\n')
+    expect(text(tree, 'apps/server/node_modules/types/index.js')).toBe('changed types\n')
   })
 
   it('can be made from another scratch tree', () => {
