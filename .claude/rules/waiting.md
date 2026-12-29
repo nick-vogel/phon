@@ -9,8 +9,9 @@ too short when the machine is busy, and a loop in a tool call holds the whole th
 - **Your own long command:** start it in the background, and do other work or end the turn. Its end wakes you. Never
   read its output file in a loop. When nothing else is left to do, run it in the foreground with a time limit.
 - **A server or an app that starts:** ask it every 0.2 s until it answers, with a limit, as in
-  `for i in {1..150}; do curl -sf localhost:8787/health && break; sleep 0.2; done`. Then check that it did answer:
-  the loop also ends when the limit passes.
+  `for i in {1..150}; do curl -sf --max-time 1 localhost:8787/health && break; sleep 0.2; done`. Then check that it
+  did answer: the loop also ends when the limit passes. Without `--max-time`, a server that accepts a request and never
+  answers holds the loop forever.
 - **A simulator or emulator screen:** add `--settle` to the `agent-device` press, fill, scroll or back. It returns once
   the screen is quiet, with what changed. For something that comes later, such as a network answer, use
   `agent-device wait text "Expected text"`, or `wait absent <selector>` for something that goes away.
