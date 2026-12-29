@@ -11,7 +11,7 @@ import {
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterEach, beforeEach, describe, it } from 'node:test'
+import { afterEach, beforeEach, describe, it, type TestContext } from 'node:test'
 
 const { shareTransforms } = createRequire(import.meta.url)('./router/shared-transforms.js')
 
@@ -42,6 +42,16 @@ function checkout(name: string, lock = 'list@1.0.0') {
   return root
 }
 
+function setEnv(t: TestContext, name: string, value: string | undefined) {
+  const before = process.env[name]
+  const set = (to: string | undefined) => {
+    if (to === undefined) delete process.env[name]
+    else process.env[name] = to
+  }
+  t.after(() => set(before))
+  set(value)
+}
+
 /** Babel's part: its output names the source, the file's own path and a source map, as Babel's does. */
 const babel = {
   process(source: string, filename: string) {
@@ -56,9 +66,12 @@ const babel = {
 type Run = { source?: string; file?: string; mode?: string; options?: object; jest?: object }
 
 /** What one Jest process of `root` gets for a file, and whether Babel had to compile it. */
-function run(root: string, { source = SOURCE, file = PACKAGE, mode, options, jest }: Run = {}) {
+function run(root: string, how: Run = {}) {
+  const { source = SOURCE, file = PACKAGE, options, jest } = how
   const before = compiled.length
   const appRoot = join(root, 'apps/app')
+  // Without a mode of its own, a run has the ordinary one, whatever the developer's shell holds.
+  const mode = 'mode' in how ? how.mode : 'share'
   const { process } = shareTransforms(babel, options ?? { root: appRoot }, { root: store, mode })
   const config = { rootDir: appRoot, cwd: appRoot, cache: true }
   const result = process(source, join(root, file), { config, instrument: false, ...jest })
@@ -97,16 +110,21 @@ describe('the store of compiled packages the checkouts share', () => {
 
   for (const name of ['NODE_ENV', 'EXPO_PUBLIC_PHON_API_URL', 'BABEL_ENV']) {
     it(`compiles again after a change of ${name}`, (t) => {
-      const [one, before] = [checkout('one'), process.env[name]]
-      t.after(() => {
-        if (before === undefined) delete process.env[name]
-        else process.env[name] = before
-      })
+      const one = checkout('one')
       run(one)
-      process.env[name] = 'https://changed.example'
+      setEnv(t, name, 'https://changed.example')
       assert.equal(run(one).compiled, true)
     })
   }
+
+  it('takes its mode from `PHON_JEST_STORE` where the caller names none', (t) => {
+    const one = checkout('one')
+    setEnv(t, 'PHON_JEST_STORE', undefined)
+    run(one, { mode: undefined })
+    assert.equal(run(one, { mode: undefined }).compiled, false)
+    process.env.PHON_JEST_STORE = 'off'
+    assert.equal(run(one, { mode: undefined }).compiled, true)
+  })
 
   it('compiles again once the app has a Babel configuration of its own, and when that changes', () => {
     const one = checkout('one')
