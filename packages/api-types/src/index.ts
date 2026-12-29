@@ -1,6 +1,13 @@
 /**
- * The wire types the server and the phone app share. Types only: nothing here runs.
+ * The wire types the server and the phone app share, and the one limit both of them check.
  */
+
+/**
+ * The most characters a message's text, or a photo's caption, may hold, counted as a JavaScript
+ * string's `length`. The server refuses a longer one and stores nothing, and the app does not send
+ * it. A longer message stored before the limit still reads as it was sent.
+ */
+export const MAX_MESSAGE_LENGTH = 4000
 
 /** One stored message in one church's channel. */
 export interface Message {
@@ -64,8 +71,9 @@ export interface Reaction {
 
 /**
  * The answer to `POST /channels/:channelId/images` (201): the message it posted. The upload is a
- * `multipart/form-data` body with one `image` file part, an optional `body` caption part, and an
- * optional `teamAnnouncement` or `urgent` part, which asks for that option only when it is `true`.
+ * `multipart/form-data` body with one `image` file part, an optional `body` caption part of at most
+ * `MAX_MESSAGE_LENGTH` characters (400 for a longer one), and an optional `teamAnnouncement` or
+ * `urgent` part, which asks for that option only when it is `true`.
  */
 export interface ImagePosted {
   message: Message
@@ -151,7 +159,8 @@ export interface ChannelAuthor {
  * @mentions, by person ID; the server keeps only those who may open the channel.
  * `teamAnnouncement` asks to post a team announcement, which only the team's leaders may, and
  * `urgent` an urgent message, which only admins and chat admins may. A send that asks for one its
- * sender may not post is refused with an `error` frame and stored nowhere.
+ * sender may not post, or whose body is longer than `MAX_MESSAGE_LENGTH`, is refused with an
+ * `error` frame and stored nowhere.
  *
  * `clientId` is an ID the app makes for one message, 8 to 64 letters, digits, hyphens and
  * underscores, such as a UUID, and sends again with the same message when it tries again. The
