@@ -425,3 +425,30 @@ The verify pass found more than 2 introduced defects, so the round stopped witho
 
 - MEDIUM: where a committed link `l` became a staged folder `L`, a file behind the link is deleted on a disk that ignores case (`scripts/lib/scratch-tree.mjs`, the first loop of `carryUncommitted`). It was there before the round too.
 - LOW: from inside `<tree>/node_modules/<package>`, pnpm works in the real checkout, so no guard in the tree stops it. `--pnpmfile` turns the guard off too.
+
+## Rework: 2026-12-29
+
+Nick granted one more round after the stop. It replaced the guard file. The tree now has `node_modules` folders of its own, filled with links to the installed packages, so an install there works on the tree and no command has to be refused.
+
+| Item from the lists above                               | Commit                        | Proof                                                       |
+| ------------------------------------------------------- | ----------------------------- | ----------------------------------------------------------- |
+| MEDIUM, written through a linked folder                 | `5e33837`, tests in `861b505` | red to green: the tests on links in `scratch-tree.test.mjs` |
+| MEDIUM, `pnpm dlx` refused                              | `678fe61`                     | run in a real tree: exit 0                                  |
+| MEDIUM, a script after `-s` or `-w` refused             | `678fe61`                     | run in a real tree: exit 0                                  |
+| LOW, `--filter test rebuild` passed the guard           | `678fe61`                     | no guard is left, and `rebuild` leaves the checkout alone   |
+| MEDIUM, a link that became a folder with other capitals | `194a0c8`                     | red to green: the test of that name                         |
+
+A full `CI=true pnpm install`, a `rebuild` and a `remove` in real trees left all 77,632 entries of the checkout's packages the same (type, size, time and link target). Two repros of review 1 expected a refusal. They now check that the checkout is unchanged, and both still fail on `86687e6`.
+
+The scoped verify pass at `861b505` confirmed these items. It also found two defects of the rework that `1206166` fixes: a deleted workspace package stopped the script (MEDIUM), and the docs called every pnpm command safe, while `--node-linker=hoisted` cleans the borrowed packages (MEDIUM).
+
+### Known regressions, deferred, after the rework
+
+- LOW: a command in `node_modules/.bin` that is a link leads nowhere in the tree. Introduced by `678fe61`, verdict "commands that are links break in the tree". All 24 of Phon's are scripts.
+
+### Open, after the rework
+
+- HIGH, older than the rework: with `--install`, a `node_modules` in the checkout that is itself a link is carried into the tree as new work, since `node_modules/` in `.gitignore` names folders only. Under `CI=true` the install then rebuilds the packages the link leads to (`scripts/lib/scratch-tree.mjs`, `carryUncommitted`). Verdict: "`--install` rebuilds another checkout's packages when `node_modules` is a link".
+- MEDIUM, older for `--install`: where `packages/<name>` is a link out of the tree, a `pnpm install` in the tree writes a `node_modules` behind it. Git tracks no links here.
+- MEDIUM: a second tree cannot be made from a tree after `pnpm add`, `remove` or `prune` there. The script says so and points at `--install`.
+- LOW: a link hidden with `git update-index --assume-unchanged` is written through; making a tree refreshes the checkout's `.git/index`; an absolute link to a workspace package leads to the checkout's copy.
