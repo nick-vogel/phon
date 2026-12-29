@@ -28,7 +28,9 @@ const seconds = (since) => `${((performance.now() - since) / 1000).toFixed(1)} s
  */
 export async function takeTurn(port, { print, retryMs = 500 }) {
   for (let told = false; ; told = true) {
-    const server = createServer()
+    // Nothing is said on this port. A visitor, such as an editor that looks for open ports, must not
+    // end the gate with an error or keep the port open.
+    const server = createServer((socket) => socket.on('error', () => {}).destroy())
     const taken = await new Promise((resolve, reject) => {
       server.once('error', (error) => (error.code === 'EADDRINUSE' ? resolve(true) : reject(error)))
       server.listen({ port, host: '127.0.0.1' }, () => resolve(false))

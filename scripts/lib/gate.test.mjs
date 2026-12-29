@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:net'
+import { connect, createServer } from 'node:net'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -209,6 +209,23 @@ describe('two gates on one machine', () => {
     expect(started).toBe(false)
     await done()
     await (await second)()
+  })
+
+  it('hold and end a turn whatever connects to its port', async () => {
+    const port = await freePort()
+    const done = await takeTurn(port, { print })
+    const visit = async () => {
+      const socket = connect(port, '127.0.0.1').on('error', () => {})
+      await new Promise((resolve) => socket.once('connect', resolve))
+      return socket
+    }
+    const stays = await visit()
+    const resets = await visit()
+    resets.resetAndDestroy()
+    await done()
+    stays.destroy()
+    await (await takeTurn(port, { print }))()
+    expect(printed).toEqual([])
   })
 
   it('do not wait for one that was killed', async () => {
