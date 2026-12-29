@@ -54,13 +54,28 @@ function portable(packagesRoot, appRoot) {
   }
 }
 
+/** The options of the Expo preset, whose whole effect is in the key. `presets` is looked at below. */
+const KNOWN_OPTIONS = new Set([
+  'root',
+  'babelrcRoots',
+  'babelrc',
+  'configFile',
+  'caller',
+  'presets',
+])
+
 /**
  * Whether this checkout configures Babel itself. Such a configuration can load a plugin that reads
  * anything, so nothing here can tell when its output changes. Babel looks for browsers in each
  * folder above the app too.
  */
-function configuresBabel(appRoot, options) {
-  if (typeof options.configFile === 'string') return true
+function configuresBabel(packagesRoot, appRoot, options) {
+  const { configFile, presets = [] } = options
+  const installed = (preset) =>
+    typeof preset === 'string' && preset.startsWith(packagesRoot + PACKAGES)
+  if (typeof configFile === 'string' || !presets.every(installed)) return true
+  const known = ([name, value]) => value === undefined || KNOWN_OPTIONS.has(name)
+  if (!Object.entries(options).every(known)) return true
   for (let folder = appRoot; ; folder = path.dirname(folder)) {
     if (fs.readdirSync(folder).some((name) => BABEL_FILE.test(name))) return true
     if (BABEL_FIELD.test(read(path.join(folder, 'package.json')) ?? '')) return true
@@ -231,7 +246,7 @@ function shareTransforms(base, options, { root = STORE, mode = process.env.PHON_
   }
 
   function makeStore(packagesRoot, appRoot) {
-    if (configuresBabel(appRoot, options)) return null
+    if (configuresBabel(packagesRoot, appRoot, options)) return null
     const paths = portable(packagesRoot, appRoot)
     const folder = openStore(root, toolchain(packagesRoot, appRoot, options, paths.pack))
     return { ...paths, folder, compiler: makeCompiler(packagesRoot, folder) }

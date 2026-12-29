@@ -117,7 +117,7 @@ describe('the store of compiled packages the checkouts share', () => {
   const changes: [string, () => Run & { lock?: string }][] = [
     ['the source of the file', () => ({ source: `${SOURCE} + 1` })],
     ['what is installed', () => ({ lock: 'list@1.0.0, babel@8' })],
-    ["Babel's options", () => ({ options: { presets: ['other'] } })],
+    ["Babel's options", () => ({ options: { caller: { platform: 'android' } } })],
     ['what the caller supports', () => ({ jest: { supportsStaticESM: true } })],
   ]
   for (const [what, change] of changes) {
@@ -165,10 +165,36 @@ describe('the store of compiled packages the checkouts share', () => {
     })
   }
 
-  it('shares nothing with a checkout whose options name a Babel configuration', () => {
-    const [one, options] = [checkout('one'), { configFile: '/elsewhere/babel.js' }]
-    run(one, { options })
-    assert.equal(run(one, { options }).compiled, true)
+  // Each of these can lead to code that no installed lockfile names.
+  const ownOptions: object[] = [
+    { configFile: '/elsewhere/babel.js' },
+    { extends: './config/babel.json' },
+    { presets: ['/elsewhere/preset.js'] },
+    { presets: [() => ({})] },
+    { plugins: ['./plugin.js'] },
+    { overrides: [{ plugins: ['./plugin.js'] }] },
+  ]
+  for (const options of ownOptions) {
+    it(`shares nothing with a checkout whose options hold ${JSON.stringify(options)}`, () => {
+      const one = checkout('one')
+      run(one, { options })
+      assert.equal(run(one, { options }).compiled, true)
+    })
+  }
+
+  it('shares with the options the Expo preset has, whose own preset is an installed package', () => {
+    const options = (root: string) => ({
+      root: join(root, 'apps/app'),
+      babelrcRoots: join(root, 'apps/app'),
+      babelrc: true,
+      configFile: true,
+      extends: undefined,
+      presets: [join(root, 'node_modules/.pnpm/expo@58.0.0/node_modules/expo/preset.js')],
+      caller: { name: 'metro', platform: 'ios' },
+    })
+    const [one, two] = [checkout('one'), checkout('two')]
+    run(one, { options: options(one) })
+    assert.equal(run(two, { options: options(two) }).compiled, false)
   })
 
   it('compiles every time a file whose output names the app, and under coverage and --no-cache', () => {
