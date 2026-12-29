@@ -26,6 +26,7 @@ Run these from the root after `pnpm install`:
 - `pnpm build`: the Worker's `wrangler deploy --dry-run`, which bundles it without deploying, and an Expo export of the app for iOS and Android into `apps/app/dist`.
 - `pnpm dev:server`: `wrangler dev` for the Worker, with the local env (see "Local development").
 - `pnpm dev:app`: `expo start` for the phone app, with the local env.
+- `node scripts/scratch-tree.mjs`: prints the path of a throwaway copy of the checkout, to break code or run tests in. It borrows the installed packages through links.
 - `pnpm env:check`: checks that the local env delivers every name in `.env.example`, and that no package holds an env file of its own. It prints names only.
 
 CI runs `lint`, `typecheck`, `test:scripts` and `test` on every pull request.

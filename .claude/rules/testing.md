@@ -39,3 +39,10 @@ without making a laptop chug.
    another worktree's gate runs, so give the command a time limit of 10 minutes.
 6. **Turn a simulator or emulator off when the check on it ends.** An idle booted iPhone simulator held 10.7 GB of
    memory on 2026-12-27, for as long as it stayed booted. Closing the Device panel leaves it running.
+7. **Break or compare code in a scratch tree, never in a copy of the checkout.** `node scripts/scratch-tree.mjs`
+   prints the path of a throwaway tree with the current files, uncommitted ones included, and `--at origin/main` gives a
+   commit's. It took under a second on 2026-12-29, where copies of the whole checkout took 16 to 55 s. Every suite and check runs
+   there. It borrows this checkout's packages through links, so pass `--install` before you edit a package's own files
+   under `node_modules` there, or run pnpm with `--node-linker=hoisted`. Any other pnpm command that adds or removes
+   packages there leaves this checkout's alone. A tree made from such a changed tree can need `--install`, and the script
+   says so. Remove the tree with `rm -rf` when done.
