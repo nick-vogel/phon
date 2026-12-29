@@ -207,3 +207,17 @@ if (install) {
 ## Verdict
 
 Not ready to merge: 2 MEDIUM merge blockers proved by execution (Finding 1 and Finding 2, both in `scripts/lib/scratch-tree.mjs`). Fix both via `/pr-review-remediate docs/reviews/phon-193/pre-pr-review-3.md`.
+
+## Remediation: 2026-12-29
+
+| Finding    | Commit                                                                                                                   | Proof                                                                                                 | Verify verdict                 |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- | ------------------------------ |
+| 1 (MEDIUM) | `1ea887e` phon#193 pre-PR review 3 finding 1: an install went through a link to another checkout's packages              | red to green: `node docs/reviews/phon-193/repro/install-through-linked-node-modules.mjs`, and 2 tests | fixed                          |
+| 2 (MEDIUM) | `0588ea4` phon#193 pre-PR review 3 finding 2: an app's shared packages came from the other checkout its packages link to | red to green: `node docs/reviews/phon-193/repro/shared-app-workspace-link.mjs`, and 1 test            | fixed for the links pnpm makes |
+
+Finding 1 is also the HIGH item listed under "Open, after the rework" in `pre-pr-review-1.md`. One step now removes each `node_modules` that came into the tree, before both ways to get packages.
+
+### Known regressions, deferred
+
+- LOW: a workspace link that leads through another `node_modules` (`apps/server/node_modules/types` to `node_modules/types` to `packages/types`) reaches the checkout's copy. Introduced by `0588ea4`, verdict "a chained workspace link now leads to the checkout's copy". pnpm makes no such link, and Phon's checkout has none.
+- LOW: where an app's `node_modules` is a link to a folder at another depth, a workspace link in it leads nowhere. Introduced by `0588ea4`, verdict "a workspace link breaks when the linked folder is at another depth". Before, it led to the wrong copy.
