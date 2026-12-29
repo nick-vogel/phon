@@ -169,10 +169,10 @@ async function session(request: Request, url: URL, env: Env): Promise<Response> 
  * and becomes an admin of their church, its first or one more beside the admins it has, and gets a
  * session. Every admin from before is alerted by name. No one loses their role. A current admin is
  * only signed in, and no one is alerted. The administrator check runs before anything changes:
- * anyone else is refused and granted nothing, and so is anyone the age rule keeps out of Phon or
- * bars from the admin role. The
- * Planning Center tokens are dropped here, once the administrator check has read with the access
- * token. A failed alert keeps the new admin, and is logged without who anyone is.
+ * anyone else is refused and granted nothing, a person whose check failed included, and so is
+ * anyone the age rule keeps out of Phon or bars from the admin role. The Planning Center tokens are
+ * dropped here, once the administrator check has read with the access token. A failed alert keeps
+ * the new admin, and is logged without who anyone is.
  */
 async function connectChurch(
   request: Request,
@@ -192,7 +192,8 @@ async function connectChurch(
   if (exchanged === null || exchanged.tokens === null) return refuseConnect('sign-in-failed', 400)
   const { person, tokens } = exchanged
   const administrator = await readOrganizationAdministrator(tokens.accessToken)
-  if (administrator === null) return refuseConnect('not-administrator', 403)
+  if (administrator === 'failed') return refuseConnect('sign-in-failed', 400)
+  if (administrator === 'not-administrator') return refuseConnect('not-administrator', 403)
   if (keptOutByAge(administrator)) return refuseConnect('not-eligible', 403)
 
   const churchId = churchIdFor(person.organizationId)
