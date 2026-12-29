@@ -7,10 +7,11 @@ import { type AppVersion, parseAppVersion } from './app-version.ts'
  * deploy. The app holds no flag value of its own: the Worker sends it each flag on `GET /me`.
  *
  * An `ops` flag is a kill switch for a feature that spends something outside Phon, such as a
- * third party's quota.
+ * third party's quota. A `release` flag holds back a feature that is on `main` and not released yet,
+ * and goes once the feature is on for everyone.
  */
 interface FlagDefinition {
-  kind: 'ops'
+  kind: 'ops' | 'release'
   /** The value while the var is missing or holds anything but a JSON boolean. */
   default: boolean
   /** The wrangler var that holds the value. */
@@ -20,6 +21,8 @@ interface FlagDefinition {
 export const FLAGS = {
   /** GIF search, which spends the KLIPY quota (phon#15). */
   ops_gif_search: { kind: 'ops', default: false, variable: 'FLAG_OPS_GIF_SEARCH' },
+  /** A tap on a notification opens what it is about (phon#182). */
+  release_push_taps: { kind: 'release', default: false, variable: 'FLAG_RELEASE_PUSH_TAPS' },
 } as const satisfies Record<FlagName, FlagDefinition>
 
 type FlagVars = Partial<Record<(typeof FLAGS)[FlagName]['variable'], unknown>>

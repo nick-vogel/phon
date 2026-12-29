@@ -1,5 +1,6 @@
 import {
   Chat,
+  type ChatHandle,
   type IMessage,
   type MessageMenuItem,
   type PickedAttachment,
@@ -134,12 +135,13 @@ type Access = 'open' | 'unavailable' | 'not-signed-in'
  * A reaction that was not sent shows as not sent on its pill, and a tap on it sends it again.
  */
 export default function ChannelScreen() {
-  const { channelId, name, canPost, oversight, leads } = useLocalSearchParams<{
+  const { channelId, name, canPost, oversight, leads, messageId } = useLocalSearchParams<{
     channelId: string
     name?: string
     canPost?: string
     oversight?: string
     leads?: string
+    messageId?: string
   }>()
   // The server's answer, passed on by the channel list. Only an explicit "false" makes it
   // read-only: the server refuses a send it does not take anyway.
@@ -477,6 +479,48 @@ export default function ChannelScreen() {
     }, [channelId, overseeing]),
   )
 
+  // A tap on a notification leads to its message, once: `listProps` below opens the list there, and
+  // this highlights it, or moves an open channel to it. The library's list takes no scroll until it
+  // is ready, and one asked for sooner loses to its own opening scroll. A message that is gone never
+  // loads, and the channel stays at its newest.
+  const chat = useRef<ChatHandle>(null)
+  const listReady = useRef(false)
+  const openAt = useRef<string | null>(null)
+  const loadedIds = useRef<ReadonlySet<string>>(new Set())
+  const openAtMessage = useCallback(() => {
+    const target = openAt.current
+    if (target === null || !listReady.current || !loadedIds.current.has(target)) return
+    openAt.current = null
+    chat.current?.scrollToMessage(target, { animated: false, isHighlighted: true })
+  }, [])
+  // On an iPhone a sheet stays over whatever opens behind it, so a tap that leads to another screen,
+  // or to another message here, closes the ones this channel has open.
+  const closeSheets = useCallback(() => {
+    setChoosingGif(false)
+    setReactorsOf(null)
+  }, [])
+  useFocusEffect(useCallback(() => closeSheets, [closeSheets]))
+  // The message the person was led to before they left the screen. Coming back is a new opening of
+  // the channel, at its newest.
+  const [ledTo, setLedTo] = useState<string>()
+  useFocusEffect(
+    useCallback(
+      () => () => {
+        if (openAt.current === null) setLedTo(messageId)
+      },
+      [messageId],
+    ),
+  )
+  useEffect(() => {
+    if (messageId !== undefined) closeSheets()
+    openAt.current = messageId ?? null
+    openAtMessage()
+  }, [messageId, openAtMessage, closeSheets])
+  useEffect(() => {
+    loadedIds.current = new Set(messages.map(({ id }) => id))
+    openAtMessage()
+  }, [messages, openAtMessage])
+
   // The rows on screen, as the list reports them after each change: the read marker sends the
   // newest message among them. The list reports a new message in the commit that adds it, before
   // this screen's effects run, so each row's own ID and send time go, not a lookup in `messages`.
@@ -491,11 +535,6 @@ export default function ChannelScreen() {
       readMarker.current?.seen(rows)
     },
     [],
-  )
-  // The config's own `id` keeps these rows apart from the chat library's pair (READ_MARKER_VIEWABILITY).
-  const listProps = useMemo(
-    () => ({ onViewableItemsChanged, viewabilityConfig: READ_MARKER_VIEWABILITY }),
-    [onViewableItemsChanged],
   )
 
   // Downloads each message image once. A failed download is asked for again the next time the
@@ -544,6 +583,32 @@ export default function ChannelScreen() {
             ),
           ],
     [pending, reactionTries, messages, me, names, localImages, avatars],
+  )
+
+  // The row of the message a tapped notification names. The library takes the messages newest first
+  // and draws the newest last. The newest needs no row: the list opens there, and follows its end.
+  const newerThanTarget = chatMessages.findIndex(({ _id }) => String(_id) === messageId)
+  const openAtRow =
+    newerThanTarget > 0 && messageId !== ledTo ? chatMessages.length - 1 - newerThanTarget : null
+  // The list draws its first rows at that message, so the newer ones are never on screen, and never
+  // marked read, on the way there. The viewability config's own `id` keeps these rows apart from the
+  // chat library's pair (READ_MARKER_VIEWABILITY).
+  const listProps = useMemo(
+    () => ({
+      onViewableItemsChanged,
+      viewabilityConfig: READ_MARKER_VIEWABILITY,
+      onReady: () => {
+        listReady.current = true
+        openAtMessage()
+      },
+      ...(openAtRow === null
+        ? null
+        : {
+            initialScrollAtEnd: false,
+            initialScrollIndex: { index: openAtRow, viewPosition: 0.5 },
+          }),
+    }),
+    [onViewableItemsChanged, openAtMessage, openAtRow],
   )
 
   // Cancels every send's wait once the screen goes.
@@ -966,6 +1031,7 @@ export default function ChannelScreen() {
           panel is off; the system keyboard has its own emoji key. `listProps` passes the rows
           on screen to the read marker. */}
       <Chat
+        chatRef={chat}
         messages={chatMessages}
         text={draft}
         onDraftChange={setDraft}

@@ -1,5 +1,6 @@
 import * as Notifications from 'expo-notifications'
 import * as SecureStore from 'expo-secure-store'
+import { useMemo } from 'react'
 import { Platform } from 'react-native'
 import { registerDevice } from './api/client'
 import { NOTIFICATION_PERMISSIONS } from './app-badge'
@@ -134,6 +135,25 @@ export function subscribePushReceived(listener: () => void): () => void {
   return () => {
     subscription.remove()
   }
+}
+
+/**
+ * The notification the person last tapped, with the data it carries, or null with none left to open. A tap that
+ * started the app is here too, soon after the first render. It stays until
+ * `forgetTappedPush`, so the same tap is not opened twice.
+ */
+export function useTappedPush(): { id: string; data: unknown } | null {
+  const request = Notifications.useLastNotificationResponse()?.notification.request
+  // The same answer until the tap changes, for the effect that waits on it.
+  return useMemo(
+    () => (request ? { id: request.identifier, data: request.content.data } : null),
+    [request],
+  )
+}
+
+/** Drops the tap, once it was opened or there is nothing to open. */
+export function forgetTappedPush(): void {
+  Notifications.clearLastNotificationResponse()
 }
 
 /**
