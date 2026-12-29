@@ -1,20 +1,22 @@
-import type {
-  BirthdateRequestList,
-  BirthdateStatus,
-  ChannelAlerts,
-  ChannelHistory,
-  ChannelList,
-  ChannelMembers,
-  ChannelPeople,
-  ChannelSummary,
-  GroupTypeList,
-  ImagePosted,
-  Member,
-  OversightLog,
-  OversightNotice,
-  PeopleList,
-  PeopleWithoutBirthdate,
-  QuietHoursSetting,
+import {
+  type BirthdateChanged,
+  type BirthdateRequestList,
+  type BirthdateStatus,
+  type ChannelAlerts,
+  type ChannelHistory,
+  type ChannelList,
+  type ChannelMembers,
+  type ChannelPeople,
+  type ChannelSummary,
+  type GroupTypeList,
+  type ImagePosted,
+  MAX_MESSAGE_LENGTH,
+  type Member,
+  type OversightLog,
+  type OversightNotice,
+  type PeopleList,
+  type PeopleWithoutBirthdate,
+  type QuietHoursSetting,
 } from '@phon/api-types'
 import { refuseOutdatedApp } from './app-version.ts'
 import { approveBirthdate, enterBirthdate, type WriteRefusal } from './birthdates.ts'
@@ -33,6 +35,7 @@ import {
   methodNotAllowed,
   noContent,
   notFound,
+  parseJsonObject,
   readJsonObject,
   signInFirst,
 } from './http.ts'
@@ -125,6 +128,11 @@ export function createWorker(deps: WorkerDeps): ExportedHandler<Env> {
       if (signIn !== null) return signIn
 
       const url = new URL(request.url)
+      // The one place a broken percent escape is answered, so no route below decodes one: it names
+      // nothing the church has.
+      if (!decodes(url.pathname)) {
+        return (await deps.authenticate(request, env)) === null ? signInFirst() : notFound()
+      }
       if (url.pathname === '/me') {
         const identity = await deps.authenticate(request, env)
         if (identity === null) return signInFirst()
@@ -204,16 +212,21 @@ export function createWorker(deps: WorkerDeps): ExportedHandler<Env> {
         const identity = await deps.authenticate(request, env)
         if (identity === null) return signInFirst()
         const personId = decodeURIComponent(birthdateRequestRoute[1] as string)
-        if (birthdateRequestRoute[2] !== undefined) {
-          if (request.method !== 'POST') return methodNotAllowed()
-          const approved = await approveBirthdate(env, identity, personId)
+        const approving = birthdateRequestRoute[2] !== undefined
+        if (request.method !== (approving ? 'POST' : 'DELETE')) return methodNotAllowed()
+        const seen = await birthdateSeen(request)
+        if (seen === null) return badRequest()
+        if (approving) {
+          const approved = await approveBirthdate(env, identity, personId, seen)
+          if (approved === 'changed') return birthdateChanged()
           return approved === 'approved' ? noContent() : refusedOrUnwritten(approved)
         }
-        if (request.method !== 'DELETE') return methodNotAllowed()
         const declined = await env.CHURCH_DIRECTORY.getByName(identity.churchId).declineBirthdate(
           identity,
           personId,
+          seen,
         )
+        if (declined === 'changed') return birthdateChanged()
         return declined === 'declined' ? noContent() : refused(declined)
       }
 
@@ -459,6 +472,16 @@ export function createWorker(deps: WorkerDeps): ExportedHandler<Env> {
   }
 }
 
+/** Whether every percent escape in a path decodes, and so in each part of it a route decodes. */
+function decodes(path: string): boolean {
+  try {
+    decodeURIComponent(path)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /**
  * `POST /channels`. A caller whose role may create no channel at all is refused before the body is
  * read, so the answer tells a member nothing about which kinds exist.
@@ -514,9 +537,10 @@ async function deleteMessage(
  * `POST /channels/:channelId/images`: a member posts an image, with an optional caption, marked a
  * team announcement or urgent as a send frame may be. The post
  * gate comes first, so a person who may not post here learns nothing from the upload: a channel
- * they may not open answers 404, and one they may only read 403. The image is checked, loses its
- * metadata, and is put in R2 under a key built from the caller's identity and the gated channel,
- * then posted the way a text message is.
+ * they may not open answers 404, and one they may only read 403. The image is checked and
+ * loses its metadata, and a caption longer than `MAX_MESSAGE_LENGTH` answers 400. Then the image is
+ * put in R2 under a key built from the caller's identity and the gated channel, and posted the way
+ * a text message is.
  */
 async function postImage(
   request: Request,
@@ -545,6 +569,8 @@ async function postImage(
   if (typeof image === 'string') return imageRefused(image)
   const caption = form.get('body') ?? ''
   if (typeof caption !== 'string') return badRequest()
+  // 400 and not 413, which an installed app shows as an image that is too large.
+  if (caption.length > MAX_MESSAGE_LENGTH) return badRequest()
   // Read as the send frame reads them: only `true` asks for either.
   const flags: PostFlags = {
     teamAnnouncement: form.get('teamAnnouncement') === 'true',
@@ -754,6 +780,22 @@ function refused(refusal: Refusal): Response {
     case 'conflict':
       return new Response('Conflict', { status: 409 })
   }
+}
+
+/** The 409 to an approval or a decline of a birthdate the person has replaced since. */
+function birthdateChanged(): Response {
+  return Response.json({ problem: 'birthdate-changed' } satisfies BirthdateChanged, { status: 409 })
+}
+
+/**
+ * The birthdate an approval or a decline names, the one the admin saw. Undefined for no body at all,
+ * as an older app sends, and null for a body that names none.
+ */
+async function birthdateSeen(request: Request): Promise<string | undefined | null> {
+  const text = await request.text()
+  if (text === '') return undefined
+  const birthdate = parseJsonObject(text)?.birthdate
+  return typeof birthdate === 'string' ? birthdate : null
 }
 
 /**

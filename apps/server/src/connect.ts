@@ -2,7 +2,7 @@ import type { ConnectRefusal } from '@phon/api-types'
 import { methodNotAllowed, NO_STORE } from './http.ts'
 import {
   exchangeCodeForTokens,
-  isOrganizationAdministrator,
+  readOrganizationAdministrator,
   readOrganizationName,
 } from './planning-center.ts'
 import { REGISTRY_NAME } from './registry-name.ts'
@@ -51,11 +51,12 @@ export async function connectRoute(request: Request, env: Env): Promise<Response
 /**
  * Exchanges the app's code, checks that the account is a Planning Center organization
  * administrator, and stores its tokens as the church's sync connection, replacing any earlier one.
- * Only an administrator may connect or replace it. The tokens stay on the server. The church is
- * listed in the registry as soon as the connection is stored, before its Planning Center name is
- * read, so a connect dropped during the read still leaves the church listed for the roster sync.
- * The read neither retries a 429 nor waits out the rate period. When it fails the connect still
- * lands, and the roster sync's next tick reads the name.
+ * Only an administrator may connect or replace it, and a check Planning Center did not answer
+ * connects nothing. The tokens stay on the server. The church is listed in the registry as soon as
+ * the connection is stored, before its Planning Center name is read, so a connect dropped during
+ * the read still leaves the church listed for the roster sync. The read neither retries a 429 nor
+ * waits out the rate period. When it fails the connect still lands, and the roster sync's next tick
+ * reads the name.
  */
 async function connect(request: Request, url: URL, env: Env): Promise<Response> {
   const body = await readCodeRequest(request)
@@ -70,9 +71,9 @@ async function connect(request: Request, url: URL, env: Env): Promise<Response> 
   if (exchanged === null || exchanged.tokens === null) return refuse('connect-failed', 400)
   const { person, tokens } = exchanged
 
-  if (!(await isOrganizationAdministrator(tokens.accessToken))) {
-    return refuse('not-administrator', 403)
-  }
+  const administrator = await readOrganizationAdministrator(tokens.accessToken)
+  if (administrator === 'failed') return refuse('connect-failed', 400)
+  if (administrator === 'not-administrator') return refuse('not-administrator', 403)
 
   const churchId = churchIdFor(person.organizationId)
   await env.CHURCH_DIRECTORY.getByName(churchId).connectSync({

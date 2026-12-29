@@ -16,7 +16,9 @@ import { closeLostSockets, type Directory } from './roster-sync.ts'
 /**
  * Why a birthdate could not be written to Planning Center: the church has no sync connection
  * (`unavailable`, 503), or Planning Center refused the read, the write or the token refresh
- * before them (`write-failed`, 502). Nothing changes in either case.
+ * before them (`write-failed`, 502). A person's own entry gets `write-failed` too while an approval
+ * of theirs is being written. No birthdate changes in any of these. A person's own under-18 entry
+ * has dropped their waiting request by the time Planning Center is asked.
  */
 export type WriteRefusal = 'unavailable' | 'write-failed'
 
@@ -25,7 +27,8 @@ export type WriteRefusal = 'unavailable' | 'write-failed'
  * one, Phon reads the person from Planning Center with the sync account's token. When Planning
  * Center already holds a birthdate, that one is stored, any pending request is dropped, the age
  * rule is applied (live sockets closed if under 18), and this answers `conflict`. Under 18 a
- * birthdate is written to Planning Center and stored (a role is taken away, and under 13 the person is taken out); 18 or older
+ * birthdate is written to Planning Center and stored (a role is taken away, and under 13 the person
+ * is taken out), and a pending request is dropped first, even when the write then fails; 18 or older
  * it waits for an admin's approval and alerts the admins and the person's team leaders (a failed
  * read or missing sync connection on the 18+ path still leaves it pending, since approval reads
  * again before writing).
@@ -66,21 +69,41 @@ export async function enterBirthdate(
 }
 
 /**
- * `POST /birthdate-requests/:personId/approval`: an admin approves a pending birthdate, which is
- * written to Planning Center (after checking that Planning Center holds none) and then stored. A
- * failed read or write keeps the request. When Planning Center already holds a birthdate, that
- * one is stored, the request is dropped, the age rule is applied, and this answers `conflict`.
+ * `POST /birthdate-requests/:personId/approval`: an admin approves the pending birthdate they saw
+ * (`seen`, left out by an older app), or gets `changed` when the person entered another one since.
+ * The birthdate is written to Planning Center (after checking that Planning Center holds none) and
+ * then stored. The request is checked again after that read, right before the write, so one the
+ * person replaced or an admin declined meanwhile is not written. A birthdate the person enters
+ * during the write itself is refused, and they are told to try again. That hold is in the
+ * directory's memory for at most a minute, so a restart of the directory or a slower write lets an
+ * entry through, and Planning Center then keeps whichever it takes last. A failed read or write keeps the request. When Planning Center
+ * already holds a birthdate, that one is stored, the request is dropped, the age rule is applied,
+ * and this answers `conflict`.
  */
 export async function approveBirthdate(
   env: Env,
   identity: Identity,
   personId: string,
-): Promise<'approved' | Refusal | WriteRefusal> {
+  seen?: string,
+): Promise<'approved' | 'changed' | Refusal | WriteRefusal> {
   const directory = env.CHURCH_DIRECTORY.getByName(identity.churchId)
-  const approval = await directory.approvalOf(identity, personId)
+  const approval = await directory.approvalOf(identity, personId, seen)
   if (typeof approval === 'string') return approval
-  const written = await writeBirthdate(env, directory, identity, personId, approval.birthdate)
-  return written === 'written' ? 'approved' : written
+  const held = await heldBirthdate(env, directory, identity, personId)
+  if (typeof held === 'string') return held
+  const waiting = await directory.startApproval(identity, personId, seen)
+  if (typeof waiting === 'string') return waiting
+  const { birthdate, write } = waiting
+  try {
+    const stored = await storeBirthdate(directory, identity, personId, birthdate, held.accessToken)
+    return stored === 'written' ? 'approved' : stored
+  } finally {
+    try {
+      await directory.endApproval(write)
+    } catch (error) {
+      console.error(`Ending ${personId}'s approval in ${identity.churchId} failed`, error)
+    }
+  }
 }
 
 async function heldBirthdate(
@@ -121,7 +144,18 @@ async function writeBirthdate(
 ): Promise<'written' | 'conflict' | WriteRefusal> {
   const held = await heldBirthdate(env, directory, identity, personId)
   if (typeof held === 'string') return held
-  if (!(await updateBirthdate(personId, birthdate, held.accessToken))) {
+  return storeBirthdate(directory, identity, personId, birthdate, held.accessToken)
+}
+
+/** Writes a birthdate to Planning Center, which holds none, and then stores it. */
+async function storeBirthdate(
+  directory: Directory,
+  identity: Identity,
+  personId: string,
+  birthdate: string,
+  accessToken: string,
+): Promise<'written' | 'write-failed'> {
+  if (!(await updateBirthdate(personId, birthdate, accessToken))) {
     console.error(`Planning Center refused ${personId}'s birthdate in ${identity.churchId}`)
     return 'write-failed'
   }

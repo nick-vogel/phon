@@ -1,17 +1,14 @@
 import type { PartialChatTheme } from '@kesha-antonov/react-native-chat'
-import { BASES, type BaseColours, type BaseName } from './bases.ts'
-
-export type { BaseName }
+import { type BaseColours, MIST } from './mist.ts'
 
 /**
- * The theme module: every colour in the app comes from here. A church theme is one of shadcn's
- * seven bases plus an accent, and `resolveTheme` turns it, the appearance choice and the phone's
- * scheme into the tokens a screen reads.
+ * The theme module: every colour in the app comes from here. A church theme is an accent on
+ * shadcn's mist base, and `resolveTheme` turns it, the appearance choice and the phone's scheme
+ * into the tokens a screen reads.
  */
 
-/** A church's look: a shadcn base and one accent colour. */
+/** A church's look: one accent colour, on the mist base. */
 export interface ChurchTheme {
-  base: BaseName
   accent: {
     /** The accent as a surface: buttons, the person's own bubbles. */
     fill: string
@@ -31,12 +28,10 @@ export type PhoneScheme = 'light' | 'dark' | 'unspecified' | null | undefined
 export type Mode = 'light' | 'dark'
 
 /**
- * The built-in default: the mist base and a teal accent, with the deep teal for text on it. White
- * never sits on the fill:
- * `#ffffff` on `#55b3c9` is 2.42:1, under WCAG AA.
+ * The built-in default: a teal accent, with the deep teal for text on it. White never sits on the
+ * fill: `#ffffff` on `#55b3c9` is 2.42:1, under WCAG AA.
  */
 export const DEFAULT_THEME: ChurchTheme = {
-  base: 'mist',
   accent: {
     fill: '#55b3c9',
     onFill: '#07252d',
@@ -145,12 +140,12 @@ function modeFor(choice: AppearanceChoice, scheme: PhoneScheme): Mode {
 
 function colours(church: ChurchTheme, mode: Mode): ColourTokens {
   return {
-    ...BASES[church.base][mode],
+    ...MIST[mode],
     primary: church.accent.fill,
     primaryForeground: church.accent.onFill,
     primaryText: church.accent.text[mode],
     mention: MENTION[mode],
-    primarySoft: blend(church.accent.fill, BASES[church.base][mode].background, SOFT[mode]),
+    primarySoft: blend(church.accent.fill, MIST[mode].background, SOFT[mode]),
   }
 }
 
