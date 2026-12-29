@@ -117,3 +117,9 @@ Branch adds no tests; Phase 4.5 tautology audit skipped. Existing root script te
 **Not ready to merge as-is.** One confirmed MEDIUM finding gates PR #198:
 
 - **Must fix before merge:** Finding 1 (add `--repo nick-vogel/phon` to the `gh pr checks` command at `.claude/rules/waiting.md:8` so it runs without failing on this repo's two remotes).
+
+## Remediation: 2026-12-29
+
+| Finding    | Commit                                                                                                     | Proof                                                                                                                                                                                                                         | Comments added | Verify verdict |
+| ---------- | ---------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- | -------------- |
+| 1 (MEDIUM) | `82aa6c2` phon#195 pre-PR review 1 finding 1: the fallback for a pull request's checks named no repository | red to green: `gh pr checks 198 --repo nick-vogel/phon --watch --fail-fast` exits 0. Without the repository it also passed when I ran it, so I did not see the failure myself. It depends on a default the clone may not have | 0              | fixed          |
