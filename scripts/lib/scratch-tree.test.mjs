@@ -182,6 +182,11 @@ describe('the pnpm commands a scratch tree refuses', () => {
     [['--filter', '@phon/server', 'add', 'hono']],
     [['-w', 'remove', 'vitest']],
     [['-C', 'apps/app', 'up']],
+    [['--reporter', 'silent', 'install']],
+    [['--store-dir', '/tmp/store', 'install-test']],
+    [['-r', 'rebuild']],
+    [['m', 'install']],
+    [['recursive']],
   ])('refuses pnpm %j', (args) => {
     expect(refused(...args)).toBe(true)
   })
@@ -191,6 +196,10 @@ describe('the pnpm commands a scratch tree refuses', () => {
     [['--filter', '@phon/server', 'test']],
     [['exec', 'vitest', 'run', '-t', 'add']],
     [['-s', 'lint']],
+    [['--filter', 'm', 'test', '-t', 'add']],
+    [['recursive', 'run', 'test']],
+    [['-r', 'exec', 'vitest', '-t', 'add']],
+    [['vitest', 'run', '-t', 'add']],
   ])('runs pnpm %j', (args) => {
     expect(refused(...args)).toBe(false)
   })
