@@ -25,6 +25,8 @@
 
 - Keep the lock for the lifetime of the checks. Handle both ways a child can fail to start, following `scripts/lib/run-child.mjs`, and always release the acquired turn when execution ends.
 - Compare workflow steps with the actual gate command list. Treat the workflow as the independent source, including named steps like those already in this repository. Keep local environment validation separate.
+- The comparison reads the workflow by its lines and not with a YAML parser, which would be a new dependency for one test (finding 2). It reads every job but the two named as bookkeeping, and a form it cannot read shows up as a missing check.
+- A check whose output cannot be written fails the whole gate, which stops the others and frees its turn (finding 1).
 
 ## Confirmed Issues
 
@@ -118,3 +120,11 @@ Seven tests added. All reached a failing assertion with stubbed behavior, and al
 ## Verdict
 
 **Not ready.** Fix 1 and 2 before opening the PR. Item 3 can follow separately. Zero critical, zero high, two medium and one low.
+
+## Remediation: 2026-12-29
+
+| Finding    | Commit                                                                                                        | Proof                                                                      | Comments added | Verify verdict               |
+| ---------- | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | -------------- | ---------------------------- |
+| 1 (MEDIUM) | `a825bad` phon#194 pre-PR review 1 finding 1: a gate that could not start its checks kept its turn            | red to green: `sh docs/reviews/phon-194/repro/gate-errors.sh`, and 3 tests | 1              | fixed                        |
+| 2 (MEDIUM) | `da3f418` phon#194 pre-PR review 1 finding 2: a named or multiline check in CI was not compared with the gate | red to green: `sh docs/reviews/phon-194/repro/ci-drift.sh`, and 5 tests    | 3              | fixed                        |
+| 3 (LOW)    | not fixed                                                                                                     |                                                                            |                | deferred, for the end report |
