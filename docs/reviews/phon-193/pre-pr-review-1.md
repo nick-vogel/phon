@@ -448,6 +448,8 @@ The scoped verify pass at `861b505` confirmed these items. It also found two def
 
 ### Open, after the rework
 
+Each item at MEDIUM or higher in this list is closed since. "The open items, closed" below names the commits.
+
 - HIGH, older than the rework: with `--install`, a `node_modules` in the checkout that is itself a link is carried into the tree as new work, since `node_modules/` in `.gitignore` names folders only. Under `CI=true` the install then rebuilds the packages the link leads to (`scripts/lib/scratch-tree.mjs`, `carryUncommitted`). Verdict: "`--install` rebuilds another checkout's packages when `node_modules` is a link".
 - MEDIUM, older for `--install`: where `packages/<name>` is a link out of the tree, a `pnpm install` in the tree writes a `node_modules` behind it. Git tracks no links here.
 - MEDIUM: a second tree cannot be made from a tree after `pnpm add`, `remove` or `prune` there. The script says so and points at `--install`.
