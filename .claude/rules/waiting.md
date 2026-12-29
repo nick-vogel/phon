@@ -5,7 +5,7 @@ too short when the machine is busy, and a loop in a tool call holds the whole th
 
 - **Checks or reviews on a pull request:** call `watch_pull_request` and end the turn. It wakes the thread about a
   minute after CI ends, and the thread is free until then. Where that tool does not exist, run
-  `gh pr checks <number> --watch --fail-fast` in the background.
+  `gh pr checks <number> --repo nick-vogel/phon --watch --fail-fast` in the background.
 - **Your own long command:** start it in the background, and do other work or end the turn. Its end wakes you. Never
   read its output file in a loop. When nothing else is left to do, run it in the foreground with a time limit.
 - **A server or an app that starts:** ask it every 0.2 s until it answers, with a limit, as in
