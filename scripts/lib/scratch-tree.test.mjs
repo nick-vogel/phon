@@ -7,6 +7,7 @@ import {
   readFileSync,
   readlinkSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -126,16 +127,12 @@ describe('a scratch tree', { timeout: 30_000 }, () => {
       rmSync(join(root, 'packages/types'), { recursive: true })
       symlinkSync(join(root, '.git/elsewhere'), join(root, 'packages/types'))
       if (how === 'staged') gitIn(root, 'add', '.')
+      const before = everythingIn(join(root, '.git/elsewhere'))
 
       const tree = scratch()
       expect(readlinkSync(join(tree, 'broken'))).toBe('nowhere')
       expect(readlinkSync(join(tree, 'packages/types'))).toBe(join(root, '.git/elsewhere'))
-      expect(text(root, '.git/elsewhere/index.js')).toBe('elsewhere\n')
-      expect(readdirSync(join(root, '.git/elsewhere')).toSorted()).toEqual([
-        'index.js',
-        'node_modules',
-        'package.json',
-      ])
+      expect(everythingIn(join(root, '.git/elsewhere'))).toEqual(before)
     },
   )
 
@@ -160,13 +157,11 @@ describe('a scratch tree', { timeout: 30_000 }, () => {
     put('.git/elsewhere/types/node_modules/.bin/tool', '')
     rmSync(join(root, 'packages'), { recursive: true })
     symlinkSync(join(root, '.git/elsewhere'), join(root, 'packages'))
+    const before = everythingIn(join(root, '.git/elsewhere'))
 
     const tree = scratch()
     expect(readlinkSync(join(tree, 'packages'))).toBe(join(root, '.git/elsewhere'))
-    expect(readdirSync(join(root, '.git/elsewhere/types')).toSorted()).toEqual([
-      'node_modules',
-      'package.json',
-    ])
+    expect(everythingIn(join(root, '.git/elsewhere'))).toEqual(before)
   })
 
   it('holds a commit alone when one is named', () => {
@@ -200,6 +195,18 @@ describe('a scratch tree', { timeout: 30_000 }, () => {
     writeFileSync(join(tree, 'packages/types/index.js'), 'changed types\n')
     expect(text(tree, 'apps/server/node_modules/types/index.js')).toBe('changed types\n')
     expect(existsSync(join(tree, 'apps/server/node_modules/.vite'))).toBe(false)
+  })
+
+  // `node_modules/` in .gitignore names folders only, so git takes such a link for new work.
+  it('has folders of its own where the checkout has a link to the packages of another', () => {
+    renameSync(join(root, 'node_modules'), join(root, '.git/installed'))
+    symlinkSync(join(root, '.git/installed'), join(root, 'node_modules'))
+    const before = everythingIn(join(root, '.git/installed'))
+
+    const tree = scratch()
+    expect(lstatSync(join(tree, 'node_modules')).isDirectory()).toBe(true)
+    expect(text(tree, 'node_modules/@scope/tool/index.js')).toBe('tool\n')
+    expect(everythingIn(join(root, '.git/installed'))).toEqual(before)
   })
 
   it('can be made from another scratch tree', () => {
