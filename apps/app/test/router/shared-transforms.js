@@ -1,0 +1,203 @@
+/**
+ * Shares Babel's output for installed packages between the checkouts on one machine.
+ *
+ * Jest names a cached file by a hash that holds the checkout's absolute path, so each new worktree
+ * used to compile every package again: 16 to 24 s before its first router test (2026-12-28). This
+ * wraps the preset's `babel-jest` and changes neither Jest's cache nor its keys. Only when Jest's
+ * own cache misses, and only for a file of an installed package, it looks in a store outside the
+ * checkout first. The app's own files are never stored, so no checkout can run another's code.
+ *
+ * `PHON_JEST_STORE=verify` compiles every stored file again and fails on a difference, and
+ * `PHON_JEST_STORE=off` and `jest --no-cache` leave the store alone. CI does not use it (`jest.config.js`).
+ */
+const { createHash } = require('node:crypto')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+
+const STORE = path.join(
+  process.platform === 'darwin'
+    ? path.join(os.homedir(), 'Library/Caches')
+    : process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'),
+  'phon/jest-packages',
+)
+const PACKAGES = '/node_modules/.pnpm/'
+const KEPT_DAYS = 30
+
+/** The environment names that Babel, the Expo preset and the worklets plugin read. */
+const ENV_NAMES = /^(EXPO_|BABEL_|BROWSERSLIST|WORKLETS_|REANIMATED_|NODE_ENV$)/
+
+/** What the Expo preset replaces with a value of the app itself, so its output is the app's own. */
+const NAMES_THE_APP = /EXPO_ROUTER_APP_ROOT|EXPO_PROJECT_ROOT|APP_MANIFEST/
+
+/** Files in the app's folder that can change how Babel compiles a package. */
+const APP_CONFIG = /^(package\.json|\.browserslistrc|\.babelrc.*|babel\.config\..+)$/
+
+const INLINE_MAP = /\/\/# sourceMappingURL=data:application\/json;charset=utf-8;base64,\S+\s*$/
+
+const sha = (...parts) => {
+  const hash = createHash('sha256')
+  for (const part of parts) hash.update(part).update('\0')
+  return hash.digest('hex')
+}
+
+/** `text` with the two folders of this checkout named by a mark, and the way back. */
+function portable(packagesRoot, appRoot) {
+  const marks = [
+    ['@@phon-app@@/', `${appRoot}/`],
+    ['@@phon-packages@@/', `${packagesRoot}/`],
+  ].sort((a, b) => b[1].length - a[1].length)
+  return {
+    pack: (text) => marks.reduce((all, [mark, folder]) => all.replaceAll(folder, mark), text),
+    unpack: (text) => marks.reduce((all, [mark, folder]) => all.replaceAll(mark, folder), text),
+  }
+}
+
+/** One name for everything but the file itself that decides what Babel makes of it. */
+function toolchain(packagesRoot, appRoot, options, pack) {
+  return sha(
+    fs.readFileSync(__filename),
+    // What is installed, which can differ from the lockfile the branch holds.
+    fs.readFileSync(path.join(packagesRoot, PACKAGES, 'lock.yaml')),
+    process.version,
+    pack(JSON.stringify(options)),
+    ...fs
+      .readdirSync(appRoot)
+      .filter((name) => APP_CONFIG.test(name))
+      .sort()
+      .flatMap((name) => [name, fs.readFileSync(path.join(appRoot, name))]),
+    JSON.stringify(
+      Object.entries(process.env)
+        .filter(([name]) => ENV_NAMES.test(name))
+        .sort(),
+    ),
+  ).slice(0, 32)
+}
+
+/**
+ * Whether someone edited an installed package that is loaded here, such as a Babel plugin, after the
+ * install. Its output must not reach the other checkouts. pnpm keeps a package's own, older times.
+ */
+function makeEditCheck(packagesRoot) {
+  const installed = fs.statSync(path.join(packagesRoot, PACKAGES, 'lock.yaml')).mtimeMs
+  const seen = new Set()
+  let edited = false
+  return () => {
+    for (const file of Object.keys(require.cache)) {
+      if (edited || seen.has(file)) continue
+      seen.add(file)
+      if (!file.startsWith(packagesRoot + PACKAGES)) continue
+      // A file that is gone was changed too.
+      const { mtimeMs = Infinity } = fs.statSync(file, { throwIfNoEntry: false }) ?? {}
+      edited = mtimeMs > installed
+    }
+    return edited
+  }
+}
+
+/** The store of one toolchain. Opening a new one drops those that nothing used for a month. */
+function openStore(root, name) {
+  const folder = path.join(root, name)
+  const now = new Date()
+  if (!fs.existsSync(folder)) {
+    fs.mkdirSync(folder, { recursive: true })
+    for (const other of fs.readdirSync(root)) {
+      const old = path.join(root, other)
+      const days = (now - (fs.statSync(old, { throwIfNoEntry: false })?.mtime ?? now)) / 86_400_000
+      if (days > KEPT_DAYS) fs.rmSync(old, { recursive: true, force: true })
+    }
+  }
+  fs.utimesSync(folder, now, now)
+  return folder
+}
+
+function read(file) {
+  try {
+    return fs.readFileSync(file, 'utf8')
+  } catch (error) {
+    if (error.code === 'ENOENT') return null
+    throw error
+  }
+}
+
+/** Other workers and checkouts read while this writes, so a file appears whole or not at all. */
+function write(file, text) {
+  const partial = `${file}.${process.pid}`
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(partial, text)
+  fs.renameSync(partial, file)
+}
+
+/** `result` as text, without the copy of its source map that Babel puts at the end of the code. */
+function serialize({ code, map }) {
+  const inline = INLINE_MAP.test(code)
+  return JSON.stringify({ code: inline ? code.replace(INLINE_MAP, '') : code, map, inline })
+}
+
+function deserialize(text) {
+  const { code, map, inline } = JSON.parse(text)
+  if (!inline) return { code, map }
+  const encoded = Buffer.from(JSON.stringify(map)).toString('base64')
+  return {
+    code: `${code}//# sourceMappingURL=data:application/json;charset=utf-8;base64,${encoded}`,
+    map,
+  }
+}
+
+/** `base` (what `babel-jest` makes), with the store in front of its `process`. */
+function shareTransforms(base, options, { root = STORE, mode = process.env.PHON_JEST_STORE } = {}) {
+  if (mode === 'off') return base
+  const stores = new Map()
+
+  function storeOf(packagesRoot, appRoot) {
+    const id = `${packagesRoot}\0${appRoot}`
+    if (!stores.has(id)) {
+      const paths = portable(packagesRoot, appRoot)
+      const name = toolchain(packagesRoot, appRoot, options, paths.pack)
+      stores.set(id, {
+        ...paths,
+        folder: openStore(root, name),
+        toolchainEdited: makeEditCheck(packagesRoot),
+      })
+    }
+    return stores.get(id)
+  }
+
+  function process(source, filename, transformOptions) {
+    const compile = () => base.process(source, filename, transformOptions)
+    const at = filename.indexOf(PACKAGES)
+    const { rootDir, cwd, cache } = transformOptions.config
+    // `cache` is false under `jest --no-cache`, which asks for a fresh compile.
+    if (at === -1 || !cache || transformOptions.instrument || NAMES_THE_APP.test(source)) {
+      return compile()
+    }
+
+    const store = storeOf(filename.slice(0, at), rootDir)
+    const callers = Object.entries(transformOptions).filter(([name]) => name.startsWith('supports'))
+    const key = sha(
+      filename.slice(at),
+      source,
+      store.pack(`${cwd}/`),
+      JSON.stringify(callers.sort()),
+    )
+    const file = path.join(store.folder, key.slice(0, 2), `${key}.json`)
+
+    const stored = read(file)
+    if (stored !== null && mode !== 'verify') return deserialize(store.unpack(stored))
+    const result = compile()
+    const text = store.pack(serialize(result))
+    if (stored !== null && stored !== text) {
+      throw new Error(`The shared Jest store holds other code for ${filename}: ${file}`)
+    }
+    if (stored === null && !store.toolchainEdited()) write(file, text)
+    return result
+  }
+
+  return { ...base, process }
+}
+
+module.exports = {
+  shareTransforms,
+  createTransformer: ({ babelJest, options }) =>
+    shareTransforms(require(babelJest).default.createTransformer(options), options),
+}

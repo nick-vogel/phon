@@ -20,7 +20,7 @@ Run these from the root after `pnpm install`:
 
 - `pnpm lint`: Biome over the whole workspace.
 - `pnpm typecheck`: TypeScript in every package.
-- `pnpm test`: the app and server test suites (`apps/app` and `apps/server`).
+- `pnpm test`: the app and server test suites (`apps/app` and `apps/server`). On one machine, checkouts share Babel's output for installed packages, never for the app's own files. `PHON_JEST_STORE=verify` compiles each shared file again and fails on a difference, and `PHON_JEST_STORE=off` does without (`apps/app/test/router/shared-transforms.js`).
 - `pnpm test:scripts`: the repository, release, and privacy script tests (`scripts/**/*.test.mjs`).
 - `pnpm build`: the Worker's `wrangler deploy --dry-run`, which bundles it without deploying, and an Expo export of the app for iOS and Android into `apps/app/dist`.
 - `pnpm dev:server`: `wrangler dev` for the Worker, with the local env (see "Local development").
