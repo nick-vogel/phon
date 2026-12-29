@@ -4,6 +4,8 @@ import type * as WebBrowser from 'expo-web-browser'
 import { act } from 'react'
 import { Alert, type AlertButton } from 'react-native'
 import { SESSION_STORAGE_KEY } from '../../src/api/session'
+import { OPENED_PUSH_STORAGE_KEY } from '../../src/opened-push'
+import { store } from '../../src/store'
 
 /**
  * The fakes every router test runs on, registered once for every test file by Jest's
@@ -55,10 +57,48 @@ export function storeSession(token: string): void {
   mockSecureStore.set(SESSION_STORAGE_KEY, token)
 }
 
+/** Records on the fake device that a notification was opened, as an earlier launch left it. */
+export function storeOpenedPush(id: string): void {
+  mockSecureStore.set(OPENED_PUSH_STORAGE_KEY, JSON.stringify([id]))
+}
+
+const mockTappedPush = store<{ id: string; data: unknown } | null>(null)
+let taps = 0
+
+/**
+ * Taps a notification that carries `data`, before the app starts or while it runs. Each is a
+ * notification of its own, unless the test names one.
+ */
+export async function tapPush(data: unknown, id = `push-${++taps}`): Promise<void> {
+  await act(async () => mockTappedPush.set({ id, data }))
+}
+
+/** Whether a tapped notification is still waiting to be opened. */
+export function pushWaits(): boolean {
+  return mockTappedPush.get() !== null
+}
+
+const mockPushListeners = new Set<() => void>()
+
+/** Has a push arrive while the app is open. */
+export async function receivePush(): Promise<void> {
+  await act(async () => {
+    for (const listener of mockPushListeners) listener()
+  })
+}
+
 jest.mock('../../src/push', () => ({
   keepRegisteredForPush: () => () => {},
   registeredPushToken: async () => null,
-  subscribePushReceived: () => () => {},
+  useTappedPush: () => {
+    const { useSyncExternalStore } = require('react')
+    return useSyncExternalStore(mockTappedPush.subscribe, mockTappedPush.get)
+  },
+  forgetTappedPush: () => mockTappedPush.set(null),
+  subscribePushReceived: (listener: () => void) => {
+    mockPushListeners.add(listener)
+    return () => mockPushListeners.delete(listener)
+  },
   setAppBadgeCount: async () => false,
 }))
 
@@ -245,5 +285,6 @@ export function resetFakes(): void {
   urlListeners.clear()
   mockPlanningCenterAnswer = 'cancel'
   mockAlertAnswer = null
+  mockTappedPush.set(null)
   ;(globalThis.fetch as jest.Mock).mockClear()
 }

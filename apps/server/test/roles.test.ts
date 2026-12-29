@@ -2,6 +2,7 @@ import type { PeopleList, Role } from '@phon/api-types'
 import { describe, expect, it } from 'vitest'
 import { asMember, json, listChannels, readMe, seedChurch, setRole } from './support/church.ts'
 import { ana, cy, dee } from './support/fixtures.ts'
+import { DEFAULT_FLAGS } from './support/flags.ts'
 import { birthdateFor } from './support/people.ts'
 
 const ben = { personId: 'ben', name: 'Ben Okafor', role: 'chat-admin' as const }
@@ -21,7 +22,7 @@ describe('who the signed-in person is, with their role', () => {
       canManageBirthdates: false,
       canModerate: false,
       avatar: null,
-      flags: { ops_gif_search: false },
+      flags: DEFAULT_FLAGS,
     })
   })
 
@@ -39,7 +40,7 @@ describe('who the signed-in person is, with their role', () => {
       canManageBirthdates: false,
       canModerate: true,
       avatar: null,
-      flags: { ops_gif_search: false },
+      flags: DEFAULT_FLAGS,
     })
   })
 
@@ -57,7 +58,7 @@ describe('who the signed-in person is, with their role', () => {
       canManageBirthdates: true,
       canModerate: true,
       avatar: null,
-      flags: { ops_gif_search: false },
+      flags: DEFAULT_FLAGS,
     })
   })
 })

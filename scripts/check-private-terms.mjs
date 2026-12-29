@@ -262,9 +262,14 @@ const scanAddresses = (where, text) => {
   if (holdsIPv4(text)) found.push(`${where} holds an IP address outside the documentation ranges`)
   if (holdsIPv6(text)) found.push(`${where} holds an IPv6 address outside 2001:db8::/32`)
 }
-// A path as a finding shows it. One that holds an address is not shown, since the output of a check can be public.
-const shown = (path) =>
-  holdsIPv4(path) || holdsIPv6(path) ? '(a name that holds an address)' : path
+// A path as a finding shows it. One that holds an address or a term is not shown, since the output of a check can be
+// public.
+const shown = (path) => {
+  if (holdsIPv4(path) || holdsIPv6(path)) return '(a name that holds an address)'
+  return terms.some(({ pattern }) => path.search(pattern) >= 0)
+    ? '(a name that holds a term)'
+    : path
+}
 // `place` turns a match's start and end in `text` into the text that follows `where` in the finding, such as a line
 // number, or null to skip a match. Each place is named once for each term.
 const scan = (where, text, place = () => '') => {
@@ -349,9 +354,12 @@ if (stdins.length > 0) {
     // A merge's combined diff gives each line one column for each parent, so the hunk header's @ count less one is the
     // width of the columns. A line with a - in them is not in the new file, and one with a + is added. A blank context
     // line keeps its column even where git is set to print it empty, so two words a blank line parts stay apart.
+    // A path keeps its letters, where git would print one outside ASCII as a code, so a term in it is seen.
     for (const line of git(
       '-c',
       'diff.suppressBlankEmpty=false',
+      '-c',
+      'core.quotePath=false',
       'show',
       '--root',
       '--format=',

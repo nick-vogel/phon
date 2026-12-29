@@ -72,19 +72,20 @@
   ],
   // Flags (phon#49, src/flags.ts), one JSON boolean each. There are no named environments, so each
   // value serves both `wrangler dev` and the deployed Worker. FLAG_OPS_GIF_SEARCH: false stops
-  // every KLIPY call, for when the KLIPY quota runs short.
+  // every KLIPY call, for when the KLIPY quota runs short. FLAG_RELEASE_PUSH_TAPS: true has a tap on
+  // a notification open what it is about (phon#182).
   // MIN_APP_VERSION (phon#46, read in src/flags.ts), unset: no app is refused. Set to a semver
   // version such as "1.2.0", it refuses every request from an app whose `Phon-App-Version` is
   // below it with 426, and the app shows its update screen. test/app-version.test.ts fails on a
   // value that is not semver.
-  "vars": { "FLAG_OPS_GIF_SEARCH": true },
+  "vars": { "FLAG_OPS_GIF_SEARCH": true, "FLAG_RELEASE_PUSH_TAPS": false },
   // The roster sync: every connected church, every 15 minutes.
   "triggers": { "crons": ["*/15 * * * *"] },
   // The Planning Center OAuth application (phon#14), the HMAC key of the email sign-in address and
-  // code hashes (phon#162), and the KLIPY API key the GIF search sends (phon#16), which never leaves
-  // the Worker. The deployed values go from phon/prod.env in the secrets repo with
-  // `pnpm secrets:push phon`. Local dev reads them from the environment `pnpm dev:server` builds,
-  // and the root `.env.example` lists them (eng-pipeline#54).
+  // code hashes (phon#162) and of the ID KLIPY gets for a person (phon#156), and the KLIPY API key
+  // the GIF search sends (phon#16), which never leaves the Worker. The deployed values go from
+  // phon/prod.env in the secrets repo with `pnpm secrets:push phon`. Local dev reads them from the
+  // environment `pnpm dev:server` builds, and the root `.env.example` lists them (eng-pipeline#54).
   "secrets": {
     "required": ["PCO_CLIENT_ID", "PCO_CLIENT_SECRET", "EMAIL_HASH_KEY", "KLIPY_API_KEY"]
   },
@@ -130,7 +131,7 @@
       }
     ],
     // GIF search off, so testing never spends the KLIPY quota.
-    "vars": { "FLAG_OPS_GIF_SEARCH": false }
+    "vars": { "FLAG_OPS_GIF_SEARCH": false, "FLAG_RELEASE_PUSH_TAPS": false }
   },
   // Serves Previews on workers.dev, and leaves production's own workers.dev address off. The same
   // setting serves version URLs, which Cloudflare does not make for a Worker with Durable Objects

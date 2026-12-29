@@ -4,10 +4,27 @@
  *
  * @type {import('jest').Config}
  */
-const [nodeModules, ...presetIgnores] = require('jest-expo/jest-preset').transformIgnorePatterns
+const preset = require('jest-expo/jest-preset')
+const [nodeModules, ...presetIgnores] = preset.transformIgnorePatterns
+
+/**
+ * The preset's transforms, with a store of compiled packages that the checkouts on one machine
+ * share (`test/router/shared-transforms.js`). CI has one checkout and a cache of its own.
+ */
+function transforms() {
+  if (process.env.CI) return preset.transform
+  return Object.fromEntries(
+    Object.entries(preset.transform).map(([files, transform]) => {
+      if (!Array.isArray(transform)) return [files, transform]
+      const [babelJest, options] = transform
+      return [files, ['<rootDir>/test/router/shared-transforms.js', { babelJest, options }]]
+    }),
+  )
+}
 
 module.exports = {
   preset: 'jest-expo',
+  transform: transforms(),
   // The chat library publishes ES modules only (7.2.0's `lib/`), and the preset leaves every
   // package it does not name untransformed, so the channel screen could not load. The preset names
   // `@sentry/react-native`, whose packages under it (`@sentry/core` 10.75) are ES modules too.

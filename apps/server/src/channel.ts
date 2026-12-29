@@ -1,12 +1,13 @@
 import { DurableObject } from 'cloudflare:workers'
-import type {
-  ChannelHistory,
-  ChannelSummary,
-  LastMessage,
-  Message,
-  MessageImage,
-  Reaction,
-  ServerFrame,
+import {
+  type ChannelHistory,
+  type ChannelSummary,
+  type LastMessage,
+  MAX_MESSAGE_LENGTH,
+  type Message,
+  type MessageImage,
+  type Reaction,
+  type ServerFrame,
 } from '@phon/api-types'
 import type { ChannelOpener, PostAccess, PostFlags } from './church-directory.ts'
 import { pushMessages, sendPushes } from './expo-push.ts'
@@ -118,6 +119,12 @@ export class Channel extends DurableObject<Env> {
    * their own chain, so a slow push service never holds up the next message.
    */
   private alerting: Promise<void> = Promise.resolve()
+
+  /**
+   * The images given up on (`abandonImage`), which no message may be stored with any more. Memory is
+   * enough: a post still running when this object stops, stops with it.
+   */
+  private readonly abandonedImages = new Set<string>()
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
@@ -495,17 +502,24 @@ export class Channel extends DurableObject<Env> {
 
   /**
    * Sends a live message, as it now stands, to every socket the church directory lets it reach as
-   * an update, its author's with its client ID. When the directory cannot answer it is logged and
-   * sent to no one: the change is stored, and the next history read shows it.
+   * an update, its author's with its client ID. One deleted while the directory answers is not sent:
+   * the delete tells every socket itself. When the directory cannot answer it is logged and sent to
+   * no one: the change is stored, and the next history read shows it.
    */
-  private async broadcastUpdate(row: MessageRow): Promise<void> {
+  private async broadcastUpdate({
+    church_id: churchId,
+    channel_id: channelId,
+    id,
+  }: MessageRow): Promise<void> {
     let reachable: () => Reader[]
     try {
-      reachable = await this.audience(row.church_id, row.channel_id)
+      reachable = await this.audience(churchId, channelId)
     } catch (error) {
-      console.error(`Sending an update in ${row.channel_id} of ${row.church_id} failed`, error)
+      console.error(`Sending an update in ${channelId} of ${churchId} failed`, error)
       return
     }
+    const row = this.liveRow(churchId, channelId, id)
+    if (row === null) return
     const message = this.asItStands(row)
     const authorsCopy = withClientId(message, row.client_id)
     for (const { socket, holder } of reachable()) {
@@ -743,7 +757,8 @@ export class Channel extends DurableObject<Env> {
    * who may open the channel as a member reacts, in announcements too, where only some may post. An
    * admin who reads it only by oversight may not: oversight is read only. The directory is asked on
    * every reaction, so a role change takes effect on the next one, and before the message is looked
-   * for, so a holder who lost the channel is not told whether it is there.
+   * for, so a holder who lost the channel is not told whether it is there. A message deleted while
+   * its set is about to go out has none sent: the delete sent it to the admins who still see it.
    */
   private async handleReaction(ws: WebSocket, frame: ReactionFrame): Promise<void> {
     const holder = ws.deserializeAttachment() as SocketHolder
@@ -818,6 +833,7 @@ export class Channel extends DurableObject<Env> {
       console.error(`Sending a reaction in ${holder.channelId} of ${holder.churchId} failed`, error)
       return
     }
+    if (this.liveRow(holder.churchId, holder.channelId, frame.messageId) === null) return
     const reactions = this.reactionsByMessage(
       holder.churchId,
       holder.channelId,
@@ -862,7 +878,8 @@ export class Channel extends DurableObject<Env> {
    * Stores and broadcasts one send, once the church directory says its holder may post here, then
    * hands it to the alerts. The directory is asked on every send, so a role change takes effect on
    * the next message, and it keeps only the @mentions the channel's members can receive. A send
-   * that asks to be a team announcement or urgent, and may not be, is refused whole.
+   * that asks to be a team announcement or urgent, and may not be, is refused whole, and so is a
+   * text longer than `MAX_MESSAGE_LENGTH`, before the directory is asked.
    *
    * A send whose client ID its holder already used here is not posted again, so its @mentions are
    * not counted twice: the holder's socket gets the stored message again, or a `removed` frame when
@@ -884,8 +901,7 @@ export class Channel extends DurableObject<Env> {
           : { type: 'error', reason, clientId: frame.clientId },
       )
     if (frame.clientId !== null) {
-      const sent = this.sentBefore(holder, frame.clientId)
-      if (sent !== null) {
+      if (this.sentBefore(holder, frame.clientId) !== null) {
         // The stored copy carries its pins and reactions since, so it goes only to a socket that
         // may still read the channel, as every other frame does.
         let reachable: () => Reader[]
@@ -897,6 +913,9 @@ export class Channel extends DurableObject<Env> {
           return
         }
         if (!reachable().some((reader) => reader.socket === ws)) return
+        // Read after the wait, since it may have been deleted during it. The row itself is kept.
+        const sent = this.sentBefore(holder, frame.clientId)
+        if (sent === null) return
         send(
           ws,
           sent.deleted_at === null
@@ -905,6 +924,12 @@ export class Channel extends DurableObject<Env> {
         )
         return
       }
+    }
+    // Before the post gate, which counts the @mentions of a message it lets through. After the
+    // repeated send, so a longer message stored before the limit is still answered as stored.
+    if (frame.body.length > MAX_MESSAGE_LENGTH) {
+      answer(TOO_LONG)
+      return
     }
     let posted: Awaited<ReturnType<Channel['post']>>
     try {
@@ -1002,6 +1027,11 @@ export class Channel extends DurableObject<Env> {
       content.flags,
     )
     if (post.access !== 'granted') return { access: post.access }
+    // Nothing is awaited from here until the message is stored, so an image cannot be given up on
+    // in between.
+    if (content.image !== null && this.abandonedImages.delete(content.image.id)) {
+      throw new Error(`Image ${content.image.id} was given up on before it was posted`)
+    }
 
     const message: Message = {
       id: crypto.randomUUID(),
@@ -1078,13 +1108,26 @@ export class Channel extends DurableObject<Env> {
   }
 
   /**
+   * Gives up on an image whose post failed as the Worker sees it. Answers false when a message here
+   * has the image, deleted or not. Otherwise no message ever will, since a post of it that is still
+   * running is refused before it is stored, and the answer is true: its file may be deleted.
+   */
+  abandonImage(churchId: string, channelId: string, imageId: string): boolean {
+    if (this.image(churchId, channelId, imageId, { withDeleted: true }) !== null) return false
+    this.abandonedImages.add(imageId)
+    return true
+  }
+
+  /**
    * Sends the pushes the church directory's alert decision answers for one stored message. A
    * message deleted or removed before its pushes leave, while it waits in the queue or while the
-   * directory answers, is not pushed. One deleted while it waits is not handed to the directory
-   * either.
+   * directory or the registry answers, is not pushed. One deleted while it waits is not handed to
+   * the directory either. One deleted while Expo answers is in no later request, and a request
+   * already sent is not taken back.
    */
   private async alert(message: Message): Promise<void> {
-    if (this.liveRow(message.churchId, message.channelId, message.id) === null) return
+    const live = () => this.liveRow(message.churchId, message.channelId, message.id) !== null
+    if (!live()) return
     const targets = await this.env.CHURCH_DIRECTORY.getByName(message.churchId).alertTargets(
       message.churchId,
       message.channelId,
@@ -1095,9 +1138,12 @@ export class Channel extends DurableObject<Env> {
         urgent: message.urgent === true,
       },
     )
-    if (targets.pushes.length === 0) return
-    if (this.liveRow(message.churchId, message.channelId, message.id) === null) return
-    await sendPushes(this.env, message.churchId, pushMessages(message, targets, targets.pushes))
+    await sendPushes(
+      this.env,
+      message.churchId,
+      pushMessages(message, targets, targets.pushes),
+      live,
+    )
   }
 }
 
@@ -1119,6 +1165,9 @@ const POST_REFUSALS: Record<PostRefusal, string> = {
   'not-team-leader': "Only this team's leaders post team announcements here.",
   'not-urgent-sender': 'Only admins and chat admins mark a message urgent.',
 }
+
+/** The error frame a text over the limit gets. An installed app shows it word for word. */
+const TOO_LONG = `The message was not sent. It is longer than ${MAX_MESSAGE_LENGTH.toLocaleString('en-US')} characters.`
 
 /** A well-formed `react` or `unreact` frame. */
 interface ReactionFrame {

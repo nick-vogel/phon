@@ -9,6 +9,7 @@ import {
   refuseOutdatedApp,
 } from '../../src/app-version.ts'
 import { callerKey } from '../../src/caller-limits.ts'
+import { pushMessages } from '../../src/expo-push.ts'
 import { readFlag } from '../../src/flags.ts'
 
 describe('callerKey', () => {
@@ -104,6 +105,43 @@ describe('planningCenterBirthdate', () => {
     assert.equal(planningCenterBirthdate(null), null)
     assert.equal(planningCenterBirthdate(undefined), null)
     assert.equal(planningCenterBirthdate(19800502), null)
+  })
+})
+
+describe("a push's text", () => {
+  /** The text of the push for a message body, without its author. */
+  function textFor(body: string): string | undefined {
+    const message = {
+      id: 'm1',
+      churchId: 'riverside',
+      channelId: 'general',
+      authorId: 'ana',
+      body,
+      sentAt: '2026-12-28T10:00:00.000Z',
+      mentions: [],
+      reactions: [],
+      image: null,
+    }
+    const [push] = pushMessages(message, { channelName: 'general', authorName: 'Ana' }, [
+      { token: 'ExponentPushToken[ana]', badge: 0, interruptionLevel: 'active' },
+    ])
+    return push?.body.replace(/^Ana: /, '')
+  }
+
+  it('is cut before a character the limit falls inside, however many code points it has', () => {
+    // A face of two units, a family of four people joined into one, a flag, and e with an accent.
+    for (const character of [
+      '\u{1F600}',
+      '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}',
+      '\u{1F1F3}\u{1F1F1}',
+      'e\u0301',
+    ]) {
+      const inside = 'x'.repeat(180 - character.length + 1)
+      assert.equal(textFor(`${inside}${character} and more`), `${inside}…`)
+      const fits = `${'x'.repeat(180 - character.length)}${character}`
+      assert.equal(textFor(`${fits} and more`), `${fits}…`)
+      assert.equal(textFor(fits), fits)
+    }
   })
 })
 
