@@ -1,6 +1,8 @@
 import { env, exports } from 'cloudflare:workers'
 import { type ImagePosted, MAX_MESSAGE_LENGTH, type Message } from '@phon/api-types'
 import { describe, expect, it } from 'vitest'
+import { channelObjectName } from '../src/channel.ts'
+import { envWithChannel, holdDirectoryCall, passThrough, requestWith } from './support/bindings.ts'
 import {
   deleteMessage,
   fetchImage,
@@ -11,9 +13,11 @@ import {
   readHistory,
   seedChurch,
   setAlertLevel,
+  setChannelMembers,
 } from './support/church.ts'
 import { seedWithDevices, tokenOf } from './support/expo-push.ts'
 import { ana, announcements, ben, cy, dee, eli, general, staff } from './support/fixtures.ts'
+import { loggedWhile } from './support/logged.ts'
 
 const worship = { channelId: 'worship', name: 'worship', kind: 'open' as const }
 
@@ -307,6 +311,185 @@ describe('posting an image marked urgent or as a team announcement', () => {
       expect((await env.IMAGES.list({ prefix: `${churchId}/` })).objects).toEqual([])
     },
   )
+})
+
+// phon#156: the file goes to R2 before the channel is asked to post it.
+describe('the file of an image the channel does not post', () => {
+  const CAPTION = 'Ben and Cy by the lake'
+
+  /** The real Staff channel as the Worker calls it, and what it is called with. */
+  function staffOf(churchId: string) {
+    return env.CHANNEL.getByName(channelObjectName(churchId, 'staff'))
+  }
+  type PostArgs = Parameters<ReturnType<typeof staffOf>['postImage']>
+
+  function churchWithStaff() {
+    return seedChurch({ people: [ana, ben, cy, dee, eli], channels: [staff] })
+  }
+
+  /**
+   * Ben posts an image in Staff while the Worker's calls to that channel are answered by the given
+   * stand-ins, every other one by the real channel.
+   */
+  function benPosts(
+    churchId: string,
+    overrides: Record<string, (...args: never[]) => Promise<unknown>>,
+    images: object = env.IMAGES,
+  ) {
+    const form = new FormData()
+    form.set('image', new File([imageBytes('image/png')], 'photo', { type: 'image/png' }))
+    form.set('body', CAPTION)
+    const bindings = envWithChannel(
+      channelObjectName(churchId, 'staff'),
+      passThrough(staffOf(churchId), overrides),
+    )
+    return requestWith(
+      { ...bindings, IMAGES: images as R2Bucket },
+      churchId,
+      'ben',
+      '/channels/staff/images',
+      { method: 'POST', body: form },
+    )
+  }
+
+  /** Ben is taken out of Staff between the Worker's own check and the channel's. */
+  function takenOutFirst(churchId: string) {
+    return {
+      postImage: async (...args: PostArgs) => {
+        const without = ['cy', 'dee', 'eli']
+        expect((await setChannelMembers(churchId, 'ana', 'staff', without)).status).toBe(204)
+        return staffOf(churchId).postImage(...args)
+      },
+    }
+  }
+
+  async function filesOf(churchId: string): Promise<string[]> {
+    const { objects } = await env.IMAGES.list({ prefix: `${churchId}/` })
+    return objects.map(({ key }) => key)
+  }
+
+  /** The key of each stored message's image, as an admin, who sees deleted messages too. */
+  async function filesHeld(churchId: string): Promise<string[]> {
+    const { messages } = await readHistory(churchId, 'ana', 'staff')
+    return messages.flatMap(({ image }) => (image ? [`${churchId}/staff/${image.id}`] : []))
+  }
+
+  it('is deleted when the channel refuses the post', async () => {
+    const { churchId } = await churchWithStaff()
+
+    const response = await benPosts(churchId, takenOutFirst(churchId))
+
+    expect(response.status).toBe(404)
+    expect(await filesHeld(churchId)).toEqual([])
+    expect(await filesOf(churchId)).toEqual([])
+  })
+
+  it('stays when its delete fails, which is logged without the caption or the person, and the refusal is the same', async () => {
+    const { churchId } = await churchWithStaff()
+    const failing = passThrough(env.IMAGES, {
+      delete: async () => {
+        throw new Error('R2 is unavailable')
+      },
+    })
+    let status = 0
+
+    const lines = await loggedWhile(async () => {
+      status = (await benPosts(churchId, takenOutFirst(churchId), failing)).status
+    })
+
+    expect(status).toBe(404)
+    const [file] = await filesOf(churchId)
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain(file)
+    expect(lines[0]).not.toMatch(/lake|\bben\b/i)
+  })
+
+  it('is deleted when the call fails and no message was stored, and the failure is the same', async () => {
+    const { churchId } = await churchWithStaff()
+
+    const posting = benPosts(churchId, {
+      postImage: async () => {
+        throw new Error('Durable Object reset')
+      },
+    })
+
+    await expect(posting).rejects.toThrow('Durable Object reset')
+    expect(await filesOf(churchId)).toEqual([])
+  })
+
+  it.each([
+    ['', async () => {}],
+    [
+      ', though it has been deleted since',
+      async (churchId: string, messageId: string) => {
+        expect((await deleteMessage(churchId, 'ben', 'staff', messageId)).status).toBe(204)
+      },
+    ],
+  ])('stays when the call fails after the message was stored%s', async (_label, afterwards) => {
+    const { churchId } = await churchWithStaff()
+
+    const posting = benPosts(churchId, {
+      postImage: async (...args: PostArgs) => {
+        const posted = await staffOf(churchId).postImage(...args)
+        if (posted.access === 'granted') await afterwards(churchId, posted.message.id)
+        throw new Error('Network connection lost.')
+      },
+    })
+
+    await expect(posting).rejects.toThrow('Network connection lost.')
+    const files = await filesOf(churchId)
+    expect(files).toHaveLength(1)
+    expect(await filesHeld(churchId)).toEqual(files)
+  })
+
+  it('is never deleted from under a message the channel stores after the call failed', async () => {
+    const { churchId } = await churchWithStaff()
+    const held = await holdDirectoryCall(churchId, 'staff', 'postAccess')
+    let late: Promise<unknown> = Promise.resolve()
+
+    const posting = benPosts(churchId, {
+      postImage: async (...args: PostArgs) => {
+        late = staffOf(churchId)
+          .postImage(...args)
+          .catch(() => {})
+        await held.reached()
+        throw new Error('Network connection lost.')
+      },
+    })
+    await expect(posting).rejects.toThrow('Network connection lost.')
+    held.open()
+    await late
+    await held.restore()
+
+    expect(await filesHeld(churchId)).toEqual(await filesOf(churchId))
+    // The channel goes on posting.
+    const after = await posted(churchId, 'ben', 'staff')
+    expect(await filesHeld(churchId)).toContain(`${churchId}/staff/${after.image?.id}`)
+  })
+
+  it('stays when the channel cannot say whether a message has it, and the failure is the first one', async () => {
+    const { churchId } = await churchWithStaff()
+    let failure: unknown
+
+    const lines = await loggedWhile(async () => {
+      failure = await benPosts(churchId, {
+        postImage: async (...args: PostArgs) => {
+          await staffOf(churchId).postImage(...args)
+          throw new Error('Network connection lost.')
+        },
+        abandonImage: async () => {
+          throw new Error('Durable Object is overloaded.')
+        },
+      }).catch((error: unknown) => error)
+    })
+
+    expect(String(failure)).toContain('Network connection lost.')
+    const files = await filesOf(churchId)
+    expect(files).toHaveLength(1)
+    expect(await filesHeld(churchId)).toEqual(files)
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).not.toMatch(/lake|\bben\b/i)
+  })
 })
 
 describe('the metadata of a posted image', () => {

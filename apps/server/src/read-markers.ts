@@ -17,7 +17,8 @@ import type { Identity } from './identity.ts'
  * `GET /channels`: the channels a person may open, sorted by name, each of their own with its
  * `unread`, `mentions` and `lastMessage` from the channel's object, one call per channel, and the
  * `alertLevel` the directory answers. The last messages' authors are named in one more call to the
- * directory, and the person's unread mention total is set there to the sum of their `mentions`.
+ * directory, and the person's unread mention total is set there to the sum of their `mentions`, less
+ * any channel they lost meanwhile.
  * An oversight channel is passed through as the directory answers it, and so is a channel whose
  * object cannot give its summary: the failure is logged, and the mention total is left as it was,
  * since the sum would be short. Null when the directory does not know the person.
@@ -47,7 +48,7 @@ export async function channelList(env: Env, identity: Identity): Promise<Channel
     await setMentionTotal(
       directory,
       identity,
-      summaries.reduce((total, { summary }) => total + (summary.mentions ?? 0), 0),
+      summaries.map(({ summary }) => ({ channelId: summary.id, mentions: summary.mentions ?? 0 })),
     )
   }
   const authorIds = summaries.flatMap(({ lastPost }) => (lastPost ? [lastPost.authorId] : []))
@@ -69,16 +70,16 @@ export async function channelList(env: Env, identity: Identity): Promise<Channel
 }
 
 /**
- * Sets the person's unread mention total, the app icon's badge, to the sum the list computed. A
- * failed call is logged and the list still answers; the next load tries again.
+ * Sets the person's unread mention total, the app icon's badge, to the sum of what the list
+ * counted in each channel. A failed call is logged and the list still answers; the next load tries again.
  */
 async function setMentionTotal(
   directory: ReturnType<Env['CHURCH_DIRECTORY']['getByName']>,
   identity: Identity,
-  total: number,
+  counted: Array<{ channelId: string; mentions: number }>,
 ): Promise<void> {
   try {
-    await directory.setMentionTotal(identity, total)
+    await directory.setMentionTotal(identity, counted)
   } catch (error) {
     console.error(`Setting ${identity.personId}'s unread mention total failed`, error)
   }

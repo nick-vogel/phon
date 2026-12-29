@@ -1,4 +1,5 @@
 import {
+  type BirthdateChanged,
   type BirthdateRequestList,
   type BirthdateStatus,
   type ChannelAlerts,
@@ -20,7 +21,7 @@ import {
 import { refuseOutdatedApp } from './app-version.ts'
 import { approveBirthdate, enterBirthdate, type WriteRefusal } from './birthdates.ts'
 import { refuseLimitedCaller } from './caller-limits.ts'
-import { channelObjectName, HOLDER_HEADERS, type PostRefusal } from './channel.ts'
+import { type Channel, channelObjectName, HOLDER_HEADERS, type PostRefusal } from './channel.ts'
 import type { NewChannel, PostFlags, Refusal } from './church-directory.ts'
 import { type ChurchListCache, churchListRoute } from './church-list.ts'
 import { connectRoute } from './connect.ts'
@@ -34,12 +35,14 @@ import {
   methodNotAllowed,
   noContent,
   notFound,
+  parseJsonObject,
   readJsonObject,
   signInFirst,
 } from './http.ts'
 import type { Authenticate, Identity } from './identity.ts'
 import {
   acceptImage,
+  deleteImage,
   type ImageRefusal,
   imageKey,
   MAX_IMAGE_BYTES,
@@ -126,6 +129,11 @@ export function createWorker(deps: WorkerDeps): ExportedHandler<Env> {
       if (signIn !== null) return signIn
 
       const url = new URL(request.url)
+      // The one place a broken percent escape is answered, so no route below decodes one: it names
+      // nothing the church has.
+      if (!decodes(url.pathname)) {
+        return (await deps.authenticate(request, env)) === null ? signInFirst() : notFound()
+      }
       if (url.pathname === '/me') {
         const identity = await deps.authenticate(request, env)
         if (identity === null) return signInFirst()
@@ -205,16 +213,21 @@ export function createWorker(deps: WorkerDeps): ExportedHandler<Env> {
         const identity = await deps.authenticate(request, env)
         if (identity === null) return signInFirst()
         const personId = decodeURIComponent(birthdateRequestRoute[1] as string)
-        if (birthdateRequestRoute[2] !== undefined) {
-          if (request.method !== 'POST') return methodNotAllowed()
-          const approved = await approveBirthdate(env, identity, personId)
+        const approving = birthdateRequestRoute[2] !== undefined
+        if (request.method !== (approving ? 'POST' : 'DELETE')) return methodNotAllowed()
+        const seen = await birthdateSeen(request)
+        if (seen === null) return badRequest()
+        if (approving) {
+          const approved = await approveBirthdate(env, identity, personId, seen)
+          if (approved === 'changed') return birthdateChanged()
           return approved === 'approved' ? noContent() : refusedOrUnwritten(approved)
         }
-        if (request.method !== 'DELETE') return methodNotAllowed()
         const declined = await env.CHURCH_DIRECTORY.getByName(identity.churchId).declineBirthdate(
           identity,
           personId,
+          seen,
         )
+        if (declined === 'changed') return birthdateChanged()
         return declined === 'declined' ? noContent() : refused(declined)
       }
 
@@ -460,6 +473,16 @@ export function createWorker(deps: WorkerDeps): ExportedHandler<Env> {
   }
 }
 
+/** Whether every percent escape in a path decodes, and so in each part of it a route decodes. */
+function decodes(path: string): boolean {
+  try {
+    decodeURIComponent(path)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /**
  * `POST /channels`. A caller whose role may create no channel at all is refused before the body is
  * read, so the answer tells a member nothing about which kinds exist.
@@ -518,7 +541,8 @@ async function deleteMessage(
  * they may not open answers 404, and one they may only read 403. The image is checked and
  * loses its metadata, and a caption longer than `MAX_MESSAGE_LENGTH` answers 400. Then the image is
  * put in R2 under a key built from the caller's identity and the gated channel, and posted the way
- * a text message is.
+ * a text message is. A post the channel refuses has its file deleted, and one that fails has it
+ * deleted once the channel says no message has the image or will.
  */
 async function postImage(
   request: Request,
@@ -566,17 +590,53 @@ async function postImage(
   }
 
   const imageId = crypto.randomUUID()
-  await storeImage(env.IMAGES, imageKey(identity.churchId, channelId, imageId), image)
-  const posted = await env.CHANNEL.getByName(
-    channelObjectName(identity.churchId, channelId),
-  ).postImage(
-    { ...identity, channelId },
-    caption,
-    { id: imageId, contentType: image.contentType },
-    flags,
-  )
-  if (posted.access !== 'granted') return postRefused(posted.access)
+  const key = imageKey(identity.churchId, channelId, imageId)
+  await storeImage(env.IMAGES, key, image)
+  const channelName = channelObjectName(identity.churchId, channelId)
+  let posted: Awaited<ReturnType<Channel['postImage']>>
+  try {
+    posted = await env.CHANNEL.getByName(channelName).postImage(
+      { ...identity, channelId },
+      caption,
+      { id: imageId, contentType: image.contentType },
+      flags,
+    )
+  } catch (error) {
+    if (await abandonImage(env, identity.churchId, channelId, imageId)) {
+      await deleteImage(env.IMAGES, key)
+    }
+    throw error
+  }
+  if (posted.access !== 'granted') {
+    await deleteImage(env.IMAGES, key)
+    return postRefused(posted.access)
+  }
   return Response.json({ message: posted.message } satisfies ImagePosted, { status: 201 })
+}
+
+/**
+ * Whether the file of an image whose post failed may be deleted. The call can fail after the
+ * message was stored, or while the channel is still at it, so only the channel can say. When it
+ * cannot answer, that is logged and the file stays: a leftover file harms no one, and a posted
+ * message without its image does.
+ */
+async function abandonImage(
+  env: Env,
+  churchId: string,
+  channelId: string,
+  imageId: string,
+): Promise<boolean> {
+  try {
+    // A stub of its own: one whose call failed may fail every later call.
+    const channel = env.CHANNEL.getByName(channelObjectName(churchId, channelId))
+    return await channel.abandonImage(churchId, channelId, imageId)
+  } catch (error) {
+    console.error(
+      `Asking ${channelId} of ${churchId} about image ${imageId} failed; its file stays`,
+      error,
+    )
+    return false
+  }
 }
 
 /**
@@ -758,6 +818,22 @@ function refused(refusal: Refusal): Response {
     case 'conflict':
       return new Response('Conflict', { status: 409 })
   }
+}
+
+/** The 409 to an approval or a decline of a birthdate the person has replaced since. */
+function birthdateChanged(): Response {
+  return Response.json({ problem: 'birthdate-changed' } satisfies BirthdateChanged, { status: 409 })
+}
+
+/**
+ * The birthdate an approval or a decline names, the one the admin saw. Undefined for no body at all,
+ * as an older app sends, and null for a body that names none.
+ */
+async function birthdateSeen(request: Request): Promise<string | undefined | null> {
+  const text = await request.text()
+  if (text === '') return undefined
+  const birthdate = parseJsonObject(text)?.birthdate
+  return typeof birthdate === 'string' ? birthdate : null
 }
 
 /**
