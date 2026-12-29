@@ -9,11 +9,18 @@ import { findSignInButton } from './steps'
 
 // A signed-out start at `/`, the channel list, which the layout guards (phon#3).
 // The launch reads the session, the urgent setup answer and the appearance once each (phon#161).
+// The list of sign-outs to finish is read twice: beside the session, and to finish them.
 test('a signed-out cold start opens the sign-in screen, with each stored value read once', async () => {
   await startApp()
 
   expect(await findSignInButton()).toBeOnTheScreen()
   expect([...secureStoreReads].sort()).toEqual(
-    [SESSION_STORAGE_KEY, 'phon.urgent-setup-seen', 'phon.appearance'].sort(),
+    [
+      SESSION_STORAGE_KEY,
+      'phon.unfinished-sign-outs',
+      'phon.unfinished-sign-outs',
+      'phon.urgent-setup-seen',
+      'phon.appearance',
+    ].sort(),
   )
 })

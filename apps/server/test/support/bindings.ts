@@ -1,5 +1,6 @@
-import { createExecutionContext } from 'cloudflare:test'
+import { createExecutionContext, runInDurableObject } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
+import { type Channel, channelObjectName } from '../../src/channel.ts'
 import { REGISTRY_NAME } from '../../src/registry-name.ts'
 import { createWorker } from '../../src/worker.ts'
 import { withCaller } from './callers.ts'
@@ -52,20 +53,103 @@ export function passThrough(
   })
 }
 
-/** The Worker's bindings, with every `evict` on one channel object failing like a reset object. */
-export function envWithFailingEvict(objectName: string): Env {
-  const failing = {
-    evict: async () => {
-      throw new Error('Durable Object reset')
-    },
-  }
+/** The Worker's bindings, with one channel object answered by the given stub. */
+export function envWithChannel(objectName: string, channel: object): Env {
   const channels = new Proxy(env.CHANNEL, {
     get: (target, property) =>
       property === 'getByName'
-        ? (name: string) => (name === objectName ? failing : target.getByName(name))
+        ? (name: string) => (name === objectName ? channel : target.getByName(name))
         : Reflect.get(target, property),
   })
   return envWith(env, 'CHANNEL', channels)
+}
+
+/** The Worker's bindings, with every `evict` on one channel object failing like a reset object. */
+export function envWithFailingEvict(objectName: string): Env {
+  return envWithChannel(objectName, {
+    evict: async () => {
+      throw new Error('Durable Object reset')
+    },
+  })
+}
+
+/**
+ * Swaps the bindings a channel object itself uses, and answers what puts the real ones back. The
+ * Worker's own bindings stay as they are.
+ */
+export async function swapChannelEnv(
+  churchId: string,
+  channelId: string,
+  swapped: (real: Env) => Env,
+): Promise<() => Promise<void>> {
+  const channel = env.CHANNEL.getByName(channelObjectName(churchId, channelId))
+  let real: Env | undefined
+  await runInDurableObject(channel, (instance: Channel) => {
+    const holder = instance as unknown as { env: Env }
+    real = holder.env
+    holder.env = swapped(real)
+  })
+  return () =>
+    runInDurableObject(channel, (instance: Channel) => {
+      if (real !== undefined) (instance as unknown as { env: Env }).env = real
+    })
+}
+
+/**
+ * Holds the first call of one method of the stub given to `on` until the test opens it, and lets
+ * every later one through. `reached` resolves once that call is waiting. Both sides poll: the call
+ * runs in the calling object's context, and a test resumed from there could not touch its own
+ * sockets.
+ */
+function holdFirst(method: string) {
+  let waiting = false
+  let opened = false
+  const until = async (done: () => boolean) => {
+    const deadline = Date.now() + 4000
+    while (!done()) {
+      if (Date.now() >= deadline) throw new Error(`The held ${method} call waited too long`)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+  }
+  return {
+    /** The stub with that call held. A stub works only in the object that made it. */
+    on: (real: object) =>
+      passThrough(real, {
+        [method]: async (...args: never[]) => {
+          if (!waiting) {
+            waiting = true
+            await until(() => opened)
+          }
+          return Reflect.apply(Reflect.get(real, method), real, args) as Promise<unknown>
+        },
+      }),
+    reached: () => until(() => waiting),
+    open: () => {
+      opened = true
+    },
+  }
+}
+
+/** Holds the first of a kind of call a channel object makes to its church directory. */
+export async function holdDirectoryCall(
+  churchId: string,
+  channelId: string,
+  method: 'openersOf' | 'postAccess',
+) {
+  const held = holdFirst(method)
+  const restore = await swapChannelEnv(churchId, channelId, (real) =>
+    envWithDirectory(churchId, held.on(real.CHURCH_DIRECTORY.getByName(churchId)), real),
+  )
+  return { ...held, restore }
+}
+
+/** Holds the first `ownedBy` a channel object asks the registry, before it sends pushes. */
+export async function holdOwnedBy(churchId: string, channelId: string) {
+  const held = holdFirst('ownedBy')
+  const restore = await swapChannelEnv(churchId, channelId, (real) =>
+    envWithRegistry(held.on(real.CHURCH_REGISTRY.getByName(REGISTRY_NAME)), real),
+  )
+  return { ...held, restore }
 }
 
 /** The Worker's bindings, or the given ones, with the registry answered by the given stub. */

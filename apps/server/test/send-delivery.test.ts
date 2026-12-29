@@ -4,7 +4,7 @@ import { MAX_MESSAGE_LENGTH, type Message, type ServerFrame } from '@phon/api-ty
 import { describe, expect, it, vi } from 'vitest'
 import { Channel, channelObjectName } from '../src/channel.ts'
 import type { ChurchDirectory } from '../src/church-directory.ts'
-import { envWithDirectory, passThrough } from './support/bindings.ts'
+import { envWithDirectory, passThrough, swapChannelEnv } from './support/bindings.ts'
 import {
   deleteMessage,
   type MemberSocket,
@@ -45,11 +45,7 @@ async function failDirectory(
   churchId: string,
   calls: Array<'openersOf' | 'overseers' | 'postAccess'> = ['openersOf', 'postAccess'],
 ): Promise<() => Promise<void>> {
-  const channel = channelOf(churchId)
-  let real: Env | undefined
-  await runInDurableObject(channel, (instance: Channel) => {
-    const holder = instance as unknown as { env: Env }
-    real = holder.env
+  return swapChannelEnv(churchId, 'sunday-team', (real) => {
     const failing = async () => {
       throw new Error('Durable Object is overloaded.')
     }
@@ -57,12 +53,8 @@ async function failDirectory(
       real.CHURCH_DIRECTORY.getByName(churchId),
       Object.fromEntries(calls.map((call) => [call, failing])),
     )
-    holder.env = envWithDirectory(churchId, directory, real)
+    return envWithDirectory(churchId, directory, real)
   })
-  return () =>
-    runInDurableObject(channel, (instance: Channel) => {
-      if (real !== undefined) (instance as unknown as { env: Env }).env = real
-    })
 }
 
 /** The next frame of a type, skipping any other. */

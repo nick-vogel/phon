@@ -7,9 +7,10 @@ import type {
   SignInSession,
 } from '@phon/api-types'
 import { methodNotAllowed, NO_STORE, readJsonObject } from './http.ts'
+import { keyedHash } from './keyed-hash.ts'
 import { type Mailer, signInCodeEmail } from './mailer.ts'
 import { findEmailOwners } from './planning-center.ts'
-import { CHOICE_TOKEN, CHURCH_ID, hex, newChoiceToken, newSession, sha256 } from './session.ts'
+import { CHOICE_TOKEN, CHURCH_ID, newChoiceToken, newSession, sha256 } from './session.ts'
 
 /**
  * Email code sign-in, for a person whose only Planning Center login is Church Center, which
@@ -229,33 +230,6 @@ function churchAndAddress(body: Record<string, unknown>): EmailCodeRequest | nul
 /** The hash an address is stored by: one church's, ignoring case. */
 function hashAddress(env: Env, churchId: string, address: string): Promise<string> {
   return keyedHash(env, `${churchId}:${address.toLowerCase()}`)
-}
-
-/** The HMAC-SHA-256 of a text under the `EMAIL_HASH_KEY` secret's UTF-8 bytes, hex encoded. */
-async function keyedHash(env: Env, text: string): Promise<string> {
-  const encoder = new TextEncoder()
-  const key = await crypto.subtle.importKey(
-    'raw',
-    encoder.encode(emailHashKey(env)),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  )
-  return hex(await crypto.subtle.sign('HMAC', key, encoder.encode(text)))
-}
-
-/**
- * The `EMAIL_HASH_KEY` secret. Throws an error that names it when it is missing or empty, which
- * `wrangler dev` allows with only a warning, in place of Web Crypto's bare `DataError`.
- */
-function emailHashKey(env: Env): string {
-  const key: unknown = env.EMAIL_HASH_KEY
-  if (typeof key === 'string' && key !== '') return key
-  throw new Error(
-    'EMAIL_HASH_KEY is missing or empty, so email code sign-in cannot hash an address or a code. ' +
-      'For wrangler dev, set it in the local env that `pnpm dev:server` reads (see .env.example); ' +
-      'on the deployed Worker, push it from phon/prod.env in the secrets repo.',
-  )
 }
 
 /** Six uniformly random digits. */

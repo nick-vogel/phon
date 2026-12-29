@@ -207,12 +207,15 @@ export function newAdminPushes(
 /**
  * Sends a church's pushes to Expo, only to the devices the registry lists for that church: a row a
  * church still holds for a device that moved on reaches no one. When the registry cannot answer,
- * nothing is sent and the failure is logged, which keeps message text in its church.
+ * nothing is sent and the failure is logged, which keeps message text in its church. `stillDue` is
+ * asked right before each request to Expo, and nothing more is sent once it says no, as for a
+ * message deleted by then.
  */
 export async function sendPushes(
   env: Env,
   churchId: string,
   messages: ExpoPushMessage<object>[],
+  stillDue: () => boolean = () => true,
 ): Promise<void> {
   if (messages.length === 0) return
   let owned: Set<string>
@@ -226,6 +229,7 @@ export async function sendPushes(
   await sendToExpo(
     churchId,
     messages.filter((message) => owned.has(message.to)),
+    stillDue,
   )
 }
 
@@ -240,8 +244,13 @@ export async function sendPushes(
  * batch, so the batch is sent again as one request per project, and the tokens `details` leaves out
  * as one more. Those requests are not split again. The log names counts only, never a token.
  */
-async function sendToExpo(churchId: string, messages: ExpoPushMessage<object>[]): Promise<void> {
+async function sendToExpo(
+  churchId: string,
+  messages: ExpoPushMessage<object>[],
+  stillDue: () => boolean,
+): Promise<void> {
   for (let start = 0; start < messages.length; start += EXPO_BATCH_LIMIT) {
+    if (!stillDue()) return
     const batch = messages.slice(start, start + EXPO_BATCH_LIMIT)
     const refusal = await postToExpo(churchId, batch)
     if (refusal === null) continue
@@ -254,6 +263,7 @@ async function sendToExpo(churchId: string, messages: ExpoPushMessage<object>[])
       `Expo push refused ${batch.length} messages for holding tokens of ${groups.length} Expo projects; sending each apart`,
     )
     for (const group of groups) {
+      if (!stillDue()) return
       const again = await postToExpo(churchId, group)
       if (again !== null) {
         console.error(`Expo push refused ${group.length} messages with ${again.status}`)
