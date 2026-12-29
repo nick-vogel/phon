@@ -134,6 +134,13 @@ describe('the checks of the gate', () => {
     await until(() => expect(running.size).toBe(0))
   })
 
+  it('look at their own checkout, also from a git hook of another one', async () => {
+    vi.stubEnv('GIT_DIR', join(dir, 'elsewhere/.git'))
+    vi.stubEnv('GIT_WORK_TREE', join(dir, 'elsewhere'))
+    const here = node('process.exitCode = process.env.GIT_DIR || process.env.GIT_WORK_TREE ? 1 : 0')
+    expect(await runChecks({ here }, { print })).toEqual([])
+  })
+
   it('show the end of a long output, and name the file that holds all of it', async () => {
     const long = node(
       'for (let i = 1; i <= 500; i++) console.log("line " + i); process.exitCode = 1',

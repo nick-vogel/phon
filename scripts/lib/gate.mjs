@@ -4,6 +4,7 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { finished } from 'node:stream/promises'
+import { envWithoutGitDiscovery } from './repo-root.mjs'
 
 /** Every check, by name. `gate.test.mjs` holds this to what CI runs. */
 export const CHECKS = {
@@ -63,7 +64,11 @@ async function run([command, ...args], file, running) {
     }
     try {
       // A group of its own, so that stopping the gate stops what `pnpm` started too.
-      const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], detached: true })
+      const child = spawn(command, args, {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        detached: true,
+        env: envWithoutGitDiscovery(),
+      })
       running.add(child)
       child.stdout.pipe(log, { end: false })
       child.stderr.pipe(log, { end: false })
