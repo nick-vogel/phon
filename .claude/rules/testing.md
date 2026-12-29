@@ -44,4 +44,5 @@ without making a laptop chug.
    commit's. It took under a second on 2026-12-29, where copies of the whole checkout took 16 to 55 s. Every suite and check runs
    there. It borrows this checkout's packages through links, so pass `--install` before you edit a package's own files
    under `node_modules` there, or run pnpm with `--node-linker=hoisted`. Any other pnpm command that adds or removes
-   packages there leaves this checkout's alone. Remove the tree with `rm -rf` when done.
+   packages there leaves this checkout's alone. A tree made from such a changed tree can need `--install`, and the script
+   says so. Remove the tree with `rm -rf` when done.

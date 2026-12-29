@@ -265,6 +265,27 @@ describe('a scratch tree', { timeout: 30_000 }, () => {
     )
   })
 
+  it('needs `install` to be made from a tree where pnpm installed for one folder alone', async () => {
+    put('pnpm-workspace.yaml', 'packages:\n  - "apps/*"\n')
+    put('.npmrc', 'shared-workspace-lockfile=true\n')
+    put('vendor/lib/package.json', '{ "name": "lib", "version": "1.0.0" }\n')
+    put(
+      'apps/server/package.json',
+      '{ "name": "@scratch/server", "dependencies": { "lib": "file:../../vendor/lib" } }\n',
+    )
+    for (const folder of ['node_modules', 'apps/server/node_modules']) {
+      rmSync(join(root, folder), { recursive: true })
+    }
+    const install = await pnpm(root, '.', 'install --offline --no-frozen-lockfile')
+    expect(install).toMatchObject({ code: 0 })
+    const first = scratch()
+    expect(await pnpm(first, '.', 'prune')).toMatchObject({ code: 0 })
+
+    expect(() => makeScratchTree(first)).toThrow(/Pass --install/)
+    const second = makeScratchTree(first, { install: true })
+    expect(text(second, 'apps/server/node_modules/lib/package.json')).toContain('1.0.0')
+  })
+
   it("knows the checkout's origin/main, and cannot push to the checkout", () => {
     gitIn(root, 'checkout', '-q', '-b', 'work')
     put('apps/server/index.js', 'work\n')
