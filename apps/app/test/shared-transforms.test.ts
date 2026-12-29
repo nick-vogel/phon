@@ -146,13 +146,29 @@ describe('the store of compiled packages the checkouts share', () => {
     assert.equal(run(one, { mode: undefined }).compiled, true)
   })
 
-  it('compiles again once the app has a Babel configuration of its own, and when that changes', () => {
-    const one = checkout('one')
-    run(one)
-    put(join(one, 'apps/app/babel.config.js'), 'module.exports = {}')
-    assert.equal(run(one).compiled, true)
-    put(join(one, 'apps/app/babel.config.js'), 'module.exports = { plugins: [] }')
-    assert.equal(run(one).compiled, true)
+  // Such a file can load a plugin that reads anything at all, such as a build setting.
+  const ownConfigs: [string, string][] = [
+    ['apps/app/babel.config.js', 'module.exports = {}'],
+    ['apps/app/.babelrc', '{}'],
+    ['apps/app/package.json', '{ "babel": {} }'],
+    ['apps/app/.browserslistrc', 'last 1 version'],
+    ['package.json', '{ "browserslist": ["last 1 version"] }'],
+  ]
+  for (const [file, text] of ownConfigs) {
+    it(`shares nothing with a checkout that configures Babel in ${file}`, () => {
+      const one = checkout('one')
+      run(one)
+      put(join(one, file), text)
+      run(one)
+      assert.equal(run(one).compiled, true)
+      assert.equal(run(one, { mode: 'verify' }).compiled, true)
+    })
+  }
+
+  it('shares nothing with a checkout whose options name a Babel configuration', () => {
+    const [one, options] = [checkout('one'), { configFile: '/elsewhere/babel.js' }]
+    run(one, { options })
+    assert.equal(run(one, { options }).compiled, true)
   })
 
   it('compiles every time a file whose output names the app, and under coverage and --no-cache', () => {
@@ -177,16 +193,48 @@ describe('the store of compiled packages the checkouts share', () => {
     assert.equal(run(one, coverage).compiled, true)
   })
 
+  /** The Babel plugin of a checkout, with `days` between the install and the file's own time. */
+  function putPlugin(root: string, text: string, days: number) {
+    const plugin = join(root, 'node_modules/.pnpm/plugin@1.0.0/node_modules/plugin/index.js')
+    put(plugin, text)
+    const time = new Date(Date.now() + days * 86_400_000)
+    utimesSync(plugin, time, time)
+    return plugin
+  }
+
   it('keeps nothing from a Babel plugin that was edited after the install', () => {
     const one = checkout('one')
-    const plugin = join(one, 'node_modules/.pnpm/plugin@1.0.0/node_modules/plugin/index.js')
-    put(plugin, 'module.exports = {}')
-    const tomorrow = new Date(Date.now() + 86_400_000)
-    utimesSync(plugin, tomorrow, tomorrow)
-    require(plugin)
-
+    require(putPlugin(one, 'module.exports = {}', 1))
     run(one)
     assert.equal(run(one).compiled, true)
+  })
+
+  it('takes nothing that another version of a plugin made, also before the plugin is loaded', () => {
+    const [one, two] = [checkout('one'), checkout('two')]
+    const plugin = putPlugin(one, 'module.exports = {}', -1)
+    putPlugin(two, 'module.exports = {}', -1)
+    // Babel loads a plugin while it compiles, so the store learns of it only then.
+    const compile = babel.process
+    babel.process = (...ask) => {
+      require(plugin)
+      return compile(...ask)
+    }
+    try {
+      run(one)
+    } finally {
+      babel.process = compile
+    }
+    assert.equal(run(two).compiled, false)
+
+    for (const text of ['module.exports = { edited: true }', undefined]) {
+      if (text === undefined) rmSync(plugin.replace(one, two))
+      else putPlugin(two, text, -1)
+      assert.equal(run(two).compiled, true)
+      // The other version is no fault of the store's, so `verify` has nothing to compare.
+      assert.equal(run(two, { mode: 'verify' }).compiled, true)
+      rmSync(store, { recursive: true })
+      run(one)
+    }
   })
 
   it('fails under `verify` when the store holds other code than Babel makes now', () => {

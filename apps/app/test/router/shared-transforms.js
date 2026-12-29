@@ -30,8 +30,9 @@ const ENV_NAMES = /^(EXPO_|BABEL_|BROWSERSLIST|WORKLETS_|REANIMATED_|NODE_ENV$)/
 /** What the Expo preset replaces with a value of the app itself, so its output is the app's own. */
 const NAMES_THE_APP = /EXPO_ROUTER_APP_ROOT|EXPO_PROJECT_ROOT|APP_MANIFEST/
 
-/** Files in the app's folder that can change how Babel compiles a package. */
-const APP_CONFIG = /^(package\.json|\.browserslistrc|\.babelrc.*|babel\.config\..+)$/
+/** A file, or a field of `package.json`, that configures Babel or the browsers it compiles for. */
+const BABEL_FILE = /^(\.browserslistrc|browserslist|\.babelrc.*|babel\.config\..+)$/
+const BABEL_FIELD = /"(babel|browserslist)"\s*:/
 
 const INLINE_MAP = /\/\/# sourceMappingURL=data:application\/json;charset=utf-8;base64,\S+\s*$/
 
@@ -53,6 +54,20 @@ function portable(packagesRoot, appRoot) {
   }
 }
 
+/**
+ * Whether this checkout configures Babel itself. Such a configuration can load a plugin that reads
+ * anything, so nothing here can tell when its output changes. Babel looks for browsers in each
+ * folder above the app too.
+ */
+function configuresBabel(appRoot, options) {
+  if (typeof options.configFile === 'string') return true
+  for (let folder = appRoot; ; folder = path.dirname(folder)) {
+    if (fs.readdirSync(folder).some((name) => BABEL_FILE.test(name))) return true
+    if (BABEL_FIELD.test(read(path.join(folder, 'package.json')) ?? '')) return true
+    if (folder === path.dirname(folder)) return false
+  }
+}
+
 /** One name for everything but the file itself that decides what Babel makes of it. */
 function toolchain(packagesRoot, appRoot, options, pack) {
   return sha(
@@ -61,11 +76,7 @@ function toolchain(packagesRoot, appRoot, options, pack) {
     fs.readFileSync(path.join(packagesRoot, PACKAGES, 'lock.yaml')),
     process.version,
     pack(JSON.stringify(options)),
-    ...fs
-      .readdirSync(appRoot)
-      .filter((name) => APP_CONFIG.test(name))
-      .sort()
-      .flatMap((name) => [name, fs.readFileSync(path.join(appRoot, name))]),
+    fs.readFileSync(path.join(appRoot, 'package.json')),
     JSON.stringify(
       Object.entries(process.env)
         .filter(([name]) => ENV_NAMES.test(name))
@@ -75,23 +86,61 @@ function toolchain(packagesRoot, appRoot, options, pack) {
 }
 
 /**
- * Whether someone edited an installed package that is loaded here, such as a Babel plugin, after the
- * install. Its output must not reach the other checkouts. pnpm keeps a package's own, older times.
+ * The files of installed packages that are loaded into this process: the compiler, down to a plugin
+ * that Babel loads only when a file needs it. An entry names the ones that made it by their contents,
+ * and a checkout takes the entry only if it has the same files, loaded or not.
  */
-function makeEditCheck(packagesRoot) {
+function makeCompiler(packagesRoot, folder) {
   const installed = fs.statSync(path.join(packagesRoot, PACKAGES, 'lock.yaml')).mtimeMs
   const seen = new Set()
+  const loaded = []
+  const hashes = new Map()
+  const same = new Map()
   let edited = false
-  return () => {
+  let id = null
+
+  const hashOf = (name) => {
+    if (!hashes.has(name)) hashes.set(name, sha(read(path.join(packagesRoot, name)) ?? 'gone'))
+    return hashes.get(name)
+  }
+  const listOf = (name) => path.join(folder, 'compilers', `${name}.json`)
+
+  function look() {
     for (const file of Object.keys(require.cache)) {
-      if (edited || seen.has(file)) continue
+      if (seen.has(file)) continue
       seen.add(file)
       if (!file.startsWith(packagesRoot + PACKAGES)) continue
-      // A file that is gone was changed too.
+      // pnpm keeps a package's own, older times. A file that is gone was changed too.
       const { mtimeMs = Infinity } = fs.statSync(file, { throwIfNoEntry: false }) ?? {}
-      edited = mtimeMs > installed
+      if (mtimeMs > installed) edited = true
+      loaded.push(file.slice(packagesRoot.length))
+      id = null
     }
-    return edited
+  }
+  return {
+    /** Whether a loaded file was edited after the install, so its output must reach no other checkout. */
+    edited() {
+      look()
+      return edited
+    },
+    /** The name of the list of loaded files, which is in the store from then on. */
+    id() {
+      look()
+      if (id === null) {
+        const text = JSON.stringify(loaded.sort().map((name) => [name, hashOf(name)]))
+        id = sha(text)
+        if (read(listOf(id)) === null) write(listOf(id), text)
+      }
+      return id
+    },
+    /** Whether this checkout has each file of a list as the list has it. */
+    has(name) {
+      if (!same.has(name)) {
+        const files = JSON.parse(read(listOf(name)) ?? 'null')
+        same.set(name, files?.every(([file, hash]) => hashOf(file) === hash) ?? false)
+      }
+      return same.get(name)
+    },
   }
 }
 
@@ -174,18 +223,18 @@ function shareTransforms(base, options, { root = STORE, mode = process.env.PHON_
   if (mode === 'off') return base
   const stores = new Map()
 
+  /** The store for this checkout, or `null` for one that shares nothing. */
   function storeOf(packagesRoot, appRoot) {
     const id = `${packagesRoot}\0${appRoot}`
-    if (!stores.has(id)) {
-      const paths = portable(packagesRoot, appRoot)
-      const name = toolchain(packagesRoot, appRoot, options, paths.pack)
-      stores.set(id, {
-        ...paths,
-        folder: openStore(root, name),
-        toolchainEdited: makeEditCheck(packagesRoot),
-      })
-    }
+    if (!stores.has(id)) stores.set(id, makeStore(packagesRoot, appRoot))
     return stores.get(id)
+  }
+
+  function makeStore(packagesRoot, appRoot) {
+    if (configuresBabel(appRoot, options)) return null
+    const paths = portable(packagesRoot, appRoot)
+    const folder = openStore(root, toolchain(packagesRoot, appRoot, options, paths.pack))
+    return { ...paths, folder, compiler: makeCompiler(packagesRoot, folder) }
   }
 
   /** Where the store keeps this file, or `null` for a file it does not share. */
@@ -197,6 +246,7 @@ function shareTransforms(base, options, { root = STORE, mode = process.env.PHON_
     if (at === -1 || !cache || coverage || NAMES_THE_APP.test(source)) return null
 
     const store = storeOf(filename.slice(0, at), rootDir)
+    if (store === null) return null
     const callers = Object.entries(transformOptions).filter(([name]) => name.startsWith('supports'))
     const key = sha(
       filename.slice(at),
@@ -207,6 +257,14 @@ function shareTransforms(base, options, { root = STORE, mode = process.env.PHON_
     return { store, file: path.join(store.folder, key.slice(0, 2), `${key}.json`) }
   }
 
+  /** What the store holds for a file, if the compiler that made it is the one installed here. */
+  function find({ store, file }) {
+    const entry = read(file)
+    if (entry === null) return null
+    const end = entry.indexOf('\n')
+    return store.compiler.has(entry.slice(0, end)) ? entry.slice(end + 1) : null
+  }
+
   /** Compiles a file, keeps it, and fails where the store holds other code for it. */
   function compileInto({ store, file }, stored, ...source) {
     const result = base.process(...source)
@@ -214,7 +272,7 @@ function shareTransforms(base, options, { root = STORE, mode = process.env.PHON_
     if (stored !== null && stored !== text) {
       throw new Error(`The shared Jest store holds other code for ${source[1]}: ${file}`)
     }
-    if (stored === null && !store.toolchainEdited()) write(file, text)
+    if (stored === null && !store.compiler.edited()) write(file, `${store.compiler.id()}\n${text}`)
     return result
   }
 
@@ -226,7 +284,7 @@ function shareTransforms(base, options, { root = STORE, mode = process.env.PHON_
     if (mode !== 'verify') return
     const entry = entryOf(...source)
     if (entry === null) return
-    verified = { file: entry.file, result: compileInto(entry, read(entry.file), ...source) }
+    verified = { file: entry.file, result: compileInto(entry, find(entry), ...source) }
   }
 
   return {
@@ -243,7 +301,7 @@ function shareTransforms(base, options, { root = STORE, mode = process.env.PHON_
       const entry = entryOf(...source)
       if (entry === null) return base.process(...source)
       if (verified?.file === entry.file) return verified.result
-      const stored = read(entry.file)
+      const stored = find(entry)
       if (stored !== null && mode !== 'verify') return deserialize(entry.store.unpack(stored))
       return compileInto(entry, stored, ...source)
     },
