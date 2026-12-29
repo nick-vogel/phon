@@ -188,15 +188,13 @@ function shareTransforms(base, options, { root = STORE, mode = process.env.PHON_
     return stores.get(id)
   }
 
-  function process(source, filename, transformOptions) {
-    const compile = () => base.process(source, filename, transformOptions)
+  /** Where the store keeps this file, or `null` for a file it does not share. */
+  function entryOf(source, filename, transformOptions) {
     const at = filename.indexOf(PACKAGES)
     const { rootDir, cwd, cache } = transformOptions.config
     const coverage = transformOptions.collectCoverage || transformOptions.instrument
     // `cache` is false under `jest --no-cache`, which asks for a fresh compile.
-    if (at === -1 || !cache || coverage || NAMES_THE_APP.test(source)) {
-      return compile()
-    }
+    if (at === -1 || !cache || coverage || NAMES_THE_APP.test(source)) return null
 
     const store = storeOf(filename.slice(0, at), rootDir)
     const callers = Object.entries(transformOptions).filter(([name]) => name.startsWith('supports'))
@@ -206,20 +204,50 @@ function shareTransforms(base, options, { root = STORE, mode = process.env.PHON_
       store.pack(`${cwd}/`),
       JSON.stringify(callers.sort()),
     )
-    const file = path.join(store.folder, key.slice(0, 2), `${key}.json`)
+    return { store, file: path.join(store.folder, key.slice(0, 2), `${key}.json`) }
+  }
 
-    const stored = read(file)
-    if (stored !== null && mode !== 'verify') return deserialize(store.unpack(stored))
-    const result = compile()
+  /** Compiles a file, keeps it, and fails where the store holds other code for it. */
+  function compileInto({ store, file }, stored, ...source) {
+    const result = base.process(...source)
     const text = store.pack(serialize(result))
     if (stored !== null && stored !== text) {
-      throw new Error(`The shared Jest store holds other code for ${filename}: ${file}`)
+      throw new Error(`The shared Jest store holds other code for ${source[1]}: ${file}`)
     }
     if (stored === null && !store.toolchainEdited()) write(file, text)
     return result
   }
 
-  return { ...base, process }
+  // The file `verify` compiled last. Jest asks for a file's code right after its key.
+  let verified = null
+
+  /** Jest takes a file from its own cache without asking for its code, but always asks for its key. */
+  function verify(...source) {
+    if (mode !== 'verify') return
+    const entry = entryOf(...source)
+    if (entry === null) return
+    verified = { file: entry.file, result: compileInto(entry, read(entry.file), ...source) }
+  }
+
+  return {
+    ...base,
+    getCacheKey(...source) {
+      verify(...source)
+      return base.getCacheKey(...source)
+    },
+    async getCacheKeyAsync(...source) {
+      verify(...source)
+      return base.getCacheKeyAsync(...source)
+    },
+    process(...source) {
+      const entry = entryOf(...source)
+      if (entry === null) return base.process(...source)
+      if (verified?.file === entry.file) return verified.result
+      const stored = read(entry.file)
+      if (stored !== null && mode !== 'verify') return deserialize(entry.store.unpack(stored))
+      return compileInto(entry, stored, ...source)
+    },
+  }
 }
 
 module.exports = {

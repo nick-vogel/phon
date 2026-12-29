@@ -3,6 +3,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   utimesSync,
@@ -55,6 +56,8 @@ function setEnv(t: TestContext, name: string, value: string | undefined) {
 
 /** Babel's part: its output names the source, the file's own path and a source map, as Babel's does. */
 const babel = {
+  getCacheKey: (source: string) => `key of ${source}`,
+  getCacheKeyAsync: async (source: string) => `key of ${source}`,
   process(source: string, filename: string) {
     compiled.push(filename)
     const map = { version: 3, sources: [filename], mappings: 'AAAA' }
@@ -66,17 +69,33 @@ const babel = {
 
 type Run = { source?: string; file?: string; mode?: string; options?: object; jest?: object }
 
-/** What one Jest process of `root` gets for a file, and whether Babel had to compile it. */
-function run(root: string, how: Run = {}) {
+/** One Jest process of `root`, with a file to ask it for. */
+function jestOf(root: string, how: Run = {}) {
   const { source = SOURCE, file = PACKAGE, options, jest } = how
-  const before = compiled.length
   const appRoot = join(root, 'apps/app')
   // Without a mode of its own, a run has the ordinary one, whatever the developer's shell holds.
   const mode = 'mode' in how ? how.mode : 'share'
-  const { process } = shareTransforms(babel, options ?? { root: appRoot }, { root: store, mode })
+  const transformer = shareTransforms(babel, options ?? { root: appRoot }, { root: store, mode })
   const config = { rootDir: appRoot, cwd: appRoot, cache: true }
-  const result = process(source, join(root, file), { config, instrument: false, ...jest })
-  return { result, compiled: compiled.length > before }
+  const ask = [source, join(root, file), { config, instrument: false, ...jest }]
+  return { transformer, ask }
+}
+
+/** What one Jest process of `root` gets for a file, and whether Babel had to compile it. */
+function run(root: string, how: Run = {}) {
+  const before = compiled.length
+  const { transformer, ask } = jestOf(root, how)
+  return { result: transformer.process(...ask), compiled: compiled.length > before }
+}
+
+/** Puts other code in the one entry the store holds. */
+function spoil() {
+  const [entry = ''] = readdirSync(store, { recursive: true, encoding: 'utf8' }).filter((name) =>
+    /\w{64}\.json$/.test(name),
+  )
+  const text = readFileSync(join(store, entry), 'utf8')
+  assert.ok(text.includes(SOURCE))
+  writeFileSync(join(store, entry), text.replace(SOURCE, 'stale'))
 }
 
 describe('the store of compiled packages the checkouts share', () => {
@@ -175,11 +194,33 @@ describe('the store of compiled packages the checkouts share', () => {
     run(one)
     assert.equal(run(one, { mode: 'verify' }).compiled, true)
 
-    const [toolchain = ''] = readdirSync(store)
-    const [part = ''] = readdirSync(join(store, toolchain))
-    const [entry = ''] = readdirSync(join(store, toolchain, part))
-    put(join(store, toolchain, part, entry), JSON.stringify({ code: 'stale', map: null }))
+    spoil()
     assert.throws(() => run(one, { mode: 'verify' }), /holds other code/)
+  })
+
+  // With a warm cache of its own, Jest asks a transformer for a key and never for the code.
+  it('compares under `verify` as soon as Jest asks for a key, and compiles once for both', async () => {
+    const one = checkout('one')
+    run(one)
+    const { transformer, ask } = jestOf(one, { mode: 'verify' })
+    const before = compiled.length
+    assert.equal(transformer.getCacheKey(...ask), babel.getCacheKey(SOURCE))
+    assert.equal(compiled.length, before + 1)
+    assert.deepEqual(transformer.process(...ask), run(one).result)
+    assert.equal(compiled.length, before + 1)
+
+    spoil()
+    assert.throws(() => transformer.getCacheKey(...ask), /holds other code/)
+    await assert.rejects(transformer.getCacheKeyAsync(...ask), /holds other code/)
+  })
+
+  it('only compiles for a key under `verify`, and there only what it shares', () => {
+    const one = checkout('one')
+    for (const how of [{}, { mode: 'verify', file: 'apps/app/src/store.ts' }]) {
+      const { transformer, ask } = jestOf(one, how)
+      transformer.getCacheKey(...ask)
+    }
+    assert.deepEqual(compiled, [])
   })
 
   it('drops the store of a toolchain that nothing used for a month, and keeps a recent one', () => {
