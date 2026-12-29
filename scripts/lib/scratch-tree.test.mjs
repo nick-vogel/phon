@@ -259,6 +259,29 @@ describe('a scratch tree', { timeout: 30_000 }, () => {
     expect(existsSync(join(root, 'node_modules'))).toBe(false)
   })
 
+  it.each(['true', undefined])(
+    'gets packages of its own where the checkout has links to those of another, with CI=%s',
+    (ci) => {
+      vi.stubEnv('CI', ci)
+      put('pnpm-workspace.yaml', 'packages:\n  - "apps/*"\n')
+      put('apps/server/package.json', '{ "name": "@scratch/server" }\n')
+      put('pnpm-lock.yaml', `${LOCK}\n  apps/server: {}\n`)
+      for (const folder of ['', 'apps/server']) {
+        const away = join(root, '.git/other', folder)
+        mkdirSync(away, { recursive: true })
+        renameSync(join(root, folder, 'node_modules'), join(away, 'node_modules'))
+        symlinkSync(join(away, 'node_modules'), join(root, folder, 'node_modules'))
+      }
+      const before = everythingIn(join(root, '.git/other'))
+
+      const tree = scratch({ install: true })
+      expect(everythingIn(join(root, '.git/other'))).toEqual(before)
+      expect(lstatSync(join(tree, 'node_modules')).isDirectory()).toBe(true)
+      const own = lstatSync(join(tree, 'apps/server/node_modules'), { throwIfNoEntry: false })
+      expect(own?.isSymbolicLink() ?? false).toBe(false)
+    },
+  )
+
   it('runs pnpm commands that change packages, and leaves the packages of the checkout alone', async () => {
     put('pnpm-workspace.yaml', 'packages:\n  - "apps/*"\n')
     put('apps/server/package.json', '{ "name": "@scratch/server" }\n')

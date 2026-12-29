@@ -59,6 +59,14 @@ function carryUncommitted(root, tree) {
   }
 }
 
+/** The folders of the workspace's packages, without a link, which leads out of `tree`. */
+function workspaceFolders(tree) {
+  return ['apps', 'packages']
+    .filter((group) => isFolder(join(tree, group)))
+    .flatMap((group) => readdirSync(join(tree, group)).map((name) => join(group, name)))
+    .filter((folder) => isFolder(join(tree, folder)))
+}
+
 /** The lockfile of borrowed packages, for a tree made from this one. pnpm does not read it. */
 const BORROWED_LOCK = 'node_modules/.borrowed-lock.yaml'
 
@@ -67,7 +75,6 @@ const BORROWED_LOCK = 'node_modules/.borrowed-lock.yaml'
  * link to another workspace package of `root` stays relative, so it reaches the copy in the tree.
  */
 function linkPackages(root, from, to) {
-  rmSync(to, { recursive: true, force: true })
   mkdirSync(to)
   for (const name of readdirSync(from)) {
     const [source, target] = [join(from, name), join(to, name)]
@@ -105,14 +112,9 @@ function borrowPackages(root, tree) {
   }
   linkPackages(root, join(root, 'node_modules'), join(tree, 'node_modules'))
   copyFileSync(installed, join(tree, BORROWED_LOCK))
-  for (const group of ['apps', 'packages']) {
-    if (!isFolder(join(tree, group))) continue
-    for (const name of readdirSync(join(tree, group))) {
-      const own = join(group, name, 'node_modules')
-      if (isFolder(join(tree, group, name)) && existsSync(join(root, own))) {
-        linkPackages(root, join(root, own), join(tree, own))
-      }
-    }
+  for (const folder of workspaceFolders(tree)) {
+    const own = join(folder, 'node_modules')
+    if (existsSync(join(root, own))) linkPackages(root, join(root, own), join(tree, own))
   }
 }
 
@@ -137,6 +139,11 @@ export function makeScratchTree(root, { at, install = false } = {}) {
     git(tree, 'remote', 'set-url', '--push', 'origin', 'no-push-from-a-scratch-tree')
     git(tree, 'checkout', '--quiet', '--detach', commit.trim())
     if (at === undefined) carryUncommitted(root, tree)
+    // `node_modules/` in .gitignore names folders only, so git takes a link of that name for work.
+    // An install would go through it, to the packages of another checkout.
+    for (const folder of ['', ...workspaceFolders(tree)]) {
+      rmSync(join(tree, folder, 'node_modules'), { recursive: true, force: true })
+    }
     if (install) {
       execFileSync('pnpm', ['install', '--frozen-lockfile', '--prefer-offline'], {
         cwd: tree,
