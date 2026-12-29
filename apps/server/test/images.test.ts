@@ -1,5 +1,5 @@
 import { env, exports } from 'cloudflare:workers'
-import type { ImagePosted, Message } from '@phon/api-types'
+import { type ImagePosted, MAX_MESSAGE_LENGTH, type Message } from '@phon/api-types'
 import { describe, expect, it } from 'vitest'
 import {
   deleteMessage,
@@ -166,6 +166,26 @@ describe('posting an image', () => {
 
     expect(response.status).toBe(413)
     expect((await readHistory(churchId, 'ben', 'general')).messages).toEqual([])
+  })
+
+  // phon#156: 400, which an installed app shows as "The image could not be posted". A 413 or a 415
+  // would blame the picture, and a 403 or a 404 the channel.
+  it('refuses a caption past the message limit before the image is kept, and takes one exactly at it', async () => {
+    const { churchId } = await seedChurch({ people: [ben], channels: [general] })
+    const longest = 'a'.repeat(MAX_MESSAGE_LENGTH)
+
+    const refused = await postImage(churchId, 'ben', 'general', {
+      ...png(),
+      caption: `${longest}a`,
+    })
+
+    expect(refused.status).toBe(400)
+    expect((await env.IMAGES.list({ prefix: `${churchId}/` })).objects).toEqual([])
+    expect((await readHistory(churchId, 'ben', 'general')).messages).toEqual([])
+
+    const taken = await postImage(churchId, 'ben', 'general', { ...png(), caption: longest })
+    expect(taken.status).toBe(201)
+    expect(((await taken.json()) as ImagePosted).message.body).toBe(longest)
   })
 
   it('refuses an upload with no image part, or an empty one', async () => {
