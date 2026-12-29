@@ -1,4 +1,4 @@
-import { execFile, spawnSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import {
   existsSync,
   lstatSync,
@@ -12,12 +12,10 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { gitIn, initScratchRepo } from './scratch-repo.mjs'
 import { makeScratchTree } from './scratch-tree.mjs'
 
-const NO_INSTALLS = fileURLToPath(new URL('./no-installs.pnpmfile.cjs', import.meta.url))
 const LOCK = "lockfileVersion: '9.0'\n\nimporters:\n\n  .: {}\n"
 
 let root
@@ -37,6 +35,18 @@ function pnpm(tree, folder, line) {
       resolve({ folder, line, code: error?.code ?? 0, output: stdout + stderr })
     })
   })
+}
+
+/** Each path in `folder` with what it is: a file's text, or where a link leads. */
+function everythingIn(folder) {
+  return readdirSync(folder, { recursive: true })
+    .toSorted()
+    .map((name) => {
+      const path = join(folder, name)
+      const found = lstatSync(path)
+      if (found.isSymbolicLink()) return [name, readlinkSync(path)]
+      return [name, found.isFile() ? readFileSync(path, 'utf8') : 'folder']
+    })
 }
 
 const scratch = (options) => makeScratchTree(root, options)
@@ -60,7 +70,17 @@ describe('a scratch tree', { timeout: 30_000 }, () => {
     gitIn(root, 'commit', '-q', '-m', 'First commit')
     gitIn(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
     put('node_modules/.pnpm/lock.yaml', LOCK)
+    put('node_modules/.pnpm/tool@1/node_modules/@scope/tool/index.js', 'tool\n')
+    put('node_modules/.modules.yaml', '{}\n')
+    mkdirSync(join(root, 'node_modules/@scope'))
+    symlinkSync('../.pnpm/tool@1/node_modules/@scope/tool', join(root, 'node_modules/@scope/tool'))
+    put('node_modules/.bin/tool', 'run tool\n')
     put('apps/server/node_modules/.vite/results.json', '{}')
+    mkdirSync(join(root, 'apps/server/node_modules/@scope'))
+    symlinkSync(
+      '../../../../node_modules/.pnpm/tool@1/node_modules/@scope/tool',
+      join(root, 'apps/server/node_modules/@scope/tool'),
+    )
     symlinkSync('../../../packages/types', join(root, 'apps/server/node_modules/types'))
   }, 30_000)
   afterEach(() => {
@@ -150,7 +170,17 @@ describe('a scratch tree', { timeout: 30_000 }, () => {
 
   it("links the installed packages, and reaches its own copy of the workspace's", () => {
     const tree = scratch()
-    expect(lstatSync(join(tree, 'node_modules')).isSymbolicLink()).toBe(true)
+    for (const folder of ['node_modules', 'apps/server/node_modules']) {
+      expect(text(tree, folder, '@scope/tool/index.js')).toBe('tool\n')
+    }
+    // Nothing of pnpm's own, so an install there starts from nothing. The commands are copies.
+    expect(readdirSync(join(tree, 'node_modules')).toSorted()).toEqual([
+      '.bin',
+      '.borrowed-lock.yaml',
+      '@scope',
+    ])
+    writeFileSync(join(tree, 'node_modules/.bin/tool'), 'changed\n')
+    expect(text(root, 'node_modules/.bin/tool')).toBe('run tool\n')
     writeFileSync(join(tree, 'packages/types/index.js'), 'changed types\n')
     expect(text(tree, 'apps/server/node_modules/types/index.js')).toBe('changed types\n')
     expect(existsSync(join(tree, 'apps/server/node_modules/.vite'))).toBe(false)
@@ -161,7 +191,12 @@ describe('a scratch tree', { timeout: 30_000 }, () => {
     writeFileSync(join(tree, 'apps/server/index.js'), 'again\n')
     const second = makeScratchTree(tree)
     expect(text(second, 'apps/server/index.js')).toBe('again\n')
-    expect(realpathSync(join(second, 'node_modules'))).toBe(join(root, 'node_modules'))
+    expect(realpathSync(join(second, 'node_modules/@scope/tool'))).toBe(
+      join(root, 'node_modules/.pnpm/tool@1/node_modules/@scope/tool'),
+    )
+    expect(realpathSync(join(second, 'apps/server/node_modules/types'))).toBe(
+      join(second, 'packages/types'),
+    )
   })
 
   it("knows the checkout's origin/main, and cannot push to the checkout", () => {
@@ -193,68 +228,24 @@ describe('a scratch tree', { timeout: 30_000 }, () => {
     expect(existsSync(join(root, 'node_modules'))).toBe(false)
   })
 
-  it('stops each pnpm command that would change the packages of the checkout', async () => {
+  it('runs pnpm commands that change packages, and leaves the packages of the checkout alone', async () => {
     put('pnpm-workspace.yaml', 'packages:\n  - "apps/*"\n')
-    put(
-      'apps/server/package.json',
-      '{ "name": "@scratch/server", "scripts": { "test": "true" } }\n',
-    )
-    put('apps/server/src/main.js', '')
-    const tree = scratch()
-    // pnpm reads the guard of the folder it works in, so each folder with packages needs one.
+    put('apps/server/package.json', '{ "name": "@scratch/server" }\n')
+    const before = everythingIn(join(root, 'node_modules'))
+    const beforeApp = everythingIn(join(root, 'apps/server/node_modules'))
+    // One tree each, since a first install could hide what the second does to the checkout.
     const commands = [
-      ['.', 'install'],
-      ['.', '--loglevel info install'],
-      ['.', 'recursive install'],
-      ['.', 'it'],
-      ['.', '-C apps/server up'],
-      ['apps/server', 'up'],
+      ['.', 'install --offline'],
+      ['.', 'recursive install --offline'],
+      ['.', '-s rebuild'],
+      ['apps/server', 'up --offline'],
       ['apps/server', 'prune'],
-      ['apps/server', 'add nope'],
-      ['apps/server/src', 'up'],
     ]
-    const results = await Promise.all(commands.map(([folder, line]) => pnpm(tree, folder, line)))
-    expect(
-      results.filter(({ code, output }) => code === 0 || !output.includes('--install')),
-    ).toEqual([])
-    expect(text(root, 'node_modules/.pnpm/lock.yaml')).toBe(LOCK)
-    expect(readdirSync(join(root, 'node_modules'))).toEqual(['.pnpm'])
-
-    expect((await pnpm(tree, 'apps/server/src', 'test')).code).toBe(0)
-    expect(gitIn(tree, 'status', '--porcelain')).toBe(gitIn(root, 'status', '--porcelain'))
-    const own = scratch({ install: true })
-    expect(existsSync(join(own, 'apps/server/.pnpmfile.cjs'))).toBe(false)
-  })
-})
-
-describe('the pnpm commands a scratch tree refuses', () => {
-  const refused = (...args) => spawnSync('node', [NO_INSTALLS, ...args]).status !== 0
-
-  it.each([
-    [[]],
-    [['install', '--frozen-lockfile']],
-    [['--filter', '@phon/server', 'add', 'hono']],
-    [['-w', 'remove', 'vitest']],
-    [['-C', 'apps/app', 'up']],
-    [['--reporter', 'silent', 'install']],
-    [['--store-dir', '/tmp/store', 'install-test']],
-    [['-r', 'rebuild']],
-    [['m', 'install']],
-    [['recursive']],
-  ])('refuses pnpm %j', (args) => {
-    expect(refused(...args)).toBe(true)
-  })
-
-  it.each([
-    [['test']],
-    [['--filter', '@phon/server', 'test']],
-    [['exec', 'vitest', 'run', '-t', 'add']],
-    [['-s', 'lint']],
-    [['--filter', 'm', 'test', '-t', 'add']],
-    [['recursive', 'run', 'test']],
-    [['-r', 'exec', 'vitest', '-t', 'add']],
-    [['vitest', 'run', '-t', 'add']],
-  ])('runs pnpm %j', (args) => {
-    expect(refused(...args)).toBe(false)
+    const results = await Promise.all(
+      commands.map(([folder, line]) => pnpm(scratch(), folder, line)),
+    )
+    expect(results.filter(({ code }) => code !== 0)).toEqual([])
+    expect(everythingIn(join(root, 'node_modules'))).toEqual(before)
+    expect(everythingIn(join(root, 'apps/server/node_modules'))).toEqual(beforeApp)
   })
 })

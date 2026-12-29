@@ -1,6 +1,5 @@
 import { execFileSync } from 'node:child_process'
 import {
-  appendFileSync,
   copyFileSync,
   cpSync,
   existsSync,
@@ -15,11 +14,8 @@ import {
   symlinkSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { dirname, join, relative, sep } from 'node:path'
 import { envWithoutGitDiscovery } from './repo-root.mjs'
-
-const NO_INSTALLS = fileURLToPath(new URL('./no-installs.pnpmfile.cjs', import.meta.url))
 
 /** A problem the caller can solve, told in one line. */
 export class ScratchTreeError extends Error {}
@@ -60,14 +56,41 @@ function carryUncommitted(root, tree) {
   }
 }
 
+/** The lockfile of borrowed packages, for a tree made from this one. pnpm does not read it. */
+const BORROWED_LOCK = 'node_modules/.borrowed-lock.yaml'
+
 /**
- * Lets `tree` use the packages installed in `root`. The root's `node_modules` is a link. Each
- * workspace package gets its own folder of links, which are relative, so a link to another
- * workspace package reaches the copy in `tree`.
+ * Makes `to` a folder with a link to each package that the `node_modules` folder `from` holds. A
+ * link to another workspace package of `root` stays relative, so it reaches the copy in the tree.
+ */
+function linkPackages(root, from, to) {
+  rmSync(to, { recursive: true, force: true })
+  mkdirSync(to)
+  for (const name of readdirSync(from)) {
+    const [source, target] = [join(from, name), join(to, name)]
+    if (name === '.bin') cpSync(source, target, { recursive: true, verbatimSymlinks: true })
+    // The rest are caches, and pnpm's own files, which would lead an install to the checkout.
+    else if (name.startsWith('.')) continue
+    else if (name.startsWith('@')) linkPackages(root, source, target)
+    else {
+      const real = realpathSync(source)
+      const inRoot = relative(realpathSync(root), real).split(sep)
+      const ofWorkspace = inRoot[0] !== '..' && !inRoot.includes('node_modules')
+      symlinkSync(ofWorkspace ? readlinkSync(source) : real, target)
+    }
+  }
+}
+
+/**
+ * Lets `tree` use the packages installed in `root`, through folders of links. The folders are its
+ * own, so a pnpm command that changes packages there changes the links and not the checkout: a
+ * `node_modules` that is itself a link would lead `pnpm install` to rebuild the checkout's.
  */
 function borrowPackages(root, tree) {
-  const installed = join(root, 'node_modules/.pnpm/lock.yaml')
-  if (!existsSync(installed)) {
+  const installed = ['node_modules/.pnpm/lock.yaml', BORROWED_LOCK]
+    .map((file) => join(root, file))
+    .find((file) => existsSync(file))
+  if (installed === undefined) {
     throw new ScratchTreeError(`${root} has no packages installed. Run \`pnpm install\` there.`)
   }
   const wanted = readFileSync(join(tree, 'pnpm-lock.yaml'), 'utf8')
@@ -76,28 +99,17 @@ function borrowPackages(root, tree) {
       `the packages installed in ${root} are not the ones this tree's lockfile names. Pass --install.`,
     )
   }
-  symlinkSync(realpathSync(join(root, 'node_modules')), join(tree, 'node_modules'))
+  linkPackages(root, join(root, 'node_modules'), join(tree, 'node_modules'))
+  copyFileSync(installed, join(tree, BORROWED_LOCK))
   for (const group of ['apps', 'packages']) {
     if (!isFolder(join(tree, group))) continue
     for (const name of readdirSync(join(tree, group))) {
-      if (!isFolder(join(tree, group, name))) continue
-      // pnpm reads this file from the package it works in, and not from the root.
-      if (existsSync(join(tree, group, name, 'package.json'))) {
-        copyFileSync(NO_INSTALLS, join(tree, group, name, '.pnpmfile.cjs'))
-      }
       const own = join(group, name, 'node_modules')
-      if (existsSync(join(root, own))) {
-        cpSync(join(root, own), join(tree, own), {
-          recursive: true,
-          verbatimSymlinks: true,
-          // Vitest's and Vite's own caches.
-          filter: (path) => !path.endsWith('node_modules/.vite'),
-        })
+      if (isFolder(join(tree, group, name)) && existsSync(join(root, own))) {
+        linkPackages(root, join(root, own), join(tree, own))
       }
     }
   }
-  copyFileSync(NO_INSTALLS, join(tree, '.pnpmfile.cjs'))
-  appendFileSync(join(tree, '.git/info/exclude'), '\n/node_modules\n.pnpmfile.cjs\n')
 }
 
 /**
