@@ -29,7 +29,7 @@ The range covers `scripts/lib/scratch-tree.mjs` (+23 / −5), its test (+68 / �
 
 ## Confirmed Issues
 
-### 1. Two workspace groups pointing to the same directory stop tree creation (MEDIUM)
+### 1. Two workspace groups pointing to the same directory stop tree creation — MEDIUM
 
 - **Location:** `scripts/lib/scratch-tree.mjs:72-85,95-96,134-136`
 - **Attribution:** Introduced. The base's `workspaceFolders` at lines 63-68 skipped linked groups. The last change shown by `git log -S'path !== group && isFolder(full)'` was `eb9d93c` (phon#193 pre-PR review 1, open item follow-up: a linked folder of packages kept its packages from the tree). It removed the group filter without accounting for repeat destinations. The same fixture succeeded on the base.
@@ -64,7 +64,7 @@ Keep a set of resolved in-tree package destinations in the workspace enumeration
 - **Do not touch:** The install fallback and lockfile comparison. See the partial-install and failed-creation results below.
 - **Proof:** Run `node docs/reviews/phon-193/repro/workspace-aliases.mjs shared` from the repository root. HEAD exits 1 at the second mkdir. Both modes must run the dependency and exit 0. Also run `node docs/reviews/phon-193/repro/workspace-aliases.mjs group` to check that a unique linked group still works.
 
-### 2. An individually linked package can lose its only dependency (LOW)
+### 2. An individually linked package can lose its only dependency — LOW
 
 - **Location:** `scripts/lib/scratch-tree.mjs:33-37,66-85,134-136`
 - **Attribution:** Pre-existing, untouched in effect. The base at line 67 filtered on `isFolder(join(tree, folder))`. The replacement in `8de4694` (phon#193 pre-PR review 1, open item: a package folder that leads out of the tree let pnpm install behind it), found with `git log -S'filter((folder) => isFolder'`, still requires a real directory at the last path component. Both revisions failed identically.
