@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process'
+import { execFile, spawnSync } from 'node:child_process'
 import {
   existsSync,
   lstatSync,
@@ -27,6 +27,16 @@ let trees
 function put(file, text) {
   mkdirSync(dirname(join(root, file)), { recursive: true })
   writeFileSync(join(root, file), text)
+}
+
+/** Runs pnpm in a folder of `tree`, as CI does: without asking before it rebuilds the packages. */
+function pnpm(tree, folder, line) {
+  const options = { cwd: join(tree, folder), env: { ...process.env, CI: 'true' } }
+  return new Promise((resolve) => {
+    execFile('pnpm', line.split(' '), options, (error, stdout, stderr) => {
+      resolve({ folder, line, code: error?.code ?? 0, output: stdout + stderr })
+    })
+  })
 }
 
 const scratch = (options) => makeScratchTree(root, options)
@@ -162,14 +172,37 @@ describe('a scratch tree', { timeout: 30_000 }, () => {
     expect(existsSync(join(root, 'node_modules'))).toBe(false)
   })
 
-  it('stops an install that would change the packages of the checkout', () => {
+  it('stops each pnpm command that would change the packages of the checkout', async () => {
+    put('pnpm-workspace.yaml', 'packages:\n  - "apps/*"\n')
+    put(
+      'apps/server/package.json',
+      '{ "name": "@scratch/server", "scripts": { "test": "true" } }\n',
+    )
+    put('apps/server/src/main.js', '')
     const tree = scratch()
-    const env = { ...process.env, CI: 'true' }
-    const result = spawnSync('pnpm', ['install', '--offline'], { cwd: tree, env, encoding: 'utf8' })
-    expect(result.status).not.toBe(0)
-    expect(result.stdout + result.stderr).toContain('--install')
+    // pnpm reads the guard of the folder it works in, so each folder with packages needs one.
+    const commands = [
+      ['.', 'install'],
+      ['.', '--loglevel info install'],
+      ['.', 'recursive install'],
+      ['.', 'it'],
+      ['.', '-C apps/server up'],
+      ['apps/server', 'up'],
+      ['apps/server', 'prune'],
+      ['apps/server', 'add nope'],
+      ['apps/server/src', 'up'],
+    ]
+    const results = await Promise.all(commands.map(([folder, line]) => pnpm(tree, folder, line)))
+    expect(
+      results.filter(({ code, output }) => code === 0 || !output.includes('--install')),
+    ).toEqual([])
     expect(text(root, 'node_modules/.pnpm/lock.yaml')).toBe(LOCK)
     expect(readdirSync(join(root, 'node_modules'))).toEqual(['.pnpm'])
+
+    expect((await pnpm(tree, 'apps/server/src', 'test')).code).toBe(0)
+    expect(gitIn(tree, 'status', '--porcelain')).toBe(gitIn(root, 'status', '--porcelain'))
+    const own = scratch({ install: true })
+    expect(existsSync(join(own, 'apps/server/.pnpmfile.cjs'))).toBe(false)
   })
 })
 

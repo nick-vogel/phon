@@ -77,6 +77,10 @@ function borrowPackages(root, tree) {
   for (const group of ['apps', 'packages']) {
     if (!existsSync(join(tree, group))) continue
     for (const name of readdirSync(join(tree, group))) {
+      // pnpm reads this file from the package it works in, and not from the root.
+      if (existsSync(join(tree, group, name, 'package.json'))) {
+        copyFileSync(NO_INSTALLS, join(tree, group, name, '.pnpmfile.cjs'))
+      }
       const own = join(group, name, 'node_modules')
       if (existsSync(join(root, own))) {
         cpSync(join(root, own), join(tree, own), {
@@ -89,7 +93,7 @@ function borrowPackages(root, tree) {
     }
   }
   copyFileSync(NO_INSTALLS, join(tree, '.pnpmfile.cjs'))
-  appendFileSync(join(tree, '.git/info/exclude'), '\n/node_modules\n/.pnpmfile.cjs\n')
+  appendFileSync(join(tree, '.git/info/exclude'), '\n/node_modules\n.pnpmfile.cjs\n')
 }
 
 /**
