@@ -73,7 +73,7 @@ function workspaceFolders(tree) {
     const names = leadsToFolder(join(tree, group)) ? readdirSync(join(tree, group)) : []
     for (const path of [group, ...names.map((name) => join(group, name))]) {
       const full = join(tree, path)
-      if (path !== group && isFolder(join(tree, group)) && isFolder(full)) found.push(path)
+      if (path !== group && isFolder(full)) found.push(path)
       if (!leadsToFolder(full)) continue
       if (relative(tree, realpathSync(full)).split(sep)[0] === '..') {
         throw new ScratchTreeError(

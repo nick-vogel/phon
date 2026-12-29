@@ -157,7 +157,8 @@ describe('a scratch tree', { timeout: 30_000 }, () => {
     put('.git/elsewhere/package.json', '{}\n')
     renameSync(join(root, 'packages'), join(root, 'libs'))
     symlinkSync('libs', join(root, 'packages'))
-    expect(text(scratch(), 'packages/types/index.js')).toBe('types\n')
+    put('libs/types/node_modules/.bin/tool', 'run tool\n')
+    expect(text(scratch(), 'packages/types/node_modules/.bin/tool')).toBe('run tool\n')
 
     symlinkSync(join(root, '.git/elsewhere'), join(root, 'libs/out'))
     expect(() => scratch()).toThrow(ScratchTreeError)
