@@ -11,6 +11,7 @@ import {
   readlinkSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -59,12 +60,26 @@ function carryUncommitted(root, tree) {
   }
 }
 
-/** The folders of the workspace's packages, without a link, which leads out of `tree`. */
+/**
+ * The folders of the workspace's packages. A link to another folder of `tree` is left out, and one
+ * that leads out of `tree` is an error, since pnpm would install packages behind it.
+ */
 function workspaceFolders(tree) {
-  return ['apps', 'packages']
-    .filter((group) => isFolder(join(tree, group)))
-    .flatMap((group) => readdirSync(join(tree, group)).map((name) => join(group, name)))
-    .filter((folder) => isFolder(join(tree, folder)))
+  const found = []
+  for (const group of ['apps', 'packages']) {
+    const names = isFolder(join(tree, group)) ? readdirSync(join(tree, group)) : []
+    for (const path of [group, ...names.map((name) => join(group, name))]) {
+      const full = join(tree, path)
+      if (path !== group && isFolder(full)) found.push(path)
+      if (!existsSync(full) || !statSync(full).isDirectory()) continue
+      if (relative(tree, realpathSync(full)).split(sep)[0] === '..') {
+        throw new ScratchTreeError(
+          `${path} is a link that leads out of the checkout, and pnpm would install packages there. A scratch tree cannot hold it.`,
+        )
+      }
+    }
+  }
+  return found
 }
 
 /** The lockfile of borrowed packages, for a tree made from this one. pnpm does not read it. */

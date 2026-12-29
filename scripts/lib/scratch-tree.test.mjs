@@ -15,7 +15,7 @@ import {
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { gitIn, initScratchRepo } from './scratch-repo.mjs'
-import { makeScratchTree } from './scratch-tree.mjs'
+import { makeScratchTree, ScratchTreeError } from './scratch-tree.mjs'
 
 const LOCK = "lockfileVersion: '9.0'\n\nimporters:\n\n  .: {}\n"
 
@@ -67,6 +67,7 @@ describe('a scratch tree', { timeout: 30_000 }, () => {
     put('apps/server/index.js', 'one\n')
     put('apps/server/old.js', 'old\n')
     put('packages/types/index.js', 'types\n')
+    put('docs/index.md', 'docs\n')
     gitIn(root, 'add', '.')
     gitIn(root, 'commit', '-q', '-m', 'First commit')
     gitIn(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
@@ -122,19 +123,48 @@ describe('a scratch tree', { timeout: 30_000 }, () => {
     (how) => {
       symlinkSync('nowhere', join(root, 'broken'))
       put('.git/elsewhere/index.js', 'elsewhere\n')
-      put('.git/elsewhere/package.json', '{}\n')
-      put('.git/elsewhere/node_modules/.bin/tool', '')
-      rmSync(join(root, 'packages/types'), { recursive: true })
-      symlinkSync(join(root, '.git/elsewhere'), join(root, 'packages/types'))
+      rmSync(join(root, 'docs'), { recursive: true })
+      symlinkSync(join(root, '.git/elsewhere'), join(root, 'docs'))
       if (how === 'staged') gitIn(root, 'add', '.')
       const before = everythingIn(join(root, '.git/elsewhere'))
 
       const tree = scratch()
       expect(readlinkSync(join(tree, 'broken'))).toBe('nowhere')
-      expect(readlinkSync(join(tree, 'packages/types'))).toBe(join(root, '.git/elsewhere'))
+      expect(readlinkSync(join(tree, 'docs'))).toBe(join(root, '.git/elsewhere'))
       expect(everythingIn(join(root, '.git/elsewhere'))).toEqual(before)
     },
   )
+
+  // pnpm installs through such a link, in the tree and out of it.
+  it.each([
+    ['packages/types', false],
+    ['packages/types', true],
+    ['packages', false],
+    ['packages', true],
+  ])('refuses a checkout whose %s leads out of it, with install %s', (folder, install) => {
+    put('.git/elsewhere/package.json', '{}\n')
+    put('.git/elsewhere/node_modules/.bin/tool', '')
+    rmSync(join(root, folder), { recursive: true })
+    symlinkSync(join(root, '.git/elsewhere'), join(root, folder))
+    const before = everythingIn(join(root, '.git/elsewhere'))
+
+    expect(() => scratch({ install })).toThrow(ScratchTreeError)
+    expect(everythingIn(join(root, '.git/elsewhere'))).toEqual(before)
+    expect(readdirSync(trees)).toEqual([])
+  })
+
+  it('takes a package folder that leads to another one in the checkout, or nowhere, and a file that leads out', () => {
+    put('packages/types/node_modules/.bin/tool', 'run tool\n')
+    symlinkSync('types', join(root, 'packages/alias'))
+    symlinkSync('gone', join(root, 'packages/broken'))
+    put('.git/notes.md', 'notes\n')
+    symlinkSync(join(root, '.git/notes.md'), join(root, 'packages/notes.md'))
+    const tree = scratch()
+    expect(readlinkSync(join(tree, 'packages/alias'))).toBe('types')
+    expect(readlinkSync(join(tree, 'packages/broken'))).toBe('gone')
+    expect(text(tree, 'packages/notes.md')).toBe('notes\n')
+    expect(text(tree, 'packages/types/node_modules/.bin/tool')).toBe('run tool\n')
+  })
 
   // On a disk that ignores case, the new folder's path leads through the link.
   it('deletes nothing behind a link that became a folder with other capitals', () => {
@@ -150,18 +180,6 @@ describe('a scratch tree', { timeout: 30_000 }, () => {
     expect(text(root, '.git/elsewhere/index.js')).toBe('elsewhere\n')
     expect(lstatSync(join(tree, 'Lib')).isDirectory()).toBe(true)
     expect(text(tree, 'Lib/index.js')).toBe('own\n')
-  })
-
-  it('writes nothing behind a folder of packages that is a link', () => {
-    put('.git/elsewhere/types/package.json', '{}\n')
-    put('.git/elsewhere/types/node_modules/.bin/tool', '')
-    rmSync(join(root, 'packages'), { recursive: true })
-    symlinkSync(join(root, '.git/elsewhere'), join(root, 'packages'))
-    const before = everythingIn(join(root, '.git/elsewhere'))
-
-    const tree = scratch()
-    expect(readlinkSync(join(tree, 'packages'))).toBe(join(root, '.git/elsewhere'))
-    expect(everythingIn(join(root, '.git/elsewhere'))).toEqual(before)
   })
 
   it('holds a commit alone when one is named', () => {
