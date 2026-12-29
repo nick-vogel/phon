@@ -121,7 +121,7 @@ export interface GifSearchRefusal {
 }
 
 /** The flags the server reads, by name (phon#49). */
-export type FlagName = 'ops_gif_search'
+export type FlagName = 'ops_gif_search' | 'release_push_taps'
 
 /**
  * Each flag's value, as the server reads it. The app holds no value of its own: a flag missing

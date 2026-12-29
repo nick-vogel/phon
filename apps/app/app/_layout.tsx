@@ -10,6 +10,7 @@ import { forgetImages } from '../src/api/images'
 import { loadSession, useSession } from '../src/api/session'
 import { showMentionBadge } from '../src/app-badge'
 import { startCrashReporting } from '../src/crash-reporting'
+import { useOpenTappedPush } from '../src/open-tapped-push'
 import { loadOversightNotice, useOversightNotice } from '../src/oversight-notice'
 import { keepRegisteredForPush, setAppBadgeCount } from '../src/push'
 import { finishSignOuts } from '../src/sign-out'
@@ -88,6 +89,12 @@ export default function RootLayout() {
     if (session.token === null) return
     return keepRegisteredForPush()
   }, [session.token])
+
+  // A tapped notification waits behind every screen that comes before the channels.
+  useOpenTappedPush({
+    ready: ready && !updateRequired,
+    signedOut: session.loaded && session.token === null,
+  })
 
   // Signed out, there are no mentions to count, so the last member's number leaves the app icon,
   // and their photos leave the phone: when the session ends, whoever ended it, and at a signed-out
