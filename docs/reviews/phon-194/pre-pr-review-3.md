@@ -307,3 +307,17 @@ And in `scripts/gate.mjs`, call `await drainAll(running)` inside a once-guarded 
 ## Verdict
 
 Not ready to merge: 3 MEDIUM merge blockers (Findings 1, 2, and 3) and 2 LOW follow-ups (Findings 4 and 5). Fix Findings 1, 2, and 3 before merging; Findings 4 and 5 can follow up or be folded in.
+
+## Remediation: 2026-12-29
+
+| Finding    | Commit                                                                                                                     | Proof                                                                                                           | Comments added | Verify verdict               |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | -------------- | ---------------------------- |
+| 1 (MEDIUM) | `9d9d361` phon#194 pre-PR review 3 finding 1: a visitor on the gate's port ended the gate or kept it from ending           | red to green: `node docs/reviews/phon-194/repro/turn-tcp-probe.mjs`, and a test that connects, stays and resets | 2              | fixed                        |
+| 2 (MEDIUM) | `e395d5e` phon#194 pre-PR review 3 finding 2: a check in a new CI job, or after an install, was not compared with the gate | red to green: `node docs/reviews/phon-194/repro/ci-drift-bypass.mjs`, and 6 tests                               | 2              | fixed                        |
+| 3 (MEDIUM) | `7867823` phon#194 pre-PR review 3 finding 3: git variables of another repository aimed the privacy checks at it           | red to green: `node docs/reviews/phon-194/repro/git-dir-leak.mjs`, and a test                                   | 0              | fixed                        |
+| 4 (LOW)    | not fixed                                                                                                                  |                                                                                                                 |                | deferred, for the end report |
+| 5 (LOW)    | not fixed                                                                                                                  |                                                                                                                 |                | deferred, for the end report |
+
+## Approach decisions
+
+- Any key two spaces deep under `jobs:` starts a job, whatever its line holds, instead of a list of the forms a job's line can take (finding 2). An install is skipped only when its whole command is options. Everything else shows up as a missing check.
