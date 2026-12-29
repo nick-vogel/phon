@@ -1,104 +1,61 @@
-# Pre-PR review: phon#156 Drop the six unused colour bases (adversarial)
+# Pre-PR review: phon#156 a message has a length limit (adversarial)
 
-**Branch:** `phon-156-unused-themes` vs `origin/main` (merge-base `e243281e9a461e549af774c10320bf6f7a391df8`, Merge pull request #180 from nick-vogel/phon-10-shared-store)
-**Reviewed at:** HEAD `4752fb5b898336daa937f809248f3b5e50393634` (phon#156 pre-PR review 1), with no uncommitted changes and no untracked files. 5 files, +256 / −393
-**Reviewed against:** the brief for this branch (three criteria, quoted below), issue phon#156, `AGENTS.md` and `.claude/rules/`
+**Branch:** `phon-156-message-limit` vs `origin/main` (merge-base `e243281`, Merge pull request #180 from nick-vogel/phon-10-shared-store)
+**Reviewed at:** HEAD `e0598f9` (phon#156 pre-PR review 1) + 0 files with uncommitted changes, 10 files total, +296 / −41
+**Reviewed against:** the brief for this part of the epic (`brief-limit.md`, "a message has a length limit", kept in the asking session's scratchpad), `nick-vogel/phon#156` (the epic), `AGENTS.md`, `.claude/rules/public-repository.md`, `.claude/rules/testing.md`
 **Date:** 2026-12-28
-**Reviewer:** Claude Opus 5.6 (high), adversarial pass
-
-The brief's criteria:
-
-1. The six unused bases, and the test lines that only swept them, are gone.
-2. Every colour the app shows is the same as before.
-3. The source and conversion note stays, so a base can be made again.
+**Reviewer:** Claude Opus 5.6 (high) (effort not shown to the session), adversarial pass
 
 ## What was verified and how
 
-"Copy" means a temporary copy of `apps/app` from HEAD or from the merge-base ("the base"), since deleted.
+Eleven attacks ran. Each S attack ran in the server's Vitest setup, with the real Worker, Durable Objects, SQLite and test R2 bucket. Each A attack ran in the app's Jest router setup, with the real screen and chat library and a fake socket. The scratch files were deleted, since every attack held.
 
-| Check                                                                          | Method                                                                                                                                                  | Result                                   |
-| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
-| Setup: app suite on the branch head                                            | `pnpm test` in `apps/app`                                                                                                                               | 332 node tests and 180 router tests pass |
-| Setup: types, lint, private terms                                              | `pnpm --filter ./apps/app typecheck`, `biome check` on the theme folder and its test, `pnpm check:private` with and without `--range origin/main..HEAD` | No errors                                |
-| Attack 1: a colour or theme value differs from the base                        | Resolved 450 combinations of choice, phone scheme, font scale and accent on both versions, and compared each full result, key order included            | Held                                     |
-| Attack 2: a screen that changes its resolved tokens changes the shared palette | Overwrote `background` on each of those 450 results, then read `MIST`                                                                                   | Held                                     |
-| Attack 3: the note is not enough to make a base again                          | Followed the note from the pinned upstream file, and compared all seven bases, 36 values each, with `MIST` and the base's `BASES`                       | Held                                     |
-| Attack 4: the removed test lines also guarded mist                             | Broke one mist colour at a time and ran the theme tests on each version                                                                                 | **Broke** (finding 1)                    |
-| Attack 5: a caller still needs a removed name or field                         | `git grep` for the removed names, plus the type check                                                                                                   | Cleared                                  |
-| Attack 6: a stored or served church theme still carries `base`                 | `git grep` for every reader and writer of `ChurchTheme`                                                                                                 | Cleared                                  |
-| Attack 7: two writers, a retry or a failed call                                | Read the changed units                                                                                                                                  | Cleared                                  |
+| Check                                                                                                        | Method                                                                                                                                              | Result           |
+| ------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| Setup: the branch's own tests                                                                                | In `apps/server`, `vitest run` on `send-delivery`, `images` and `sessions`. In `apps/app`, `jest` on `channel-composer` and `channel-send-delivery` | 95 and 39 passed |
+| Setup: types                                                                                                 | `pnpm -r typecheck`                                                                                                                                 | Passed           |
+| Setup: the full suite and lint                                                                               | Not run in this pass                                                                                                                                | Not run          |
+| S1. A 3,000,000-character text with an @mention, sent three times, then a short one with the same `clientId` | Server, live socket                                                                                                                                 | Held             |
+| S2. Emoji at the boundary                                                                                    | Server, live socket                                                                                                                                 | Held             |
+| S3. Long, short and long again with one `clientId`, sent without waiting                                     | Server, live socket                                                                                                                                 | Held             |
+| S4. A too-long text on a socket whose session ended and whose close failed                                   | Server, live socket                                                                                                                                 | Held             |
+| S5. Captions with a line break at the limit, and longer ones                                                 | Server, `FormData` and a hand-built multipart body                                                                                                  | Held             |
+| A1. The server's refusal reaches the app                                                                     | App, router test                                                                                                                                    | Held             |
+| A2. A picked @mention takes the text past the limit                                                          | App, router test                                                                                                                                    | Held             |
+| A3. Alerts opened over a too-long text, then Back                                                            | App, router test                                                                                                                                    | Held             |
+| A4. The connection drops under a too-long text                                                               | App, router test                                                                                                                                    | Held             |
+| B1. The Worker's production bundle                                                                           | `wrangler deploy --dry-run` to a temporary folder                                                                                                   | Held             |
+| B2. The app's production bundles                                                                             | `expo export` for iOS and Android to a temporary folder                                                                                             | Held             |
+| The notice on a phone at the largest text size with the keyboard up                                          | Needs a device or simulator build                                                                                                                   | Not run          |
 
-**Overall:** Every colour is the same as before, the six bases are gone, and the note does rebuild a base. The one break is in the tests: the removed sweep also checked mist, so a malformed mist border, input or ring colour now passes the whole theme test file. It is a LOW follow-up, and nothing blocks the pull request.
+**Overall:** No attack broke the branch. The five acceptance criteria held on every path that ran. What no run covers is the look of the notice on a real phone.
 
 ## Confirmed Issues
 
-### 1. A malformed mist colour now passes the theme tests — LOW
-
-- **Location:** `apps/app/test/theme.test.ts:58` (the test that replaced the sweep)
-- **Attribution:** introduced. `git show e243281e9a461e549af774c10320bf6f7a391df8:apps/app/test/theme.test.ts` holds the sweep at lines 90 to 105, with `mist` in its `BASE_NAMES` list (line 33). `2a56804` (phon#156 Drop the six colour bases no church can have) removed it.
-- **Real-world trigger:** someone edits `mist.ts` by hand, or adds a base from the note, and drops a digit. No member meets this today, since every shipped value is right (attack 3). LOW, capped for want of a user path: upgrade if a malformed value is ever found in `mist.ts`.
-
-**Evidence** — the base asserted this for each base, mist included, in both modes:
-
-```ts
-for (const token of COLOUR_TOKENS) {
-  assert.match(resolved.tokens[token], HEX, `${base} ${resolved.mode} ${token}`)
-}
-```
-
-The branch keeps only two `notEqual` checks, on `background` and `foreground`.
-
-**Failure mode** — a sweep gave each of the 36 mist values three malformed forms (`#12345`, `#zzzzzz` and an empty string), 108 in all, and ran `theme.test.ts` and `app-icon.test.ts` on each version. The two versions disagreed on 30: the base failed each one, and the branch passed it.
-
-- `border`, `input` and `ring` pass in all three forms, in both modes, because no contrast check reads them.
-- Many text and surface colours pass one digit short, `destructive` in light among them, because the contrast helper reads the short last pair as a small number.
-
-React Native's own colour parser returns `null` for `#e7000`, `#e3e7e` and `#zzzzzz`, so such a value is not a colour on the phone. With light `border`, `input` and `ring` all malformed in a copy, the 180 router tests and `tsc --noEmit -p .` passed too. Of the 318 node tests that ran there, 316 passed. The other two files, `chat-patch-worklets.test.ts` and `notification-channels.test.ts`, failed for files the copy lacked, failed the same way with the right colours, and name neither the theme nor mist.
-
-**Recommended fix** — put the format check back for the one base that remains, over every colour the theme resolves:
-
-```diff
---- a/apps/app/test/theme.test.ts
-+++ b/apps/app/test/theme.test.ts
-@@
- // right to a finger; a Simulator/device walk covers visual rendering.
-+const HEX = /^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i
- // WCAG 2.1 SC 1.4.11 Non-text Contrast (3:1 minimum for UI components and graphical objects).
-@@
-     assert.notEqual(light?.tokens.foreground, dark?.tokens.foreground)
-   })
- 
-+  it('gives every colour in both modes a six or eight digit hex value', () => {
-+    for (const choice of ['light', 'dark'] as const) {
-+      const { tokens } = resolveTheme({ church: DEFAULT_THEME, choice, scheme: null })
-+      for (const [token, value] of Object.entries(tokens)) {
-+        if (typeof value === 'string') assert.match(value, HEX, `${choice} ${token}`)
-+      }
-+    }
-+  })
-+
-   it('chooses mode from explicit Light/Dark override or falls back to phone scheme and light default', () => {
-```
-
-This diff ran in a copy: the 20 theme tests, `tsc --noEmit -p .` and the biome check passed, and all five broken colours in the repro were caught.
-
-**Remediation brief**
-
-- **Design intent:** `mist.ts` holds the 18 shadcn colours per mode, converted by hand from upstream. `resolveTheme` spreads them, replaces `primary` and `primaryForeground` with the church accent, and adds `primaryText`, `mention` and `primarySoft`. Every colour must be a hex value of six digits, or eight with alpha. The type is `string`, so only a test can hold that.
-- **Full surface:** `apps/app/test/theme.test.ts` alone. `apps/app/src/theme/mist.ts:37` and `apps/app/src/theme/theme.ts:141` are what it reads, and neither changes.
-- **Must preserve:** the fix removes no line. Keep `gives light and dark their own surfaces`, the contrast tests, and the ability to hold eight digits (dark `border` and `input` carry alpha). The non-colour tokens (`radius`, `spacing`, `type`, `iconSize`) are numbers or objects, and the `typeof` check skips them. A colour that resolves to a non-string would be skipped too, and the type check covers that case.
-- **Do not touch:** the values in `mist.ts`, which are right (attack 3 in Reviewed and Dismissed). Do not assert exact hex values: `.claude/rules/testing.md` rule 2 forbids mirrors of the colour objects. A format check is not one.
-- **Proof:** `node docs/reviews/phon-156/repro/broken-base-colour.mjs` from the repo root. It exits 1 now, with "5 of 5 broken colours pass the theme tests", and must exit 0 after the fix. It works in a temporary folder that it deletes, and holds two controls: the right colours must pass, and a garbage background must fail.
+None.
 
 ## Reviewed and Dismissed
 
-- Attack 1, a colour or theme value differs from the base: held: all 450 resolved themes are equal, `MIST` equals the base's `BASES.mist`, and `DEFAULT_THEME` differs only by the removed `base` field.
-- Attack 2, a change to resolved tokens reaches the shared palette: held: `MIST` kept its values after each of the 450 overwrites.
-- Attack 3, the note cannot rebuild a base: held: the pinned upstream link answered, and its steps gave all 36 values of each of the seven bases, with no mismatch.
-- Attack 5, a caller still needs `BASES`, `BaseName`, `bases.ts` or `church.base`: cleared: `apps/app/src/theme/theme.ts:2`, the only import of the palette, and no tracked file outside `docs/reviews/` names a removed one.
-- Attack 6, a stored or served church theme still carries `base`: cleared: `apps/app/src/theme/use-theme.ts:16`, the app only ever resolves `DEFAULT_THEME`, and nothing under `apps`, `packages` or `scripts` stores or sends a `ChurchTheme`.
-- Attack 7, concurrency and failure paths: cleared: `apps/app/src/theme/theme.ts:141`, the changed units are constants and a synchronous function with no shared state, network or storage.
+- S1, a text of the size that used to fail at the INSERT: held: each of three sends got an `error` frame that names 4,000 characters and carries the `clientId`, Ben's mention total stayed 0, and the short text sent next with the same `clientId` was stored once and counted once.
+- S2, characters of two code units: held: 2,000 thumbs-up emoji (length 4,000) were stored whole, and one more letter or one more emoji was refused.
+- S3, one `clientId` on a long, a short and a long text in a row: held: the answers were `error`, the stored short message, and that same stored message again, with one mention counted.
+- S4, a too-long text from an ended session: held: nothing was stored, and the socket got no message of the channel. It got the length error and stayed open until the channel's next broadcast, which closed it with 4403, where a storable text closes it at once (`apps/server/test/sessions.test.ts`, "sends nothing more to a socket whose close failed"). An empty text from such a socket is answered the same way, so a text refused for its own shape is refused before the session is looked at. The brief asks for that order.
+- S5, captions: held: a caption of 4,000 characters that ends in a line break answered 201 as `FormData` and as a hand-built part, so the line break is not counted twice. One of 4,001 characters and one of 2,001 emoji answered 400, and the bucket held no new image.
+- A1, an installed app and the refusal: held: the message showed "Not sent" with its text and the server's reason, and did so again after Send again. It ran on this branch's app. `pending-sends.ts` and `notice-banner.ts`, which decide this, are unchanged from the base.
+- A2, a mention picked near the limit: held: the text stayed whole with the name in it, the notice showed, Send was off, and nothing was sent. The shortened text then went out with the mention.
+- A3, leaving for Alerts and coming back: held: the text, the notice and the Urgent choice were still there, and a tap on Send sent nothing.
+- A4, a dropped connection: held: the Reconnect banner and the length notice both showed, the text stayed, and nothing was sent, also after the text was shortened while offline.
+- B1, `@phon/api-types` now holds a runtime value in the Worker: held: the bundle built, and the constant and both checks are in it.
+- B2, the same in the app: held: both bundles built, and each holds the notice's text.
+- A too-long message sent again from the app's memory: cleared: `apps/app/app/channels/[channelId].tsx:159`, not-sent messages live only in the screen's state, and each came through the Send button, which takes no text over the limit.
+- Another way out of the composer, such as Return, the greeting sticker or an attachment: cleared: `apps/app/app/channels/[channelId].tsx:975` turns the greeting off, and the library's `Composer.js` sends on Return only for a one-line field, which this screen does not ask for.
+- A photo or GIF picked while the text is too long: cleared: `apps/app/app/channels/[channelId].tsx:761` and `:792`, neither handler touches the text.
+- A long caption typed in the app: cleared: `apps/app/app/channels/[channelId].tsx:813`, the photo grid is off, and the library shows its caption field only for photos picked in that grid.
+- A caption of more than 4,000 spaces, which was posted as no caption before and is now refused: cleared: `apps/app/app/channels/[channelId].tsx:813`, the app always sends an empty caption, so no client in the repository sends one.
+- A huge or repeated `mentions` list that passes the post gate and then fails at the INSERT: cleared: `apps/server/src/church-directory.ts:2943`, `keptMentions` keeps each reachable person once, up to `MAX_MENTIONS`.
+- An image posted past the Worker's caption check: cleared: `apps/server/src/worker.ts:551`, the only caller of the channel's `postImage` is that route, after the check.
+- The notice cut or squeezed on a phone at the largest text size with the keyboard up: not run: it needs a device or simulator build, and this pass ran none. By reading, `apps/app/src/ui/banner.tsx` sets no line limit and its row wraps.
 
 ## Verdict
 
-One proven break, LOW: a follow-up, not a merge blocker. No break of MEDIUM or higher.
+No proven break. Nothing from this pass blocks the pull request, and it leaves no follow-up.
