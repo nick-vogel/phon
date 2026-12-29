@@ -30,9 +30,6 @@ function git(cwd, ...args) {
   })
 }
 
-/** Whether `path` is a folder itself. A link to one leads out of the tree. */
-const isFolder = (path) => lstatSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false
-
 /** Whether `path` is a folder, or a link to one. */
 const leadsToFolder = (path) => existsSync(path) && statSync(path).isDirectory()
 
@@ -64,22 +61,25 @@ function carryUncommitted(root, tree) {
 }
 
 /**
- * The folders of the workspace's packages. A link to another folder of `tree` is left out, and one
- * that leads out of `tree` is an error, since pnpm would install packages behind it.
+ * The root of `tree` and the folders of its workspace's packages, each once and by its real path in
+ * `tree`, since a link can be a second name for one. A link that leads out of `tree` is an error:
+ * pnpm would install packages behind it.
  */
 function workspaceFolders(tree) {
-  const found = []
+  const found = new Set([''])
+  const pathInTree = (path) => {
+    const real = relative(tree, realpathSync(join(tree, path)))
+    if (real.split(sep)[0] !== '..') return real
+    throw new ScratchTreeError(
+      `${path} is a link that leads out of the scratch tree, and pnpm would install packages there.`,
+    )
+  }
   for (const group of ['apps', 'packages']) {
-    const names = leadsToFolder(join(tree, group)) ? readdirSync(join(tree, group)) : []
-    for (const path of [group, ...names.map((name) => join(group, name))]) {
-      const full = join(tree, path)
-      if (path !== group && isFolder(full)) found.push(path)
-      if (!leadsToFolder(full)) continue
-      if (relative(tree, realpathSync(full)).split(sep)[0] === '..') {
-        throw new ScratchTreeError(
-          `${path} is a link that leads out of the scratch tree, and pnpm would install packages there.`,
-        )
-      }
+    if (!leadsToFolder(join(tree, group))) continue
+    pathInTree(group)
+    for (const name of readdirSync(join(tree, group))) {
+      const path = join(group, name)
+      if (leadsToFolder(join(tree, path))) found.add(pathInTree(path))
     }
   }
   return found
@@ -116,7 +116,7 @@ function linkPackages(root, from, to) {
  * own, so a pnpm command that changes packages there changes the links and not the checkout: a
  * `node_modules` that is itself a link would lead `pnpm install` to rebuild the checkout's.
  */
-function borrowPackages(root, tree) {
+function borrowPackages(root, tree, folders) {
   const installed = ['node_modules/.pnpm/lock.yaml', BORROWED_LOCK]
     .map((file) => join(root, file))
     .find((file) => existsSync(file))
@@ -129,12 +129,11 @@ function borrowPackages(root, tree) {
       `the packages installed in ${root} are not the ones this tree's lockfile names. Pass --install.`,
     )
   }
-  linkPackages(root, join(root, 'node_modules'), join(tree, 'node_modules'))
-  copyFileSync(installed, join(tree, BORROWED_LOCK))
-  for (const folder of workspaceFolders(tree)) {
+  for (const folder of folders) {
     const own = join(folder, 'node_modules')
     if (existsSync(join(root, own))) linkPackages(root, join(root, own), join(tree, own))
   }
+  copyFileSync(installed, join(tree, BORROWED_LOCK))
 }
 
 /**
@@ -160,7 +159,8 @@ export function makeScratchTree(root, { at, install = false } = {}) {
     if (at === undefined) carryUncommitted(root, tree)
     // `node_modules/` in .gitignore names folders only, so git takes a link of that name for work.
     // An install would go through it, to the packages of another checkout.
-    for (const folder of ['', ...workspaceFolders(tree)]) {
+    const folders = workspaceFolders(tree)
+    for (const folder of folders) {
       rmSync(join(tree, folder, 'node_modules'), { recursive: true, force: true })
     }
     if (install) {
@@ -169,7 +169,7 @@ export function makeScratchTree(root, { at, install = false } = {}) {
         // The caller reads the path from stdout.
         stdio: ['ignore', 2, 2],
       })
-    } else borrowPackages(root, tree)
+    } else borrowPackages(root, tree, folders)
     return tree
   } catch (error) {
     rmSync(tree, { recursive: true, force: true })

@@ -164,6 +164,20 @@ describe('a scratch tree', { timeout: 30_000 }, () => {
     expect(() => scratch()).toThrow(ScratchTreeError)
   })
 
+  it('borrows once for a folder of packages that two names lead to', () => {
+    put('apps/server/node_modules/.bin/tool', 'run tool\n')
+    rmSync(join(root, 'packages'), { recursive: true })
+    symlinkSync('apps', join(root, 'packages'))
+    expect(text(scratch(), 'packages/server/node_modules/.bin/tool')).toBe('run tool\n')
+  })
+
+  it('borrows for a package that only a link in the workspace leads to', () => {
+    put('libs/tool/node_modules/.bin/tool', 'run tool\n')
+    put('libs/tool/index.js', 'tool\n')
+    symlinkSync('../libs/tool', join(root, 'packages/tool'))
+    expect(text(scratch(), 'packages/tool/node_modules/.bin/tool')).toBe('run tool\n')
+  })
+
   it('takes a package folder that leads to another one in the checkout, or nowhere, and a file that leads out', () => {
     put('packages/types/node_modules/.bin/tool', 'run tool\n')
     symlinkSync('types', join(root, 'packages/alias'))
