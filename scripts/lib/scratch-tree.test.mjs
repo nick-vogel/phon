@@ -197,6 +197,14 @@ describe('a scratch tree', { timeout: 30_000 }, () => {
     expect(existsSync(join(tree, 'apps/server/node_modules/.vite'))).toBe(false)
   })
 
+  it('can be made when a workspace package that others link to is gone', () => {
+    rmSync(join(root, 'packages/types'), { recursive: true })
+    const tree = scratch()
+    expect(readlinkSync(join(tree, 'apps/server/node_modules/types'))).toBe(
+      '../../../packages/types',
+    )
+  })
+
   // `node_modules/` in .gitignore names folders only, so git takes such a link for new work.
   it('has folders of its own where the checkout has a link to the packages of another', () => {
     renameSync(join(root, 'node_modules'), join(root, '.git/installed'))

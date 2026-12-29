@@ -43,5 +43,5 @@ without making a laptop chug.
    prints the path of a throwaway tree with the current files, uncommitted ones included, and `--at origin/main` gives a
    commit's. It took 0.5 s on 2026-12-29, where copies of the whole checkout took 16 to 55 s. Every suite and check runs
    there. It borrows this checkout's packages through links, so pass `--install` before you edit a package's own files
-   under `node_modules` there. A pnpm command that adds or removes packages there leaves this checkout's alone. Remove
-   the tree with `rm -rf` when done.
+   under `node_modules` there, or run pnpm with `--node-linker=hoisted`. Any other pnpm command that adds or removes
+   packages there leaves this checkout's alone. Remove the tree with `rm -rf` when done.

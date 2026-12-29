@@ -75,6 +75,7 @@ function linkPackages(root, from, to) {
     // The rest are caches, and pnpm's own files, which would lead an install to the checkout.
     else if (name.startsWith('.')) continue
     else if (name.startsWith('@')) linkPackages(root, source, target)
+    else if (!existsSync(source)) symlinkSync(readlinkSync(source), target)
     else {
       const real = realpathSync(source)
       const inRoot = relative(realpathSync(root), real).split(sep)

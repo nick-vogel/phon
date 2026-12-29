@@ -6,7 +6,8 @@
 //
 // It takes a fraction of a second, where a copy of the checkout takes 16 to 55. It borrows this
 // checkout's packages through links: never edit a package's own files there without --install.
-// Changing packages with pnpm there is safe. Remove it with `rm -rf` when done.
+// Changing packages with pnpm there is safe, except with `--node-linker=hoisted`, which cleans the
+// borrowed packages. Remove it with `rm -rf` when done.
 import { parseArgs } from 'node:util'
 import { messageOf } from './lib/cli.mjs'
 import { runFromRepoRoot } from './lib/repo-root.mjs'
