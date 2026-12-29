@@ -24,14 +24,57 @@ const until = (check) => vi.waitFor(check, { timeout: 20_000 })
 
 const node = (code) => ['node', '-e', code]
 
+/** The jobs of `ci.yml` that check nothing: they look for a pull request and gather the results. */
+const NO_CHECKS = ['open-pr', 'check']
+
+/** Each command line a workflow runs, from a step with or without a name, on one line or in a block. */
+function commandsIn(workflow) {
+  const jobs = workflow.slice(workflow.search(/^jobs:$/m)).split(/^ {2}(?=[\w-]+:$)/m)
+  const lines = jobs
+    .slice(1)
+    .filter((job) => !NO_CHECKS.includes(job.slice(0, job.indexOf(':'))))
+    .flatMap((job) => job.split('\n'))
+    .filter((line) => !/^\s*(#|$)/.test(line))
+  return lines.flatMap((line, i) => {
+    const [, before, inline] = line.match(/^(.*\brun['"]?\s*:)\s*(.*)$/) ?? []
+    if (before === undefined) return []
+    if (!/^[|>]/.test(inline)) return [inline]
+    const depth = before.search(/['"]?run/)
+    const after = lines.slice(i + 1)
+    const end = after.findIndex((next) => next.search(/\S/) <= depth)
+    return after.slice(0, end === -1 ? undefined : end).map((command) => command.trim())
+  })
+}
+
+/** What `ci.yml` runs and the gate does not, installs aside. */
+function missingFromGate(workflow) {
+  const inGate = Object.values(CHECKS).map((command) => command.join(' '))
+  return commandsIn(workflow).filter(
+    (command) => !command.startsWith('pnpm install ') && !inGate.includes(command),
+  )
+}
+
 describe('the checks of the gate', () => {
+  const ci = readFileSync(join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8')
+
   it('are all the checks CI runs', () => {
-    const ci = readFileSync(join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8')
-    const steps = [...ci.matchAll(/^\s*- run: (pnpm .+)$/gm)].map(([, step]) => step)
-    const inCi = steps.filter((step) => !step.startsWith('pnpm install'))
-    expect(inCi).toContain('pnpm lint')
-    const inGate = Object.values(CHECKS).map((command) => command.join(' '))
-    expect(inGate).toEqual(expect.arrayContaining(inCi))
+    expect(commandsIn(ci)).toContain('pnpm lint')
+    expect(commandsIn(ci)).toContain('pnpm --filter @phon/app test')
+    expect(missingFromGate(ci)).toEqual([])
+  })
+
+  it.each([
+    ['on one line', '      - run: node new.mjs'],
+    ['with a name', '      - name: New\n        run: node new.mjs'],
+    ['in a block', '      - run: |\n          pnpm lint\n          node new.mjs'],
+    ['in a named block', '      - name: New\n        run: >-\n          node new.mjs'],
+    ['as a flow mapping', '      - { run: node new.mjs }'],
+  ])('miss a new check in CI %s', (_, step) => {
+    const lint = '      - run: pnpm lint\n'
+    expect(ci).toContain(lint)
+    expect(missingFromGate(ci.replace(lint, `${lint}${step}\n`))).toEqual([
+      expect.stringContaining('node new.mjs'),
+    ])
   })
 
   it('run at the same time', async () => {
