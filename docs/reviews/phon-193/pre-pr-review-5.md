@@ -110,3 +110,18 @@ Use the validated target of an internal package link when it is the only route t
 ## Verdict
 
 One MEDIUM merge blocker (1) and one LOW follow-up (2). Zero CRITICAL or HIGH findings.
+
+## Remediation: 2026-12-29
+
+| Finding    | Commit                                                                                                | Proof                                                                                         | Verify verdict                                                                           |
+| ---------- | ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| 1 (MEDIUM) | `71b739f` phon#193 pre-PR review 5 finding 1: two names for one folder of packages stopped the script | red to green: `node docs/reviews/phon-193/repro/workspace-aliases.mjs shared`, and a test     | fixed, except where the link's capitals differ from the folder's                         |
+| 2 (LOW)    | the same commit, since listing each folder once by its real path covers it                            | red to green: `node docs/reviews/phon-193/repro/workspace-aliases.mjs individual`, and a test | half-fixed: `--at` a commit whose links differ from the checkout's still misses packages |
+
+The verify pass found three introduced defects, all LOW, so the round stopped without a rework. Git tracks no links in Phon, so none of them can happen in its checkout.
+
+### Known regressions, deferred
+
+- LOW: with `--at` a commit where a folder of packages is a link and the checkout has a real folder, the tree is made without those packages. Introduced by `71b739f`, verdict "`--at` a commit with a linked group silently loses packages". `--install` works.
+- LOW: on a disk that ignores case, a link whose capitals differ from the folder's counts as a second folder, and the script stops with `EEXIST`. Introduced by `71b739f` for one package, verdict "a link whose case differs still stops the script". No tree is left behind.
+- LOW: a package folder that is a link into the root `node_modules` is no longer refused in the default mode. Introduced by `71b739f`, verdict "a link through the root `node_modules` is no longer refused". Five pnpm commands in such a tree left the checkout's packages the same.
