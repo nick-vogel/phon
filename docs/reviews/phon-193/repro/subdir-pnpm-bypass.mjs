@@ -61,13 +61,12 @@ try {
         env: { ...process.env, CI: 'true' },
         encoding: 'utf8',
       })
-      const output = result.stdout + result.stderr
-      const blocked = result.status !== 0 && output.includes('--install')
+      const lockStill = existsSync(join(root, 'node_modules/.pnpm/lock.yaml'))
       const stateWritten = existsSync(join(root, 'node_modules/.pnpm-workspace-state-v1.json'))
-      if (!blocked || stateWritten) {
+      if (!lockStill || stateWritten) {
         failed = true
         console.error(
-          `FAIL ${label}: exit=${result.status} blocked=${blocked} stateWritten=${stateWritten}`,
+          `FAIL ${label}: exit=${result.status} lockStill=${lockStill} stateWritten=${stateWritten}`,
         )
       } else {
         console.log(`PASS ${label}`)

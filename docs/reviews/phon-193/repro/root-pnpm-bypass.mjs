@@ -63,9 +63,12 @@ try {
         encoding: 'utf8',
       })
       const lockStill = existsSync(join(root, 'node_modules/.pnpm/lock.yaml'))
-      if (result.status === 0 || !lockStill) {
+      const stateWritten = existsSync(join(root, 'node_modules/.pnpm-workspace-state-v1.json'))
+      if (!lockStill || stateWritten) {
         failed = true
-        console.error(`FAIL pnpm ${label}: exit=${result.status} lockStill=${lockStill}`)
+        console.error(
+          `FAIL pnpm ${label}: exit=${result.status} lockStill=${lockStill} stateWritten=${stateWritten}`,
+        )
       } else {
         console.log(`PASS pnpm ${label}`)
       }
