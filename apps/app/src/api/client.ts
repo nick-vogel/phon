@@ -1,5 +1,7 @@
 import type {
   AlertLevel,
+  BirthdateDecision,
+  BirthdateRequest,
   BirthdateRequestList,
   BirthdateStatus,
   ChannelAlerts,
@@ -48,7 +50,9 @@ import {
  * What went wrong with a server call, as the server said it. The app shows it and decides nothing
  * from it: a 401 is "not signed in", a 403 "not allowed", a 404 "not found", a 400 "invalid", a
  * 409 "conflict", a 413 "too large", a 415 "unsupported", a 503 `{ problem: 'turned-off' }` "turned
- * off" (a feature behind a flag the server turned off, phon#49), and anything else "unavailable".
+ * off" (a feature behind a flag the server turned off, phon#49), a 409
+ * `{ problem: 'birthdate-changed' }` "birthdate changed" (an approval or a decline of a birthdate
+ * the person has changed since), and anything else "unavailable".
  */
 export type ServerProblem =
   | 'not-signed-in'
@@ -56,6 +60,7 @@ export type ServerProblem =
   | 'not-found'
   | 'invalid'
   | 'conflict'
+  | 'birthdate-changed'
   | 'too-large'
   | 'unsupported'
   | 'turned-off'
@@ -106,6 +111,9 @@ async function call(
   }
   if (response.status === 503 && (await problemOf(response)) === 'turned-off') {
     throw new ServerError('turned-off', `${path} is turned off`)
+  }
+  if (response.status === 409 && (await problemOf(response)) === 'birthdate-changed') {
+    throw new ServerError('birthdate-changed', `${path} names a birthdate that has changed`)
   }
   return checked(path, token, response)
 }
@@ -454,14 +462,23 @@ export function getBirthdateRequests(): Promise<BirthdateRequestList> {
   return get<BirthdateRequestList>('/birthdate-requests')
 }
 
-/** Approves a person's pending birthdate, as an admin. A refusal comes back as a `ServerError`. */
-export async function approveBirthdate(personId: string): Promise<void> {
-  await call(`/birthdate-requests/${encodeURIComponent(personId)}/approval`, { method: 'POST' })
+/**
+ * Approves a person's pending birthdate, as an admin: the one the admin saw, and no other. A
+ * refusal comes back as a `ServerError`, `birthdate-changed` when the person entered another since.
+ */
+export async function approveBirthdate({ personId, birthdate }: BirthdateRequest): Promise<void> {
+  await call(`/birthdate-requests/${encodeURIComponent(personId)}/approval`, {
+    method: 'POST',
+    body: { birthdate } satisfies BirthdateDecision,
+  })
 }
 
-/** Declines a person's pending birthdate, as an admin. A refusal comes back as a `ServerError`. */
-export async function declineBirthdate(personId: string): Promise<void> {
-  await call(`/birthdate-requests/${encodeURIComponent(personId)}`, { method: 'DELETE' })
+/** Declines a person's pending birthdate, as an admin, with `approveBirthdate`'s rule. */
+export async function declineBirthdate({ personId, birthdate }: BirthdateRequest): Promise<void> {
+  await call(`/birthdate-requests/${encodeURIComponent(personId)}`, {
+    method: 'DELETE',
+    body: { birthdate } satisfies BirthdateDecision,
+  })
 }
 
 /** Every person of the church with no birthdate on file, sorted by name, for an admin. */

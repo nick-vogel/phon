@@ -76,6 +76,20 @@ test('a connect the age rule refuses says Phon cannot add the person, not to try
   expect(screen.queryByText(/Please try again/)).not.toBeOnTheScreen()
 })
 
+test('a church connect that failed says the connect failed, and a sign-in that failed says the sign-in did', async () => {
+  answerServer('POST', '/auth/connect', { status: 400, body: { problem: 'sign-in-failed' } })
+  answerServer('POST', '/auth/session', { status: 400, body: { problem: 'sign-in-failed' } })
+  planningCenterAnswers('approve')
+  await startApp({ initialUrl: '/sign-in' })
+
+  await fireEvent.press(await screen.findByRole('button', { name: 'Connect your church' }))
+  expect(await screen.findByText(/Could not connect your church/)).toBeOnTheScreen()
+
+  await fireEvent.press(await findSignInButton())
+  expect(await screen.findByText(/Could not sign in/)).toBeOnTheScreen()
+  expect(screen.queryByText(/Could not connect your church/)).toBeNull()
+})
+
 test('the screen reader is handed the sign-in screen outcome when it appears', async () => {
   planningCenterAnswers('approve')
   answerServer('POST', '/auth/connect', { status: 403, body: { problem: 'not-administrator' } })

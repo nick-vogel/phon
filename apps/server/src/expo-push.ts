@@ -8,7 +8,7 @@ const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send'
 /** The most messages Expo takes in one request. */
 const EXPO_BATCH_LIMIT = 100
 
-/** The longest a push body's message text may be before it is cut. */
+/** The longest a push body's message text may be before it is cut, in UTF-16 units. */
 const MAX_PUSH_TEXT = 180
 
 /** The Android notification channel the app creates for message alerts. */
@@ -83,15 +83,15 @@ export interface ExpoPushMessage<Data extends object = MessagePushData> {
 /**
  * One Expo push message per device: `#<channel>` as the title, `<author>: <text>` as the body. An
  * image with no caption reads `<author> posted an image`. An urgent message is titled
- * `Urgent in #<channel>` and a team announcement `Team announcement in #<channel>`.
+ * `Urgent in #<channel>` and a team announcement `Team announcement in #<channel>`. A long text is
+ * cut (`cutText`).
  */
 export function pushMessages(
   message: Message,
   context: PushContext,
   targets: PushTarget[],
 ): ExpoPushMessage[] {
-  const text =
-    message.body.length > MAX_PUSH_TEXT ? `${message.body.slice(0, MAX_PUSH_TEXT)}…` : message.body
+  const text = cutText(message.body)
   const body =
     message.image !== null && message.body === ''
       ? `${context.authorName} posted an image`
@@ -104,6 +104,17 @@ export function pushMessages(
         : `#${context.channelName}`
   const data = { channelId: message.channelId, messageId: message.id }
   return targets.map((target) => pushTo(target, target.interruptionLevel, { title, body, data }))
+}
+
+/**
+ * A message's text for a push: whole when it fits in `MAX_PUSH_TEXT`, and otherwise cut there with
+ * an ellipsis, or before the character the limit falls inside. A character is what a reader sees as
+ * one, so an emoji joined from several code points is kept whole or left out.
+ */
+function cutText(text: string): string {
+  if (text.length <= MAX_PUSH_TEXT) return text
+  const cutOff = new Intl.Segmenter().segment(text).containing(MAX_PUSH_TEXT)
+  return `${text.slice(0, cutOff?.index)}…`
 }
 
 /**
