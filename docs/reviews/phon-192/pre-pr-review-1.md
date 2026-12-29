@@ -38,7 +38,7 @@
 
 ## Confirmed Issues
 
-### 1. A changed compiler can receive the previous compiler's output (MEDIUM)
+### 1. A changed compiler can receive the previous compiler's output — MEDIUM
 
 - **Location:** `apps/app/test/router/shared-transforms.js:27-34,57-95,175-192`
 - **Attribution:** Introduced. The helper is absent at the merge-base. Pickaxe searches for `toolchainEdited` and `store.pack` both identify the single branch commit.
@@ -66,7 +66,7 @@ Share only for a compiler whose inputs are known. Bypass both reads and writes f
 - **Do not touch:** The app-file exclusion or CI preset. See the dismissals below.
 - **Proof:** `node docs/reviews/phon-192/repro/inputs.cjs` must exit zero with matching values on both rows. Keep the positive reuse test green too.
 
-### 2. Coverage runs read the shared store (MEDIUM)
+### 2. Coverage runs read the shared store — MEDIUM
 
 - **Location:** `apps/app/test/router/shared-transforms.js:166-175` and `apps/app/test/shared-transforms.test.ts:120-131`
 - **Attribution:** Introduced. The base has no store. The search for `transformOptions.instrument` identifies the branch commit.
@@ -94,7 +94,7 @@ Use the runner's collection state as a separate exclusion before any store acces
 - **Do not touch:** The preset's selection of files to instrument or the coverage provider.
 - **Proof:** `node docs/reviews/phon-192/repro/modes.cjs` must show zero attempts for both coverage rows and the fresh row. The verify row is finding 3.
 
-### 3. Verification silently skips packages in a warm checkout (MEDIUM)
+### 3. Verification silently skips packages in a warm checkout — MEDIUM
 
 - **Location:** `apps/app/test/router/shared-transforms.js:10-11,166-196` and `README.md:23`
 - **Attribution:** Introduced. The base README lists only the suites. The search for `PHON_JEST_STORE` identifies the branch commit.
@@ -122,7 +122,7 @@ Run the opt-in comparison at a point reached even on a local hit, such as the tr
 - **Do not touch:** The default cache directory, or the no-cache bypass to force verification.
 - **Proof:** `node docs/reviews/phon-192/repro/modes.cjs` must show hits on the warm verify row. Extend the mismatch test to prove a warm disagreement fails before Jest can return local output. The command also checks finding 2.
 
-### 4. Both documented modes can stop the test command before Jest starts (MEDIUM)
+### 4. Both documented modes can stop the test command before Jest starts — MEDIUM
 
 - **Location:** `apps/app/test/shared-transforms.test.ts:59-64,69-76,157-167`
 - **Attribution:** Introduced. No helper suite exists on the base. The search for `never shares a file of the app itself` identifies the branch commit.
@@ -148,7 +148,7 @@ Give the fixture a deterministic ordinary mode when none is specified. Exercise 
 - **Do not touch:** The script's fail-fast ordering or the positive test for a second checkout.
 - **Proof:** `PHON_JEST_STORE=off pnpm --filter @phon/app exec node --test test/shared-transforms.test.ts` and `PHON_JEST_STORE=verify pnpm --filter @phon/app exec node --test test/shared-transforms.test.ts` must both pass. Then run the app suite in each mode.
 
-### 5. Local Jest cache keys change even for app code (MEDIUM)
+### 5. Local Jest cache keys change even for app code — MEDIUM
 
 - **Location:** `apps/app/jest.config.js:14-27` and `apps/app/test/router/shared-transforms.js:196-203`
 - **Attribution:** Introduced. The base uses the preset directly. The search for `transform: transforms()` identifies the branch commit.
@@ -175,7 +175,7 @@ Keep the preset's original transform identity in the configuration used for nati
 - **Do not touch:** The CI workflow cache or local cache location. See the CI dismissal.
 - **Proof:** `node docs/reviews/phon-192/repro/keys.cjs` and `CI=true node docs/reviews/phon-192/repro/keys.cjs` must both exit zero. Each compares native filenames and emitted code within one directory.
 
-### 6. Comment hygiene (LOW)
+### 6. Comment hygiene — LOW
 
 - `apps/app/test/router/shared-transforms.js:4-6` (introduced). The dated “16 to 24 s” has no measurement command or run scope. Keep the explanation of checkout-specific paths and remove the timing, or supply the measured command and scope under `comments-must-be-load-bearing`.
 
