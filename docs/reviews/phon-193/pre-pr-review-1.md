@@ -32,6 +32,8 @@ Every probe and live scratch-tree run used temporary directories under the OS te
 - **Guard workspace packages with per-package `.pnpmfile.cjs` copies excluded via unanchored `.pnpmfile.cjs` in `.git/info/exclude`, never by editing `.npmrc`.** Phon commits `.npmrc` at the repo root (`shared-workspace-lockfile=true`), so editing `.npmrc` would dirty `git status` in the scratch tree. Unanchored `.pnpmfile.cjs` in `.git/info/exclude` keeps `git status` clean, passes `biome check .`, and stops `makeScratchTree(tree, { install: true })` from carrying `.pnpmfile.cjs` into a second tree.
 - **Pair `hooks.readPackage` with the top-level `process.argv` guard in `scripts/lib/no-installs.pnpmfile.cjs`.** `hooks.readPackage` stops every dependency-resolving install/add/up/prune/dedupe/it/recursive-install regardless of CLI flags or aliases without affecting `test`, `run`, `lint`, `typecheck`, or `exec`; the top-level `process.argv` guard covers commands that do not invoke `readPackage` (`ci`, `rebuild`, `remove`, `approve-builds`, `link`, `unlink`, `patch-commit`, `patch-remove`, bare `pnpm`).
 - **Carry uncommitted files one non-directory entry at a time using `lstatSync`, `copyFileSync`, and `symlinkSync(readlinkSync(...))`.** Never recurse `cpSync` over a path from `git diff` or `git ls-files`, and do not pass dangling symlinks to `cpSync` (Node 26.3.0 throws `ENOENT` in `cpSyncCheckPaths` even with `verbatimSymlinks: true`).
+- The guard treats a word after an option as a value it may be, and reads on, instead of listing the options that take a value (finding 2). It can refuse a harmless command too many, and never lets an install through for an option it does not know.
+- What changed goes out of the scratch tree before anything new goes in (finding 3), since a path under a new link would lead out of the tree. A deleted path is never copied.
 
 ## Confirmed Issues
 
@@ -399,3 +401,27 @@ Tests added: 18 (in `scripts/lib/scratch-tree.test.mjs`) · green against `$BASE
 ## Verdict
 
 **Not ready to open a PR.** Fix **Finding 1 (HIGH)**, **Finding 2 (HIGH)**, and **Finding 3 (MEDIUM)** before opening the PR; Findings 4 and 5 (LOW) are optional cleanups that can be fixed in the same pass or deferred to follow-up tickets.
+
+## Remediation: 2026-12-29
+
+| Finding    | Commit                                                                                                                    | Proof                                                                                                                    | Comments added | Verify verdict                                                                |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | -------------- | ----------------------------------------------------------------------------- |
+| 1 (HIGH)   | `f5c47ce` phon#193 pre-PR review 1 finding 1: a pnpm command in a package's folder never read the guard                   | red to green: `node docs/reviews/phon-193/repro/subdir-pnpm-bypass.mjs`, and the test that runs pnpm itself in nine ways | 2              | fixed, and introduced: the guard file is written through a link               |
+| 2 (HIGH)   | `201c0c6` phon#193 pre-PR review 1 finding 2: an install with other options, or under another name, passed the guard      | red to green: `node docs/reviews/phon-193/repro/root-pnpm-bypass.mjs`, and 4 rows of the command table                   | 4              | half-fixed, and introduced: `dlx` and a script after `-s` or `-w` are refused |
+| 3 (MEDIUM) | `66e9964` phon#193 pre-PR review 1 finding 3: ignored files in a new folder were carried over, and a broken link was lost | red to green: `node docs/reviews/phon-193/repro/carry-ignored-env.mjs`, and 3 tests                                      | 2              | half-fixed: one path that differs only in case still deletes outside the tree |
+| 4 (LOW)    | not fixed                                                                                                                 |                                                                                                                          |                | deferred, for the end report                                                  |
+| 5 (LOW)    | not fixed                                                                                                                 |                                                                                                                          |                | deferred, for the end report                                                  |
+
+The verify pass found more than 2 introduced defects, so the round stopped without a rework, and Nick decides how to go on.
+
+### Known regressions, deferred
+
+- MEDIUM: where `packages/<name>`, or `packages` itself, is a link out of the tree to a folder with a `package.json`, the guard file is written into that folder. Introduced by `f5c47ce`, verdict "introduced: the guard file is written through a link", not fixed because of the tripwire.
+- MEDIUM: `pnpm dlx` is refused, since pnpm hands the hook to its own install in its cache. Introduced by `201c0c6`, verdict "`pnpm dlx` no longer works", not fixed because of the tripwire.
+- MEDIUM: a script or binary after an option without a value is refused when its own arguments hold an install word, as in `pnpm -s vitest -t remove`. Introduced by `201c0c6`, verdict "scripts and binaries after a flag that takes no value are refused", not fixed because of the tripwire.
+- LOW: `pnpm --filter test rebuild` passes the guard when a package is named `test`. Introduced by `201c0c6`, not fixed because of the tripwire. No package here has such a name.
+
+### Open, from before this round
+
+- MEDIUM: where a committed link `l` became a staged folder `L`, a file behind the link is deleted on a disk that ignores case (`scripts/lib/scratch-tree.mjs`, the first loop of `carryUncommitted`). It was there before the round too.
+- LOW: from inside `<tree>/node_modules/<package>`, pnpm works in the real checkout, so no guard in the tree stops it. `--pnpmfile` turns the guard off too.
