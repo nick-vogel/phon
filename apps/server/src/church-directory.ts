@@ -663,7 +663,7 @@ export class ChurchDirectory extends DurableObject<Env> {
     } else if (channel.memberIds !== undefined) {
       return 'invalid'
     }
-    if (this.nameTaken(identity.churchId, name)) return 'conflict'
+    if (this.nameTaken(identity, name)) return 'conflict'
 
     const channelId = crypto.randomUUID()
     const sql = this.ctx.storage.sql
@@ -3095,13 +3095,14 @@ export class ChurchDirectory extends DurableObject<Env> {
       .map((row) => row.person_id)
   }
 
-  /** Whether a channel of the church already has this name, by `comparableName`. */
-  private nameTaken(churchId: string, name: string): boolean {
+  /**
+   * Whether a channel the person may open already has this name, by `comparableName`. One they may
+   * not open does not count, since a refusal would tell them that it exists.
+   */
+  private nameTaken(identity: Identity, name: string): boolean {
     const wanted = comparableName(name)
-    return this.ctx.storage.sql
-      .exec<{ name: string }>('SELECT name FROM channels WHERE church_id = ?', churchId)
-      .toArray()
-      .some((channel) => comparableName(channel.name) === wanted)
+    const openable = this.channelsFor(identity)?.channels ?? []
+    return openable.some((channel) => comparableName(channel.name) === wanted)
   }
 
   private kindOf(churchId: string, channelId: string): ChannelKind | null {
