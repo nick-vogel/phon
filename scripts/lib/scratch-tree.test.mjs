@@ -139,6 +139,22 @@ describe('a scratch tree', { timeout: 30_000 }, () => {
     },
   )
 
+  // On a disk that ignores case, the new folder's path leads through the link.
+  it('deletes nothing behind a link that became a folder with other capitals', () => {
+    put('.git/elsewhere/index.js', 'elsewhere\n')
+    symlinkSync(join(root, '.git/elsewhere'), join(root, 'lib'))
+    gitIn(root, 'add', '.')
+    gitIn(root, 'commit', '-q', '-m', 'Link')
+    gitIn(root, 'rm', '-q', 'lib')
+    put('Lib/index.js', 'own\n')
+    gitIn(root, 'add', '.')
+
+    const tree = scratch()
+    expect(text(root, '.git/elsewhere/index.js')).toBe('elsewhere\n')
+    expect(lstatSync(join(tree, 'Lib')).isDirectory()).toBe(true)
+    expect(text(tree, 'Lib/index.js')).toBe('own\n')
+  })
+
   it('writes nothing behind a folder of packages that is a link', () => {
     put('.git/elsewhere/types/package.json', '{}\n')
     put('.git/elsewhere/types/node_modules/.bin/tool', '')

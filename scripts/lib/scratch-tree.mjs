@@ -36,12 +36,15 @@ const paths = (list) => list.split('\0').filter(Boolean)
 
 /**
  * Puts the uncommitted work of `root` in `tree`: changed, deleted and new files, not ignored ones.
- * Everything goes away first, since a path under a new link would lead out of `tree`.
+ * What `tree` has goes away first, since a path under a new link would lead out of it. A new path
+ * is not there yet, and on a disk that ignores case it could lead through an old link.
  */
 function carryUncommitted(root, tree) {
   const changed = (...only) =>
     paths(git(root, 'diff', '--name-only', '--no-renames', '-z', ...only, 'HEAD'))
-  for (const path of changed()) rmSync(join(tree, path), { recursive: true, force: true })
+  for (const path of changed('--diff-filter=a')) {
+    rmSync(join(tree, path), { recursive: true, force: true })
+  }
   const created = paths(git(root, 'ls-files', '--others', '--exclude-standard', '-z'))
   for (const path of [...changed('--diff-filter=d'), ...created]) {
     const [from, to] = [join(root, path), join(tree, path)]
