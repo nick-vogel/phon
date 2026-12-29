@@ -130,6 +130,17 @@ export class ChurchDirectory extends DurableObject<Env> {
    */
   private readonly evictionMarks = new Map<string, string>()
 
+  /**
+   * The approvals now writing a birthdate to Planning Center (`startApproval`), by their ID, with
+   * whose it is, as `<churchId>\n<personId>`, and when the approval stops counting. Kept in memory
+   * only: a restart during the write forgets it. The timer keeps the directory in memory until
+   * then, since a quiet one is otherwise dropped after about 10 seconds.
+   */
+  private readonly approvalWrites = new Map<
+    string,
+    { person: string; until: number; timer: ReturnType<typeof setTimeout> }
+  >()
+
   /** Writes a church's people and channels, replacing any with the same IDs. */
   seed(seed: ChurchSeed): void {
     const sql = this.ctx.storage.sql
@@ -224,23 +235,40 @@ export class ChurchDirectory extends DurableObject<Env> {
    * Checks a person's own birthdate entry. A person enters one only while none is on file
    * (`conflict`), and it must be a birthdate `isBirthdate` takes (`invalid`). One that makes them
    * under 18 is to be written to Planning Center at once (`write`), and the caller then records it
-   * with `recordBirthdate`. One that makes them 18 or older is stored here as a request waiting for
+   * with `recordBirthdate`. It drops a waiting request here, before Planning Center is asked, so an
+   * approval that has not started its write stops. While an approval is writing, every entry is
+   * refused as `write-failed` and changes nothing: Planning Center could take the approval's write
+   * after the entry's, and so keep the older date. One that makes them 18 or older is stored here as a request waiting for
    * an admin (`pending`), replacing any other, and answers the devices to alert: every current
    * admin's and those of the leaders of each team channel the person is on, never the person's
    * own, nor anyone's inside their quiet hours. The same birthdate again alerts no one.
    */
-  birthdateEntry(identity: Identity, birthdate: unknown): BirthdateEntry | Refusal {
+  birthdateEntry(
+    identity: Identity,
+    birthdate: unknown,
+  ): BirthdateEntry | Refusal | 'write-failed' {
     const person = this.currentPerson(identity)
     if (person === null) return 'not-known'
     if (!isBirthdate(birthdate)) return 'invalid'
     if (this.birthdateOf(identity) !== null) return 'conflict'
+    for (const { person: written, until } of this.approvalWrites.values()) {
+      const theirs = written === `${identity.churchId}\n${identity.personId}`
+      if (theirs && until > Date.now()) return 'write-failed'
+    }
     const group = ageGroup(birthdate)
-    if (group !== 'adult') return { outcome: 'write', birthdate, ageGroup: group }
+    const sql = this.ctx.storage.sql
+    if (group !== 'adult') {
+      sql.exec(
+        'DELETE FROM birthdate_requests WHERE church_id = ? AND person_id = ?',
+        identity.churchId,
+        identity.personId,
+      )
+      return { outcome: 'write', birthdate, ageGroup: group }
+    }
 
     if (this.pendingBirthdateOf(identity) === birthdate) {
       return { outcome: 'pending', name: person.name, devices: [] }
     }
-    const sql = this.ctx.storage.sql
     sql.exec(
       `INSERT INTO birthdate_requests (church_id, person_id, birthdate, requested_at)
        VALUES (?, ?, ?, ?)
@@ -395,18 +423,56 @@ export class ChurchDirectory extends DurableObject<Env> {
   /**
    * The pending birthdate an admin is about to approve, once the caller may: an admin
    * (`forbidden`), not approving their own (`forbidden`), for a current person's request
-   * (`not-found`). The caller writes it to Planning Center, then records it.
+   * (`not-found`). `changed` when it is not the birthdate the admin saw (`seen`), since the person
+   * entered another one; an app that does not say which one it showed leaves `seen` out. The
+   * caller writes it to Planning Center, then records it.
    */
-  approvalOf(identity: Identity, personId: string): { birthdate: string } | Refusal {
+  approvalOf(
+    identity: Identity,
+    personId: string,
+    seen?: string,
+  ): { birthdate: string } | Refusal | 'changed' {
     const refusal = this.birthdateDecision(identity, personId)
     if (refusal !== null) return refusal
-    return { birthdate: this.pendingBirthdateOf({ churchId: identity.churchId, personId }) ?? '' }
+    const birthdate = this.pendingBirthdateOf({ churchId: identity.churchId, personId }) ?? ''
+    return seen !== undefined && seen !== birthdate ? 'changed' : { birthdate }
+  }
+
+  /**
+   * `approvalOf` right before the approval's write, which holds off the person's own entries until
+   * `endApproval`, or for `APPROVAL_WRITE_MS` when that never comes. `write` is what ends it.
+   */
+  startApproval(
+    identity: Identity,
+    personId: string,
+    seen?: string,
+  ): { birthdate: string; write: string } | Refusal | 'changed' {
+    const waiting = this.approvalOf(identity, personId, seen)
+    if (typeof waiting === 'string') return waiting
+    const write = crypto.randomUUID()
+    this.approvalWrites.set(write, {
+      person: `${identity.churchId}\n${personId}`,
+      until: Date.now() + APPROVAL_WRITE_MS,
+      timer: setTimeout(() => this.approvalWrites.delete(write), APPROVAL_WRITE_MS),
+    })
+    return { ...waiting, write }
+  }
+
+  /** Lets the person's own entries through again once an approval's write is over. */
+  endApproval(write: string): void {
+    const held = this.approvalWrites.get(write)
+    if (held !== undefined) clearTimeout(held.timer)
+    this.approvalWrites.delete(write)
   }
 
   /** Declines a pending birthdate, with `approvalOf`'s checks. Nothing is written anywhere else. */
-  declineBirthdate(identity: Identity, personId: string): 'declined' | Refusal {
-    const refusal = this.birthdateDecision(identity, personId)
-    if (refusal !== null) return refusal
+  declineBirthdate(
+    identity: Identity,
+    personId: string,
+    seen?: string,
+  ): 'declined' | Refusal | 'changed' {
+    const waiting = this.approvalOf(identity, personId, seen)
+    if (typeof waiting === 'string') return waiting
     this.ctx.storage.sql.exec(
       'DELETE FROM birthdate_requests WHERE church_id = ? AND person_id = ?',
       identity.churchId,
@@ -951,26 +1017,54 @@ export class ChurchDirectory extends DurableObject<Env> {
   }
 
   /**
-   * Sets a current person's unread mention total to the sum their channel list just computed,
-   * which corrects any drift. A person the directory does not know is left alone.
+   * Sets a current person's unread mention total to the sum of what their channel list just counted
+   * in each channel, which corrects any drift. A channel they lost since the list was read is left
+   * out. The total then holds nothing of a channel they lost, so each of their pending evictions
+   * still closes its sockets but takes no mentions any more, whether it is yet to run, running now
+   * or tried again later. A person the directory does not know is left alone.
    */
-  setMentionTotal(identity: Identity, total: number): void {
-    if (this.currentPerson(identity) === null) return
+  setMentionTotal(
+    identity: Identity,
+    counted: Array<{ channelId: string; mentions: number }>,
+  ): void {
+    const { churchId, personId } = identity
+    const person = this.currentPerson(identity)
+    if (person === null) return
+    const openable = this.openableBy(churchId, personId, person.role, person.serves, person.minor)
+    const total = counted
+      .filter(({ channelId }) => openable.get(channelId) === 'member')
+      .reduce((sum, { mentions }) => sum + mentions, 0)
     const sql = this.ctx.storage.sql
-    sql.exec(MENTION_TOTALS_TABLE)
-    sql.exec(
-      `INSERT INTO mention_totals (church_id, person_id, total) VALUES (?, ?, MAX(?, 0))
-       ON CONFLICT (church_id, person_id) DO UPDATE SET total = excluded.total`,
-      identity.churchId,
-      identity.personId,
-      total,
-    )
+    this.ctx.storage.transactionSync(() => {
+      sql.exec(MENTION_TOTALS_TABLE)
+      sql.exec(
+        `INSERT INTO mention_totals (church_id, person_id, total) VALUES (?, ?, MAX(?, 0))
+         ON CONFLICT (church_id, person_id) DO UPDATE SET total = excluded.total`,
+        churchId,
+        personId,
+        total,
+      )
+      sql.exec(PENDING_OVERSIGHT_EVICTIONS_TABLE)
+      sql.exec(
+        `INSERT OR IGNORE INTO pending_oversight_evictions (church_id, channel_id, person_id)
+         SELECT church_id, channel_id, person_id FROM pending_evictions
+         WHERE church_id = ? AND person_id = ?`,
+        churchId,
+        personId,
+      )
+      sql.exec(
+        'DELETE FROM pending_evictions WHERE church_id = ? AND person_id = ?',
+        churchId,
+        personId,
+      )
+    })
   }
 
   /**
    * Takes unread mentions in a channel out of people's totals, never below 0, for those who still
-   * may open it as a member. Anyone else lost the channel, and their mentions there are taken away
-   * when their eviction runs (`evicted`), so they are not taken twice.
+   * may open it as a member. Anyone else lost the channel, and their mentions there leave the total
+   * when their eviction runs (`evicted`) or their list loads (`setMentionTotal`), whichever is
+   * first, so they are not taken twice.
    */
   takeMentions(
     churchId: string,
@@ -2683,10 +2777,11 @@ export class ChurchDirectory extends DurableObject<Env> {
   /**
    * Clears a pending eviction once the person's sockets on the channel are closed, and takes the
    * unread mentions they had there out of their total in the same transaction. Only a pending
-   * eviction still on file takes them, so a retried one takes nothing twice. One that
-   * takes no mentions (`takeMentions: false`), for lost oversight or an ended session, leaves a
-   * lost membership for the next tick to take with its mentions. One whose `mark` no longer matches clears and takes nothing:
-   * another eviction of the pair was recorded while its sockets were being closed, and the close may
+   * eviction still on file takes them, so a retried one takes nothing twice, and neither does one
+   * whose person loaded their channel list in the meantime (`setMentionTotal`). One that
+   * takes no mentions (`takeMentions: false`), for lost oversight, an ended session or a loss their
+   * channel list already left out, leaves a lost membership for the next tick to take with its
+   * mentions. One whose `mark` no longer matches clears and takes nothing: another eviction of the pair was recorded while its sockets were being closed, and the close may
    * have missed the sockets that one is for, so all of it is left for the next tick.
    */
   evicted(
@@ -3000,17 +3095,13 @@ export class ChurchDirectory extends DurableObject<Env> {
       .map((row) => row.person_id)
   }
 
-  /** Whether a channel of the church already has this name, ignoring case. */
+  /** Whether a channel of the church already has this name, by `comparableName`. */
   private nameTaken(churchId: string, name: string): boolean {
-    return (
-      this.ctx.storage.sql
-        .exec(
-          'SELECT 1 FROM channels WHERE church_id = ? AND lower(name) = lower(?)',
-          churchId,
-          name,
-        )
-        .toArray().length > 0
-    )
+    const wanted = comparableName(name)
+    return this.ctx.storage.sql
+      .exec<{ name: string }>('SELECT name FROM channels WHERE church_id = ?', churchId)
+      .toArray()
+      .some((channel) => comparableName(channel.name) === wanted)
   }
 
   private kindOf(churchId: string, channelId: string): ChannelKind | null {
@@ -3587,7 +3678,11 @@ const PENDING_SESSION_EVICTIONS_TABLE = `
     PRIMARY KEY (church_id, channel_id, person_id)
   );`
 
-/** A person's sockets on a channel they could open only by oversight, kept until they are closed. */
+/**
+ * A person's sockets on a channel they lost whose unread mentions are not in their total, kept
+ * until they are closed: they could open it only by oversight, or their channel list set the total
+ * after they lost it (`setMentionTotal`).
+ */
 const PENDING_OVERSIGHT_EVICTIONS_TABLE = `
   CREATE TABLE IF NOT EXISTS pending_oversight_evictions (
     church_id TEXT NOT NULL,
@@ -3634,6 +3729,15 @@ const BIRTHDATE_WRITES_TABLE = `
     number INTEGER NOT NULL,
     PRIMARY KEY (church_id, person_id)
   );`
+
+/**
+ * A channel name as the duplicate check compares it: in lower case, in any alphabet, which SQLite's
+ * `lower()` does for A to Z only, and with an accented letter the same whether it is one code point
+ * or a letter and a combining accent. A letter without its accent is another letter.
+ */
+function comparableName(name: string): string {
+  return name.toLowerCase().normalize('NFC')
+}
 
 /** What the grant rule reads about a person and a channel. */
 interface Standing {
@@ -3744,6 +3848,8 @@ const DAY_MS = 24 * HOUR_MS
  * person's sessions is left.
  */
 const SESSION_LIFETIME_MS = 90 * DAY_MS
+/** How long an approval that never says its write is over holds off the person's own entries. */
+const APPROVAL_WRITE_MS = MINUTE_MS
 /** How long an email sign-in code works. */
 const EMAIL_CODE_LIFETIME_MS = CODE_MINUTES * MINUTE_MS
 /** How long a name choice works after the right code for a shared address. */

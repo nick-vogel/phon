@@ -52,10 +52,14 @@ function midnight(date: Date): number {
 /** The most of the line a row's preview keeps, so its VoiceOver label stays short. */
 const PREVIEW_LENGTH = 100
 
-/** Every run of whitespace, newlines included, as one space, cut to `PREVIEW_LENGTH`. */
+/**
+ * Every run of whitespace, newlines included, as one space, cut to `PREVIEW_LENGTH`. The cut leaves
+ * out a last code unit that is only the first half of an emoji, which would show as a broken one.
+ */
 function oneLine(text: string): string {
   const line = text.replace(/\s+/g, ' ').trim()
-  return line.length > PREVIEW_LENGTH ? `${line.slice(0, PREVIEW_LENGTH)}…` : line
+  if (line.length <= PREVIEW_LENGTH) return line
+  return `${line.slice(0, PREVIEW_LENGTH).replace(/[\uD800-\uDBFF]$/, '')}…`
 }
 
 const IMAGE_LABELS = { photo: 'Photo', gif: 'GIF' } as const

@@ -182,6 +182,19 @@ describe('a chat admin creating a channel', () => {
     expect((await listChannels(churchId, 'ben')).channels.map((c) => c.id)).toEqual(['general'])
   })
 
+  it('answers 409 for the same name in another case beyond A to Z, or in another Unicode form', async () => {
+    const { churchId } = await seedChurch({
+      people: PEOPLE,
+      channels: [{ channelId: 'exodo', name: '\u00c9xodo', kind: 'open' }],
+    })
+
+    // One letter with its accent, in lower case, then a letter and a combining accent in each case.
+    for (const name of ['\u00e9xodo', 'e\u0301xodo', 'E\u0301xodo']) {
+      expect((await create(churchId, 'ben', { name, kind: 'open' })).status).toBe(409)
+    }
+    expect((await create(churchId, 'ben', { name: 'Exodo', kind: 'open' })).status).toBe(201)
+  })
+
   it('never takes a channel ID from the request', async () => {
     const { churchId } = await seedChurch({ people: PEOPLE, channels: [general] })
 

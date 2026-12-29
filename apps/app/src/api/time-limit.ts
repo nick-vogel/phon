@@ -24,6 +24,12 @@ export const PUSH_TOKEN_LIMIT_MS = 2_000
 export const MEMBER_LIMIT_MS = 10_000
 
 /**
+ * How long a tap on a notification waits for what it opens. The app shows its own screen meanwhile,
+ * and a person who has moved on by then is not taken away from what they are doing.
+ */
+export const PUSH_TAP_LIMIT_MS = 5_000
+
+/**
  * Runs a request and fails when it has not finished within `ms`, its answer's body included. The
  * request's signal is aborted then, so the phone drops it, and the wait ends whether or not the
  * platform heeds the signal. A request that calls `restart` as parts of its answer arrive has `ms`

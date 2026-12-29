@@ -5,8 +5,13 @@
  * them.
  */
 
-import type { FlagName } from '@phon/api-types'
+import type { FlagName, Flags } from '@phon/api-types'
 import { FLAGS } from '../../src/flags.ts'
+
+/** What `GET /me` sends as `flags` while no test turns one. */
+export const DEFAULT_FLAGS: Flags = Object.fromEntries(
+  Object.entries(FLAGS).map(([name, flag]) => [name, flag.default]),
+)
 
 /** Each flag's var for this test, `undefined` for a var removed from the env. */
 const turned = new Map<FlagName, unknown>()
