@@ -18,6 +18,7 @@ A pnpm workspace:
 
 Run these from the root after `pnpm install`:
 
+- `pnpm gate`: every check below but the build, at the same time, plus `pnpm check:private` on the tree and on the commits not on `origin/main` yet. It prints one line per check and the output of a failed one. Two gates on one machine take turns.
 - `pnpm lint`: Biome over the whole workspace.
 - `pnpm typecheck`: TypeScript in every package.
 - `pnpm test`: the app and server test suites (`apps/app` and `apps/server`).
