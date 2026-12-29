@@ -35,6 +35,9 @@
 - Keep the Expo preset as the source of Babel options, as in the base Jest configuration. Only the package store may normalize checkout-specific paths. Compare native cache filenames against the preset.
 - Decide eligibility before opening the store, in the same place that excludes app files. Skip sharing if the compiler's inputs cannot be established.
 - Keep real runner probes out of the default Node suite under the repository's testing rule. The mode probe selects a router file and filters out test bodies so it observes module loading alone.
+- An entry names the installed compiler files that made it by their contents, and a checkout takes the entry only when it has the same ones (finding 1). The list comes from the modules loaded while the entry was made, so it holds a plugin that Babel loads late, and a reader need not load it. File times still keep an edited plugin from publishing.
+- A checkout that configures Babel or browserslist itself shares nothing, rather than a list of what its plugins may read (finding 1).
+- The preset transform goes back into the configuration text that Jest hands to the key function, and nothing else in it changes (finding 5).
 
 ## Confirmed Issues
 
@@ -209,3 +212,14 @@ Fourteen new tests. The base has no helper, so an import failure would prove not
 ## Verdict
 
 Not ready to open a PR. Zero critical, zero high, five medium and one low. Findings 1 to 5 block opening. Finding 6 can follow separately.
+
+## Remediation: 2026-12-29
+
+| Finding    | Commit                                                                                                                  | Proof                                                                                                                 | Comments added | Verify verdict               |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | -------------- | ---------------------------- |
+| 1 (MEDIUM) | `5c69174` phon#192 pre-PR review 1 finding 1: an entry was used without a look at the compiler that made it             | red to green: `node docs/reviews/phon-192/repro/inputs.cjs`, and 7 tests of `apps/app/test/shared-transforms.test.ts` | 3              | fixed                        |
+| 2 (MEDIUM) | `f7c736d` phon#192 pre-PR review 1 finding 2: a coverage run read the shared store for the files it does not instrument | red to green: `node docs/reviews/phon-192/repro/modes.cjs`, and the coverage test                                     | 1              | fixed                        |
+| 3 (MEDIUM) | `31801aa` phon#192 pre-PR review 1 finding 3: verify compared nothing in a checkout with a warm Jest cache              | red to green: `node docs/reviews/phon-192/repro/modes.cjs`, and the two tests of `verify` at the key                  | 3              | fixed                        |
+| 4 (MEDIUM) | `5abe455` phon#192 pre-PR review 1 finding 4: the store's tests ran in the mode of the developer's shell                | red to green: `PHON_JEST_STORE=off` and `=verify` with `node --test test/shared-transforms.test.ts`                   | 1              | fixed                        |
+| 5 (MEDIUM) | `7f1f878` phon#192 pre-PR review 1 finding 5: Jest's own cache keys changed with the store's name in its configuration  | red to green: `node docs/reviews/phon-192/repro/keys.cjs`, also with `CI=true`, and 3 tests                           | 2              | fixed                        |
+| 6 (LOW)    | not fixed                                                                                                               |                                                                                                                       |                | deferred, for the end report |
