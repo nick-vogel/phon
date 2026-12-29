@@ -452,3 +452,13 @@ The scoped verify pass at `861b505` confirmed these items. It also found two def
 - MEDIUM, older for `--install`: where `packages/<name>` is a link out of the tree, a `pnpm install` in the tree writes a `node_modules` behind it. Git tracks no links here.
 - MEDIUM: a second tree cannot be made from a tree after `pnpm add`, `remove` or `prune` there. The script says so and points at `--install`.
 - LOW: a link hidden with `git update-index --assume-unchanged` is written through; making a tree refreshes the checkout's `.git/index`; an absolute link to a workspace package leads to the checkout's copy.
+
+### The open items, closed: 2026-12-29
+
+Nick asked for the three items at MEDIUM or higher under "Open, after the rework" to be fixed before the merge. None of them is open now.
+
+| Item                                                                      | Commit                          | Proof                                                                                                                                                                     |
+| ------------------------------------------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| HIGH, `--install` through a `node_modules` that is a link                 | `1ea887e` (review 3, finding 1) | red to green: `node docs/reviews/phon-193/repro/install-through-linked-node-modules.mjs`, and 2 tests                                                                     |
+| MEDIUM, a package folder that is a link out of the tree                   | `8de4694`                       | red to green: 4 tests. The script refuses such a checkout, in both modes, and removes what it made                                                                        |
+| MEDIUM, a tree made from a tree where pnpm installed for one folder alone | `b22076e`                       | the refusal is right, since the packages are not all there. A test holds the way out: `--install` works from such a tree. The script's header and `testing.md` now say so |
