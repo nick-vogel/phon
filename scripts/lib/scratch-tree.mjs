@@ -4,15 +4,18 @@ import {
   copyFileSync,
   cpSync,
   existsSync,
+  lstatSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   rmSync,
   symlinkSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { envWithoutGitDiscovery } from './repo-root.mjs'
 
@@ -32,15 +35,25 @@ function git(cwd, ...args) {
 
 const paths = (list) => list.split('\0').filter(Boolean)
 
-/** Puts the uncommitted work of `root` in `tree`: changed, deleted and new files, not ignored ones. */
+/**
+ * Puts the uncommitted work of `root` in `tree`: changed, deleted and new files, not ignored ones.
+ * Everything goes away first, since a path under a new link would lead out of `tree`.
+ */
 function carryUncommitted(root, tree) {
-  const changed = git(root, 'diff', '--name-only', '--no-renames', '-z', 'HEAD')
-  const created = git(root, 'ls-files', '--others', '--exclude-standard', '-z')
-  for (const path of [...paths(changed), ...paths(created)]) {
-    rmSync(join(tree, path), { recursive: true, force: true })
-    if (existsSync(join(root, path))) {
-      cpSync(join(root, path), join(tree, path), { recursive: true, verbatimSymlinks: true })
-    }
+  const changed = (...only) =>
+    paths(git(root, 'diff', '--name-only', '--no-renames', '-z', ...only, 'HEAD'))
+  for (const path of changed()) rmSync(join(tree, path), { recursive: true, force: true })
+  const created = paths(git(root, 'ls-files', '--others', '--exclude-standard', '-z'))
+  for (const path of [...changed('--diff-filter=d'), ...created]) {
+    const [from, to] = [join(root, path), join(tree, path)]
+    const found = lstatSync(from, { throwIfNoEntry: false })
+    // Git names a folder only for a repository in the checkout, or where one took the place of a
+    // file. It names the files in the second that are not ignored on their own.
+    if (found === undefined || found.isDirectory()) continue
+    mkdirSync(dirname(to), { recursive: true })
+    rmSync(to, { recursive: true, force: true })
+    if (found.isSymbolicLink()) symlinkSync(readlinkSync(from), to)
+    else copyFileSync(from, to)
   }
 }
 

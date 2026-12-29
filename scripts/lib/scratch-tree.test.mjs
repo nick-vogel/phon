@@ -5,6 +5,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -71,6 +72,35 @@ describe('a scratch tree', { timeout: 30_000 }, () => {
     expect(existsSync(join(tree, 'apps/server/old.js'))).toBe(false)
     expect(existsSync(join(tree, '.env'))).toBe(false)
   })
+
+  it('leaves ignored files behind in a folder that took the place of a file, and in another repository', () => {
+    rmSync(join(root, 'apps/server/index.js'))
+    put('apps/server/index.js/main.js', 'main\n')
+    put('apps/server/index.js/.env', 'SECRET=1\n')
+    put('clone/.env', 'SECRET=1\n')
+    gitIn(join(root, 'clone'), 'init', '-q')
+
+    const tree = scratch()
+    expect(text(tree, 'apps/server/index.js/main.js')).toBe('main\n')
+    expect(existsSync(join(tree, 'apps/server/index.js/.env'))).toBe(false)
+    expect(existsSync(join(tree, 'clone/.env'))).toBe(false)
+  })
+
+  it.each(['staged', 'unstaged'])(
+    'holds a %s link as a link, wherever it leads, and touches nothing behind it',
+    (how) => {
+      symlinkSync('nowhere', join(root, 'broken'))
+      put('.git/elsewhere/index.js', 'elsewhere\n')
+      rmSync(join(root, 'packages/types'), { recursive: true })
+      symlinkSync(join(root, '.git/elsewhere'), join(root, 'packages/types'))
+      if (how === 'staged') gitIn(root, 'add', '.')
+
+      const tree = scratch()
+      expect(readlinkSync(join(tree, 'broken'))).toBe('nowhere')
+      expect(readlinkSync(join(tree, 'packages/types'))).toBe(join(root, '.git/elsewhere'))
+      expect(text(root, '.git/elsewhere/index.js')).toBe('elsewhere\n')
+    },
+  )
 
   it('holds a commit alone when one is named', () => {
     put('apps/server/index.js', 'two\n')
