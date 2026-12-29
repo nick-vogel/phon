@@ -167,8 +167,9 @@ function shareTransforms(base, options, { root = STORE, mode = process.env.PHON_
     const compile = () => base.process(source, filename, transformOptions)
     const at = filename.indexOf(PACKAGES)
     const { rootDir, cwd, cache } = transformOptions.config
+    const coverage = transformOptions.collectCoverage || transformOptions.instrument
     // `cache` is false under `jest --no-cache`, which asks for a fresh compile.
-    if (at === -1 || !cache || transformOptions.instrument || NAMES_THE_APP.test(source)) {
+    if (at === -1 || !cache || coverage || NAMES_THE_APP.test(source)) {
       return compile()
     }
 

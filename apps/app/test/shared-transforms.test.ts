@@ -148,6 +148,15 @@ describe('the store of compiled packages the checkouts share', () => {
     }
   })
 
+  // Jest leaves `instrument` off for a package under `--coverage`, with either provider.
+  it('neither reads nor fills the store in a coverage run', () => {
+    const one = checkout('one')
+    const coverage = { jest: { collectCoverage: true } }
+    run(one, coverage)
+    assert.equal(run(one).compiled, true)
+    assert.equal(run(one, coverage).compiled, true)
+  })
+
   it('keeps nothing from a Babel plugin that was edited after the install', () => {
     const one = checkout('one')
     const plugin = join(one, 'node_modules/.pnpm/plugin@1.0.0/node_modules/plugin/index.js')
