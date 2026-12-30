@@ -17,7 +17,7 @@ interface ListProps {
   initialScrollAtEnd?: boolean
   initialScrollIndex?: { index: number; viewPosition: number }
   onReady: () => void
-  onViewableItemsChanged: (rows: object) => void
+  viewabilityConfigCallbackPairs: { onViewableItemsChanged: (rows: object) => void }[]
 }
 
 const mockScrolls: unknown[][] = []
@@ -58,7 +58,9 @@ const opensAt = () => {
 const draw = () =>
   act(async () => {
     const listProps = mockChat.listProps as unknown as ListProps
-    listProps.onViewableItemsChanged({ viewableItems: [{ item: opensAt() }], changed: [] })
+    for (const { onViewableItemsChanged } of listProps.viewabilityConfigCallbackPairs) {
+      onViewableItemsChanged({ viewableItems: [{ item: opensAt() }], changed: [] })
+    }
     listProps.onReady()
   })
 const open = (query: string) =>

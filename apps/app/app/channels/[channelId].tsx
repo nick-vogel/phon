@@ -29,7 +29,7 @@ import {
   ServerError,
   unpinMessage,
 } from '../../src/api/client'
-import { localGif, localImage, sendImage } from '../../src/api/images'
+import { keptImage, localGif, localImage, sendImage } from '../../src/api/images'
 import { channelClosed } from '../../src/channel-close'
 import {
   applyReactions,
@@ -95,6 +95,7 @@ import {
   settleByFrame,
   settleByHistory,
 } from '../../src/pending-sends'
+import { PHOTO_VIEWABILITY, photoQueue } from '../../src/photo-queue'
 import { reactorNames } from '../../src/reaction-pills'
 import { ReactorsSheet } from '../../src/reactors-sheet'
 import { READ_MARKER_VIEWABILITY, type ReadMarks, readMarks } from '../../src/read-marker'
@@ -200,9 +201,17 @@ export default function ChannelScreen() {
   // frame shows as the notice when not. Both reset after a send, an image pick or a GIF.
   const [asTeamAnnouncement, setAsTeamAnnouncement] = useState(false)
   const [asUrgent, setAsUrgent] = useState(false)
-  // Each message image on the device, by image ID, and the IDs already asked for.
+  // Each message image on the device, by image ID, and what gets them there.
   const [localImages, setLocalImages] = useState<ReadonlyMap<string, string>>(new Map())
-  const requestedImages = useRef(new Set<string>())
+  const [photos] = useState(() =>
+    photoQueue({
+      kept: keptImage,
+      download: (message) =>
+        localImage(message.channelId, message.image, message.authorId === meId.current),
+      show: (uris) => setLocalImages((current) => new Map([...current, ...uris])),
+      schedule,
+    }),
+  )
   // The GIF keyboard's sheet is open.
   const [choosingGif, setChoosingGif] = useState(false)
   // The message whose who-reacted sheet is open, by message ID, or null when none is.
@@ -243,6 +252,7 @@ export default function ChannelScreen() {
       setHistoryAuthors(new Map())
       setAvatars(new Map())
       askedAuthors.current = new Set()
+      photos.start()
 
       // What this opening knows of its connection and its reads, held across its reconnects. Kept
       // here as well as in state, so an event reads what the event before it left.
@@ -253,10 +263,6 @@ export default function ChannelScreen() {
       }
       learn({})
 
-      const schedule: Schedule = (run, ms) => {
-        const timer = setTimeout(run, ms)
-        return () => clearTimeout(timer)
-      }
       // A dropped socket is opened again by itself, after a wait that grows with each try. The
       // channel refusing the person is not a drop, so it ends the tries for good.
       const reconnect = reconnects({ connect: () => connect(), schedule })
@@ -274,10 +280,12 @@ export default function ChannelScreen() {
         if (left || evicted) return
         if (error instanceof ServerError && error.problem === 'not-found') {
           reconnect.stop()
+          photos.stop()
           emptyComposer()
           setAccess('unavailable')
         } else if (error instanceof ServerError && error.problem === 'not-signed-in') {
           reconnect.stop()
+          photos.stop()
           setAccess('not-signed-in')
         } else {
           stillFailing()
@@ -386,6 +394,7 @@ export default function ChannelScreen() {
               history.stop()
               marks?.stop()
               readMarker.current = null
+              photos.stop()
               setMessages([])
               setPending([])
               setReactionTries([])
@@ -470,6 +479,7 @@ export default function ChannelScreen() {
         foreground.remove()
         marks?.stop()
         readMarker.current = null
+        photos.stop()
         peopleList.stop()
         current?.history.stop()
         current?.live.close()
@@ -477,7 +487,7 @@ export default function ChannelScreen() {
         setReactionTries(reactionsLost)
         setSocket(null)
       }
-    }, [channelId, overseeing]),
+    }, [channelId, overseeing, photos]),
   )
 
   // A tap on a notification leads to its message, once: `listProps` below opens the list there, and
@@ -538,20 +548,15 @@ export default function ChannelScreen() {
     [],
   )
 
-  // Gets each message image onto the device once. A failed download is asked for again the next time
-  // the messages change, such as when the channel is opened again.
+  // The photos of the rows on screen go next (`src/photo-queue.ts`).
+  const onPhotoRowsChanged = useCallback(
+    ({ viewableItems }: { viewableItems: { item?: IMessage }[] }) =>
+      photos.onScreen(viewableItems.map(({ item }) => String(item?._id))),
+    [photos],
+  )
   useEffect(() => {
-    for (const message of messages) {
-      const image = message.image
-      if (image === null || requestedImages.current.has(image.id)) continue
-      requestedImages.current.add(image.id)
-      localImage(channelId, image, message.authorId === meId.current)
-        .then((uri) => setLocalImages((current) => new Map(current).set(image.id, uri)))
-        .catch(() => {
-          requestedImages.current.delete(image.id)
-        })
-    }
-  }, [messages, channelId])
+    photos.update(messages, messageId === ledTo ? undefined : messageId)
+  }, [photos, messages, messageId, ledTo])
 
   const names = useMemo(() => channelNames(listNames, historyAuthors), [listNames, historyAuthors])
 
@@ -593,11 +598,15 @@ export default function ChannelScreen() {
     newerThanTarget > 0 && messageId !== ledTo ? chatMessages.length - 1 - newerThanTarget : null
   // The list draws its first rows at that message, so the newer ones are never on screen, and never
   // marked read, on the way there. The viewability config's own `id` keeps these rows apart from the
-  // chat library's pair (READ_MARKER_VIEWABILITY).
+  // chat library's pair (READ_MARKER_VIEWABILITY), and the photo queue's pair has an `id` of its own.
+  // The library takes either one handler or these pairs, and reads the pairs once, at its mount, so
+  // both handlers keep their identity.
   const listProps = useMemo(
     () => ({
-      onViewableItemsChanged,
-      viewabilityConfig: READ_MARKER_VIEWABILITY,
+      viewabilityConfigCallbackPairs: [
+        { viewabilityConfig: READ_MARKER_VIEWABILITY, onViewableItemsChanged },
+        { viewabilityConfig: PHOTO_VIEWABILITY, onViewableItemsChanged: onPhotoRowsChanged },
+      ],
       onReady: () => {
         listReady.current = true
         openAtMessage()
@@ -609,7 +618,7 @@ export default function ChannelScreen() {
             initialScrollIndex: { index: openAtRow, viewPosition: 0.5 },
           }),
     }),
-    [onViewableItemsChanged, openAtMessage, openAtRow],
+    [onViewableItemsChanged, onPhotoRowsChanged, openAtMessage, openAtRow],
   )
 
   // Cancels every send's wait once the screen goes.
@@ -1073,6 +1082,11 @@ export default function ChannelScreen() {
       )}
     </View>
   )
+}
+
+const schedule: Schedule = (run, ms) => {
+  const timer = setTimeout(run, ms)
+  return () => clearTimeout(timer)
 }
 
 /** Takes off a server's refusal that names no send, once the member's next try goes out. */

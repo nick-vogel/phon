@@ -34,8 +34,24 @@ export function localImage(channelId: string, image: MessageImage, own = false):
   return download
 }
 
+/** The URI of a posted image already on the device, or null when it has to be downloaded. */
+export function keptImage(image: MessageImage): string | null {
+  try {
+    const file = new File(new Directory(Paths.cache, 'images'), fileName(image))
+    return file.exists ? file.uri : null
+  } catch {
+    // The download then meets the same trouble, and fails as any other does.
+    return null
+  }
+}
+
+/** The name a posted image is kept under. */
+function fileName(image: MessageImage): string {
+  return `${encodeURIComponent(image.id)}.${EXTENSIONS[image.contentType] ?? 'img'}`
+}
+
 async function fetchOnce(channelId: string, image: MessageImage, own: boolean): Promise<string> {
-  const name = `${encodeURIComponent(image.id)}.${EXTENSIONS[image.contentType] ?? 'img'}`
+  const name = fileName(image)
   return keptFile('images', name, async (partial, session) => {
     if (own && (await copySent(channelId, image.id, partial, session))) return partial
     if (bearerToken() !== session) {
