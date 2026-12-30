@@ -7,6 +7,8 @@ import { PONG, socketHeartbeat } from './socket-heartbeat.ts'
 export interface ChannelSocketEvents {
   opened(): void
   message(data: unknown): void
+  /** The app came back to the foreground: check that the connection still works. */
+  wake(): void
   /** The platform closed the socket, with the close code and reason when it reports them. */
   closed(code: number | undefined, reason?: string): void
   /** The app closes the socket: no event of it is passed on from now. */
@@ -36,9 +38,9 @@ export function channelSocketEvents(
   }
   const heartbeat = socketHeartbeat({
     ping,
-    dead() {
+    dead(checkingReturn) {
       close()
-      handlers.onClose(true, undefined)
+      handlers.onClose(true, undefined, checkingReturn)
     },
   })
   return {
@@ -62,11 +64,12 @@ export function channelSocketEvents(
       }
       handlers.onFrame(frame)
     },
+    wake: heartbeat.wake,
     closed(code, reason) {
       heartbeat.stop()
       // A refused upgrade never opens, and only its reason carries the status.
       if (!opened && reason !== undefined) noteUpdateRequiredMessage(reason)
-      if (!closedByApp) handlers.onClose(opened, code)
+      if (!closedByApp) handlers.onClose(opened, code, false)
     },
     close,
   }

@@ -12,8 +12,9 @@ export interface ChannelSocketHandlers {
    * The socket closed without the app asking, or its connection died without closing. `opened` is false when it never connected at all.
    * `code` is the close code, when the platform reports one: the server sends `NO_LONGER_A_MEMBER`
    * when it takes the person out of the channel, which `channelClosed` tells apart from a drop.
+   * `checkingReturn` is true when the connection died while `wake` was checking it.
    */
-  onClose(opened: boolean, code: number | undefined): void
+  onClose(opened: boolean, code: number | undefined, checkingReturn: boolean): void
 }
 
 /** What a send carries beyond its text. */
@@ -38,6 +39,11 @@ export interface ChannelSocket {
   react(messageId: string, emoji: string): boolean
   /** Takes the signed-in person's reaction off a message. False, and nothing sent, when not open. */
   unreact(messageId: string, emoji: string): boolean
+  /**
+   * Checks an open socket as the app comes back to the foreground: with no answer from the server
+   * within a few seconds, it is closed as a drop (`socketHeartbeat`).
+   */
+  wake(): void
   close(): void
 }
 
@@ -89,6 +95,9 @@ export function openChannelSocket(
     },
     unreact(messageId, emoji) {
       return sendFrame({ type: 'unreact', messageId, emoji })
+    },
+    wake() {
+      events.wake()
     },
     close() {
       events.close()
