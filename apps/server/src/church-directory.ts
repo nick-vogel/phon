@@ -2721,7 +2721,6 @@ export class ChurchDirectory extends DurableObject<Env> {
   pendingEvictions(churchId: string): PendingEviction[] {
     if (!this.tablesExist()) return []
     const sql = this.ctx.storage.sql
-    const openable = this.openable(churchId)
     const others = [
       ['pending_oversight_evictions', 0],
       ['pending_session_evictions', 1],
@@ -2750,6 +2749,10 @@ export class ChurchDirectory extends DurableObject<Env> {
         ...others.map(() => churchId),
       )
       .toArray()
+    // Working out who may open what reads every person against every channel, so it is done only
+    // when an eviction of any kind is pending.
+    if (rows.length === 0) return []
+    const openable = this.openable(churchId)
     const pending: PendingEviction[] = []
     for (const row of rows) {
       const eviction = { personId: row.person_id, channelId: row.channel_id }
