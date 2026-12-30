@@ -23,6 +23,8 @@ export interface PendingSend {
   readonly state: 'sending' | 'not-sent'
   /** The try it is on, from 1, so the wait of an earlier try does not end a later one. */
   readonly attempt: number
+  /** The try that waits out its `sendWaitMs` whatever its socket does (`socketDropped`). */
+  readonly keptAttempt?: number
 }
 
 /**
@@ -76,7 +78,7 @@ function ownClientIds(history: readonly Message[], meId: string | null): Set<str
 }
 
 /**
- * Marks sends still waiting as not sent: every one, as when the socket dropped, or the one with a
+ * Marks sends still waiting as not sent: every one, as when the member leaves, or the one with a
  * client ID, and only on its given try when one is given, as when that try's wait is over.
  */
 export function notSent(
@@ -91,6 +93,21 @@ export function notSent(
       ? { ...send, state: 'not-sent' }
       : send,
   )
+}
+
+/**
+ * Marks the sends still waiting as not sent when their socket drops, since no answer can come on it.
+ * With `keepWaits`, as when a returning app gave up a silent connection, each keeps its current try's
+ * wait instead, through later drops too: a reconnect can still show that the server stored it.
+ */
+export function socketDropped(
+  pending: readonly PendingSend[],
+  keepWaits: boolean,
+): readonly PendingSend[] {
+  return pending.map((send) => {
+    if (send.state !== 'sending' || send.keptAttempt === send.attempt) return send
+    return keepWaits ? { ...send, keptAttempt: send.attempt } : { ...send, state: 'not-sent' }
+  })
 }
 
 /** A not-sent send, sending again on its next try. */

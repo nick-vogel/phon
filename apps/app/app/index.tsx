@@ -1,4 +1,4 @@
-import type { ChannelKind, Member } from '@phon/api-types'
+import type { ChannelKind, ChannelList as Channels, Member } from '@phon/api-types'
 import { getCalendars } from 'expo-localization'
 import { useFocusEffect, useNavigation, useRouter } from 'expo-router'
 import type { LucideIcon } from 'lucide-react-native'
@@ -24,6 +24,7 @@ import { forgetMe, getChannels, getMe, subscribeChannelsChanged } from '../src/a
 import { showMentionBadge } from '../src/app-badge'
 import { type ChannelListLoad, channelListView, mayCompose } from '../src/channel-list'
 import { channelRouteParams } from '../src/channel-route'
+import { takeEarlyChannels } from '../src/early-channels'
 import { setAppBadgeCount, subscribePushReceived } from '../src/push'
 import { useTheme } from '../src/theme/use-theme'
 import { HeaderIconButton } from '../src/ui/header-icon-button'
@@ -53,9 +54,10 @@ const LOAD_FAILED = 'Channels could not be loaded. Pull down to try again.'
  * member created shows without one. The list also reloads each time it comes into view (the first
  * load, and the return from a channel), while in view when a push arrives, and, even under another
  * screen, when the app comes to the foreground or a channel on top sends a read marker, so a row's
- * unread state, badge and preview stay current. Each load also sets the app icon's badge to the
- * list's unread mentions; a failed load leaves the badge, and a list that has loaded, as it was,
- * and a pull that fails says so above the list.
+ * unread state, badge and preview stay current. The first load takes the list asked for at the
+ * app's start, when there is one to use (`src/early-channels.ts`). Each load also sets the app
+ * icon's badge to the list's unread mentions; a failed load leaves the badge, and a list that has
+ * loaded, as it was, and a pull that fails says so above the list.
  */
 export default function ChannelList() {
   const router = useRouter()
@@ -135,7 +137,7 @@ export default function ChannelList() {
   )
   // A pull waits for its list until a load lands: a load that overtakes it answers for it.
   const pullWaits = useRef(false)
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (fresh?: Channels) => {
     loads.current += 1
     const current = loads.current
     getMe()
@@ -146,7 +148,7 @@ export default function ChannelList() {
         if (current === loads.current) setMe(null)
       })
     try {
-      const list = await getChannels()
+      const list = fresh ?? (await (takeEarlyChannels() ?? getChannels()))
       if (current === loads.current) {
         setLoad({ state: 'loaded', channels: list.channels })
         pullWaits.current = false
@@ -164,8 +166,16 @@ export default function ChannelList() {
     }
   }, [])
 
-  // A channel this member created, or a read sent from a channel on top, shows without a pull.
-  useEffect(() => subscribeChannelsChanged(() => void refresh()), [refresh])
+  // A channel this member created, or a read sent from a channel on top, shows without a pull. A
+  // list handed over is for the one in view: a hidden one asks again when it comes back, and a push
+  // since then may have set a newer badge.
+  useEffect(
+    () =>
+      subscribeChannelsChanged((fresh) => {
+        if (fresh === undefined || navigation.isFocused()) void refresh(fresh)
+      }),
+    [navigation, refresh],
+  )
 
   // The foreground reloads the list even under another screen, so the icon's badge is current
   // whichever screen the app opens on.

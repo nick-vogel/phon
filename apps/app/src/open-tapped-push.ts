@@ -1,6 +1,7 @@
+import type { ChannelList } from '@phon/api-types'
 import { router, usePathname } from 'expo-router'
 import { useEffect } from 'react'
-import { getChannels, readMeAgain } from './api/client'
+import { channelRequestCount, channelsChanged, getChannels, readMeAgain } from './api/client'
 import { PUSH_TAP_LIMIT_MS, withinLimit } from './api/time-limit'
 import { markPushOpened, wasPushOpened } from './opened-push'
 import { forgetTappedPush, useTappedPush } from './push'
@@ -27,14 +28,17 @@ export function useOpenTappedPush({ ready, signedOut }: { ready: boolean; signed
     if (!ready || onNotice) return
     let stopped = false
     void withinLimit(PUSH_TAP_LIMIT_MS, async () =>
-      (await wasPushOpened(tapped.id)) ? null : destinationOf(tapped.data),
+      (await wasPushOpened(tapped.id)) ? null : openingOf(tapped.data),
     )
       .catch(() => null)
-      .then((destination) => {
+      .then((opening) => {
         if (stopped) return
         forget()
-        if (destination === '/') router.dismissTo('/')
-        else if (destination !== null) router.navigate(destination)
+        if (opening === null) return
+        const { destination, asked } = opening
+        if (destination !== '/') return router.navigate(destination)
+        if (asked !== null && asked.request === channelRequestCount()) channelsChanged(asked.list)
+        router.dismissTo('/')
       })
     return () => {
       stopped = true
@@ -42,13 +46,24 @@ export function useOpenTappedPush({ ready, signedOut }: { ready: boolean; signed
   }, [tapped, ready, onNotice, signedOut])
 }
 
-/** Where the push leads, or null for a push that opens the app and nothing more. */
-async function destinationOf(data: unknown): Promise<PushDestination | null> {
+interface Opening {
+  destination: PushDestination
+  /** The channels the destination was chosen by, and which request of the app's they answer. */
+  asked: { list: ChannelList; request: number } | null
+}
+
+/** What the push opens, or null for a push that opens the app and nothing more. */
+async function openingOf(data: unknown): Promise<Opening | null> {
   const subject = pushSubject(data)
   if (subject === null) return null
   // The answer kept since the app started may be older than the role or the flag the push came by.
   const me = await readMeAgain()
   if (me.flags?.release_push_taps !== true) return null
-  const channels = subject.kind === 'message' ? (await getChannels()).channels : []
-  return pushDestination(subject, me, channels)
+  if (subject.kind !== 'message') {
+    return { destination: pushDestination(subject, me, []), asked: null }
+  }
+  const answer = getChannels()
+  const request = channelRequestCount()
+  const list = await answer
+  return { destination: pushDestination(subject, me, list.channels), asked: { list, request } }
 }

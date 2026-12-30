@@ -95,6 +95,7 @@ import {
   sendWaitMs,
   settleByFrame,
   settleByHistory,
+  socketDropped,
 } from '../../src/pending-sends'
 import { PHOTO_VIEWABILITY, photoQueue } from '../../src/photo-queue'
 import { reactorNames } from '../../src/reaction-pills'
@@ -133,8 +134,9 @@ type Access = 'open' | 'unavailable' | 'not-signed-in'
  * arrives by its client ID (`src/pending-sends.ts`): the stored message takes its place, and an
  * error marks it not sent. One whose socket drops, or whose answer does not come within
  * `sendWaitMs`, shows as not sent, with its text, and the history read on the reconnect settles it
- * when the server stored it after all. A not-sent message can be sent again, with the same client
- * ID, so the server stores it once, or discarded. Pending sends stay while the screen is mounted.
+ * when the server stored it after all. A connection found dead as the app comes back leaves it that
+ * wait. A not-sent message can be sent again, with the same client ID, so the server stores it once,
+ * or discarded. Pending sends stay while the screen is mounted.
  * A reaction that was not sent shows as not sent on its pill, and a tap on it sends it again.
  */
 export default function ChannelScreen() {
@@ -384,7 +386,7 @@ export default function ChannelScreen() {
               setReactionTries(reactionRefused)
             }
           },
-          onClose(opened, code) {
+          onClose(opened, code, checkingReturn) {
             if (left) return
             connected = false
             const closed = channelClosed(opened, code)
@@ -411,9 +413,8 @@ export default function ChannelScreen() {
               return
             }
             if (!opened) history.neverOpened()
-            // No answer can come on a closed socket. The reconnect's history read settles each
-            // send the server stored before the drop.
-            setPending((sends) => notSent(sends))
+            // The reconnect's history read settles each send the server stored before the drop.
+            setPending((sends) => socketDropped(sends, checkingReturn))
             setReactionTries(reactionsLost)
             learn({ dropped: closed.notice })
             // The drop takes the place of an older notice, but a send refused for want of a
@@ -451,6 +452,7 @@ export default function ChannelScreen() {
         // A message that comes on screen while the phone is locked waits until it is unlocked.
         marks?.active(state === 'active')
         if (state === 'active') retry()
+        if (state === 'active') current?.live.wake()
       })
 
       // Without the list there is no completion, and a message still sends as typed. A failed read

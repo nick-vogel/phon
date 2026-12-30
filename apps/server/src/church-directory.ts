@@ -2822,7 +2822,7 @@ export class ChurchDirectory extends DurableObject<Env> {
   /**
    * Every `<channelId>\n<personId>` pair the full grant rule lets a current person open, and
    * whether they open it as a member or only by oversight, so a departed admin's oversight sockets
-   * close too.
+   * close too. Each channel's members are counted once, not again for every person.
    */
   private openable(churchId: string): Map<string, 'member' | 'oversight'> {
     const rows = this.ctx.storage.sql
@@ -2837,16 +2837,20 @@ export class ChurchDirectory extends DurableObject<Env> {
         member_count: number
         people_count: number
       }>(
-        `SELECT c.channel_id, p.person_id, p.role, c.kind, (m.person_id IS NOT NULL) AS is_member,
-                p.serves, b.birthdate, ${MEMBER_COUNT} AS member_count,
-                ${PEOPLE_COUNT} AS people_count
+        `WITH counted AS MATERIALIZED (
+           SELECT c.church_id, c.channel_id, c.kind, ${MEMBER_COUNT} AS member_count,
+                  ${PEOPLE_COUNT} AS people_count
+           FROM channels c WHERE c.church_id = ?)
+         SELECT c.channel_id, p.person_id, p.role, c.kind, (m.person_id IS NOT NULL) AS is_member,
+                p.serves, b.birthdate, c.member_count, c.people_count
          FROM people p
-         JOIN channels c ON c.church_id = p.church_id
+         LEFT JOIN birthdates b ON b.church_id = p.church_id AND b.person_id = p.person_id
+         CROSS JOIN counted c ON c.church_id = p.church_id
          LEFT JOIN memberships m ON m.church_id = c.church_id AND m.channel_id = c.channel_id
            AND m.person_id = p.person_id
-         LEFT JOIN birthdates b ON b.church_id = p.church_id AND b.person_id = p.person_id
          WHERE p.church_id = ? AND p.left_at IS NULL`,
         adultCutoff(),
+        churchId,
         churchId,
       )
       .toArray()
