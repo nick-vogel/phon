@@ -1,6 +1,8 @@
 import type { QuietHours } from '@phon/api-types'
 import { getCalendars } from 'expo-localization'
-import { type LucideIcon, Minus, Plus } from 'lucide-react-native'
+import type { LucideIcon } from 'lucide-react-native'
+import Minus from 'lucide-react-native/icons/minus'
+import Plus from 'lucide-react-native/icons/plus'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   ActivityIndicator,
