@@ -24,13 +24,12 @@ import {
   getMe,
   markRead,
   pinMessage,
-  postImage,
   removeMessage as removeOnServer,
   reportMessage,
   ServerError,
   unpinMessage,
 } from '../../src/api/client'
-import { localGif, localImage } from '../../src/api/images'
+import { localGif, localImage, sendImage } from '../../src/api/images'
 import { channelClosed } from '../../src/channel-close'
 import {
   applyReactions,
@@ -201,7 +200,7 @@ export default function ChannelScreen() {
   // frame shows as the notice when not. Both reset after a send, an image pick or a GIF.
   const [asTeamAnnouncement, setAsTeamAnnouncement] = useState(false)
   const [asUrgent, setAsUrgent] = useState(false)
-  // Each message image downloaded to the device, by image ID, and the IDs already asked for.
+  // Each message image on the device, by image ID, and the IDs already asked for.
   const [localImages, setLocalImages] = useState<ReadonlyMap<string, string>>(new Map())
   const requestedImages = useRef(new Set<string>())
   // The GIF keyboard's sheet is open.
@@ -539,14 +538,14 @@ export default function ChannelScreen() {
     [],
   )
 
-  // Downloads each message image once. A failed download is asked for again the next time the
-  // messages change, such as when the channel is opened again.
+  // Gets each message image onto the device once. A failed download is asked for again the next time
+  // the messages change, such as when the channel is opened again.
   useEffect(() => {
     for (const message of messages) {
       const image = message.image
       if (image === null || requestedImages.current.has(image.id)) continue
       requestedImages.current.add(image.id)
-      localImage(channelId, image)
+      localImage(channelId, image, message.authorId === meId.current)
         .then((uri) => setLocalImages((current) => new Map(current).set(image.id, uri)))
         .catch(() => {
           requestedImages.current.delete(image.id)
@@ -837,7 +836,7 @@ export default function ChannelScreen() {
       void (async () => {
         for (const [index, image] of images.entries()) {
           try {
-            await postImage(
+            await sendImage(
               channelId,
               image,
               index === 0 ? caption : '',
@@ -864,7 +863,7 @@ export default function ChannelScreen() {
       void (async () => {
         try {
           const uri = await localGif(gif)
-          await postImage(channelId, { uri }, '', asked)
+          await sendImage(channelId, { uri }, '', asked)
         } catch (error) {
           setNotice({ text: uploadRefusal(error) })
         }
