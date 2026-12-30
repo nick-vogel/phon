@@ -123,3 +123,29 @@ photos.update(messages, messageId === ledTo ? undefined : messageId)
 ## Verdict
 
 Three MEDIUM merge blockers, zero CRITICAL, HIGH or LOW findings. Run `sh docs/reviews/phon-212/repro/priority.sh` from the repository root. All three tests failed on the reviewed HEAD. Require all three to pass along with the project suite.
+
+## Remediation — 2026-12-30
+
+| Finding    | Commit                                                                                      | Proof                                                                                           | Comments added | Verify verdict      |
+| ---------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | -------------- | ------------------- |
+| 1 (MEDIUM) | `06e5efd` a channel opened again asked first for photos from the old scroll position        | red→green: `sh docs/reviews/phon-212/repro/priority.sh -t 'returning from Alerts'`, 2 new tests | 0              | proved by execution |
+| 2 (MEDIUM) | `577bb16` a notification for a message without a photo put its opening photos last          | red→green: `sh docs/reviews/phon-212/repro/priority.sh -t 'push to text'`, 9 new tests          | 3              | proved by execution |
+| 3 (MEDIUM) | `46d7ac8` a notification photo that failed went first again on every change of the messages | red→green: `sh docs/reviews/phon-212/repro/priority.sh -t 'after a failed'`, 4 new tests        | 1              | proved by execution |
+
+`pnpm gate` passed all 7 checks at `46d7ac8`. No agent verified the fixes: each is MEDIUM, with a proof that ran.
+Of the new tests, one for finding 2 (nothing is held for the newest or a missing message) and one for finding 3 (a
+waiting photo keeps its place) passed before their fix too. They pin behaviour the briefs say to preserve.
+
+## Approach decisions
+
+- **`photoQueue.stop()` forgets the rows on screen**, and reports are not taken while stopped. This overturns the
+  decision in `pre-pr-review-1.md` to keep them: each focus empties the list and reads the history again, so the
+  channel opens at its newest and the list reports its rows again.
+- **An older notification message holds the other photos until a row report names that message.** A report without it
+  can come from the list before it has moved there, so it does not count.
+- **The hold ends after 2 s without such a report**, through the injected `Schedule` that `channel-reconnect.ts` and
+  `channel-messages.ts` use. The 2 s is a chosen limit, not a measurement on a phone. In the router tests the report
+  comes at about 1.1 s of fake time, since `layOutChat` runs 1 s of frames after each layout pass, so a limit of 1 s
+  would end the hold before it.
+- **A notification's photo gets one turn at the front per destination.** The queue compares the destination with the
+  last one, so the screen passes it on every update as before.
