@@ -32,7 +32,7 @@ The change covers `apps/app/app/{_layout,index}.tsx`, `apps/app/src/{early-chann
 
 ## Confirmed Issues
 
-### 1. A notification for a removed private channel leaves its row visible (MEDIUM)
+### 1. A notification for a removed private channel leaves its row visible — MEDIUM
 
 - **Location:** `apps/app/app/index.tsx:153`, `apps/app/src/open-tapped-push.ts:33-37,52-53`
 - **Attribution:** Introduced. At the merge-base, `git show` on `apps/app/app/index.tsx:151` shows an unconditional channel request on first focus. The fallback already dismissed to the root. `git log -S'takeEarlyChannels()' -- apps/app/app/index.tsx` in the reviewed range identifies `fdd1373` ("phon#214 ask for the channel list while the oversight notice is checked"). The same probe passed with the base sources.
@@ -69,7 +69,7 @@ When an active message tap resolves to the list, pass its successful channel ans
 pnpm --dir apps/app exec jest --runInBand --roots . ../../docs/reviews/phon-214/repro --modulePaths "$PWD/apps/app/node_modules" --testMatch '**/repro/tap.test.tsx'
 ```
 
-### 2. The member read before an unseen or failed notice survives acknowledgement (MEDIUM)
+### 2. The member read before an unseen or failed notice survives acknowledgement — MEDIUM
 
 - **Location:** `apps/app/src/oversight-notice.ts:46-54`
 - **Attribution:** Introduced. The merge-base version of `apps/app/src/oversight-notice.ts:30-42` read only the notice. The first member read on this route was in `apps/app/app/index.tsx:143`, after acknowledgement. `git log -S'void getMe()' -- apps/app/src/oversight-notice.ts` in the reviewed range identifies the same `fdd1373` commit. Both variants passed on base code.
