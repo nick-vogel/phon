@@ -26,6 +26,7 @@ import { forgetMe, getChannels, getMe, subscribeChannelsChanged } from '../src/a
 import { showMentionBadge } from '../src/app-badge'
 import { type ChannelListLoad, channelListView, mayCompose } from '../src/channel-list'
 import { channelRouteParams } from '../src/channel-route'
+import { takeEarlyChannels } from '../src/early-channels'
 import { setAppBadgeCount, subscribePushReceived } from '../src/push'
 import { useTheme } from '../src/theme/use-theme'
 import { HeaderIconButton } from '../src/ui/header-icon-button'
@@ -55,9 +56,10 @@ const LOAD_FAILED = 'Channels could not be loaded. Pull down to try again.'
  * member created shows without one. The list also reloads each time it comes into view (the first
  * load, and the return from a channel), while in view when a push arrives, and, even under another
  * screen, when the app comes to the foreground or a channel on top sends a read marker, so a row's
- * unread state, badge and preview stay current. Each load also sets the app icon's badge to the
- * list's unread mentions; a failed load leaves the badge, and a list that has loaded, as it was,
- * and a pull that fails says so above the list.
+ * unread state, badge and preview stay current. The first load takes the list asked for at the
+ * app's start, when there is one to use (`src/early-channels.ts`). Each load also sets the app
+ * icon's badge to the list's unread mentions; a failed load leaves the badge, and a list that has
+ * loaded, as it was, and a pull that fails says so above the list.
  */
 export default function ChannelList() {
   const router = useRouter()
@@ -148,7 +150,7 @@ export default function ChannelList() {
         if (current === loads.current) setMe(null)
       })
     try {
-      const list = await getChannels()
+      const list = await (takeEarlyChannels() ?? getChannels())
       if (current === loads.current) {
         setLoad({ state: 'loaded', channels: list.channels })
         pullWaits.current = false

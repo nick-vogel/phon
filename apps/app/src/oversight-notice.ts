@@ -1,5 +1,6 @@
-import { acknowledgeOversightNotice, getOversightNotice } from './api/client'
+import { acknowledgeOversightNotice, getMe, getOversightNotice } from './api/client'
 import { bearerToken, subscribeSession } from './api/session'
+import { askForChannelsEarly, dropEarlyChannels } from './early-channels'
 import { store, useStore } from './store'
 
 /**
@@ -26,18 +27,31 @@ subscribeSession(() => {
 /**
  * Asks the server once per session whether the person has seen the notice. A load that fails
  * shows the notice, which is the safe side: seeing it twice costs a tap.
+ *
+ * `atStart`, the member and their channel list are asked for at the same time, so the channel list
+ * need not wait for one answer after another. Nothing shows them before the notice is settled, and
+ * a person who still has to see it gets a list asked for after they have.
  */
-export function loadOversightNotice(): void {
+export function loadOversightNotice({ atStart }: { atStart: boolean }): void {
   const token = bearerToken()
   if (token === null || loadingFor === token) return
   loadingFor = token
   getOversightNotice()
     .then((notice) => {
-      if (bearerToken() === token) state.set({ loaded: true, seen: notice.seen })
+      if (bearerToken() === token) settle(notice.seen)
     })
     .catch(() => {
-      if (bearerToken() === token) state.set({ loaded: true, seen: false })
+      if (bearerToken() === token) settle(false)
     })
+  if (!atStart) return
+  // A failure is not lost here: `getMe()` keeps none, so the next caller asks again.
+  void getMe()
+  askForChannelsEarly()
+}
+
+function settle(seen: boolean): void {
+  if (!seen) dropEarlyChannels()
+  state.set({ loaded: true, seen })
 }
 
 /** Records with the server that the person saw the notice, then lets them on to their channels. */
