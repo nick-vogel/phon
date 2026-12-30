@@ -13,7 +13,7 @@ import { startApp } from './start-app'
 // tests cannot observe: how many rows fit a phone's screen, and how long a real download takes.
 
 const mockAsked: string[] = []
-const mockRunning = new Map<string, () => void>()
+const mockRunning = new Map<string, { arrive: () => void; fail: () => void }>()
 
 jest.mock('expo-file-system', () => {
   class Directory {
@@ -33,7 +33,12 @@ jest.mock('expo-file-system', () => {
     static downloadFileAsync(url: string, destination: File) {
       const id = url.split('/').at(-1) ?? ''
       mockAsked.push(id)
-      return new Promise((resolve) => mockRunning.set(id, () => resolve(destination)))
+      return new Promise((resolve, reject) =>
+        mockRunning.set(id, {
+          arrive: () => resolve(destination),
+          fail: () => reject(new Error('The connection dropped')),
+        }),
+      )
     }
     async move() {}
     delete() {}
@@ -59,17 +64,17 @@ const MESSAGES = photoMessages(30)
 const drawnPhotos = (messages: Message[]) =>
   messages.flatMap(({ image, body }) => (image && screen.queryByText(body) ? [image.id] : []))
 
-/** Ends the download that has run the longest, as its bytes arriving do. */
-const oneArrives = () =>
+/** Ends the download that has run the longest: its bytes arrive, or the connection drops. */
+const oneEnds = (how: 'arrive' | 'fail') =>
   act(async () => {
     const [id] = mockRunning.keys()
     if (id === undefined) throw new Error('Nothing is downloading')
-    mockRunning.get(id)?.()
+    mockRunning.get(id)?.[how]()
     mockRunning.delete(id)
   })
 
 const allArrive = async () => {
-  while (mockRunning.size > 0) await oneArrives()
+  while (mockRunning.size > 0) await oneEnds('arrive')
 }
 
 async function openChannel(query = '', messages = MESSAGES) {
@@ -132,6 +137,26 @@ test('a notification for a message without a photo has photos in its opening row
   const drawn = drawnPhotos(messages)
   expect(drawn).not.toContain('p30')
   expect(mockAsked.slice(0, 4).filter((id) => drawn.includes(id))).not.toEqual([])
+})
+
+test('a notification photo that failed waits behind the photos the person scrolled to', async () => {
+  const socket = await openChannel('?messageId=m26')
+  expect(mockAsked[0]).toBe('p26')
+  await oneEnds('fail')
+  await scrollToOldest()
+  await socket.deliver({
+    type: 'reactions',
+    messageId: 'm29',
+    reactions: [{ emoji: '👍', personIds: ['person-1'] }],
+  })
+  const drawn = drawnPhotos(MESSAGES)
+  expect(drawn).not.toContain('p26')
+
+  const next = mockAsked.length
+  await oneEnds('arrive')
+  expect(drawn).toContain(mockAsked[next])
+  await allArrive()
+  expect(mockAsked.filter((id) => id === 'p26')).toHaveLength(2)
 })
 
 test('coming back from Alerts asks for a photo in the rows it opens at', async () => {

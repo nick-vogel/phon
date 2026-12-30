@@ -190,6 +190,48 @@ describe("the channel screen's photo queue", () => {
     assert.deepEqual(asked, ['p3', 'p9', 'p8', 'p7'])
   })
 
+  it('gives that photo no second turn at the front after it fails', async () => {
+    const { photos, asked, arrives, fails } = harness()
+    const messages = photoMessages(12)
+    photos.onScreen(['m8'])
+    photos.update(messages, 'm8')
+    await fails('p8')
+    photos.onScreen(['m2', 'm1'])
+    photos.update([...messages], 'm8')
+
+    await arrives('p12')
+    await arrives('p11')
+    await arrives('p10')
+    assert.deepEqual(asked, ['p8', 'p12', 'p11', 'p10', 'p9', 'p2', 'p1', 'p8'])
+  })
+
+  it('gives no turn at the front to a photo that was downloading when the notification came', async () => {
+    const { photos, asked, arrives, fails } = harness()
+    const messages = photoMessages(9)
+    photos.update(messages)
+    photos.onScreen(['m8'])
+    photos.update([...messages], 'm8')
+    await fails('p8')
+    photos.onScreen(['m1'])
+    photos.update([...messages], 'm8')
+
+    await arrives('p9')
+    assert.deepEqual(asked.slice(4), ['p5', 'p1'])
+  })
+
+  it('keeps the front for that photo while it waits for a download to end, and for the next one named', async () => {
+    const { photos, asked, arrives } = harness()
+    const messages = photoMessages(12)
+    photos.update(messages)
+    photos.onScreen(['m1', 'm2', 'm3'])
+    photos.update([...messages], 'm2')
+    photos.update([...messages], 'm2')
+    await arrives('p12')
+    photos.update([...messages], 'm1')
+    await arrives('p11')
+    assert.deepEqual(asked.slice(4), ['p2', 'p1'])
+  })
+
   it('shows the photos already on the phone at once, while downloads fill the queue', () => {
     const { photos, asked, shown } = harness(['p1', 'p3'])
     photos.update(photoMessages(9))

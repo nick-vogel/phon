@@ -58,6 +58,8 @@ export function photoQueue({
   // The messages whose photos are still to download, newest first.
   let waiting: PhotoMessage[] = []
   let first: string | undefined
+  // Whether the photo of `first` still has its turn at the front, which it gets once.
+  let firstIsDue = false
   let shown: ReadonlySet<string> = new Set()
   let running = 0
   let stopped = true
@@ -85,9 +87,10 @@ export function photoQueue({
   const next = () => {
     while (!stopped && running < DOWNLOADS_AT_ONCE) {
       const photo =
-        waiting.find(({ id }) => id === first) ??
+        (firstIsDue ? waiting.find(({ id }) => id === first) : undefined) ??
         (held === null ? (waiting.find(({ id }) => shown.has(id)) ?? waiting[0]) : undefined)
       if (photo === undefined) return
+      if (photo.id === first) firstIsDue = false
       const { image } = photo
       waiting = waiting.filter((other) => other !== photo)
       asked.add(image.id)
@@ -115,6 +118,7 @@ export function photoQueue({
       if (openedAt !== first) {
         release()
         first = openedAt
+        firstIsDue = true
         settled = false
       }
       const notKept = new Set(waiting.map(({ image }) => image.id))
@@ -134,6 +138,7 @@ export function photoQueue({
       if (onPhone.size > 0) show(onPhone)
       if (first !== undefined && shown.has(first)) settled = true
       const row = messages.findIndex(({ id }) => id === first)
+      if (row !== -1 && !waiting.some(({ id }) => id === first)) firstIsDue = false
       const opensAtOlder = row !== -1 && row < messages.length - 1
       if (settled || !opensAtOlder) release()
       else if (held === null) hold()
