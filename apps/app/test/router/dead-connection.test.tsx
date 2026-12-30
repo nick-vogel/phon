@@ -75,6 +75,12 @@ async function send(socket: ReturnType<typeof installChannelSocket>) {
 
 const tickUntil = (time: number) => tick(Math.floor((time - Date.now()) / 1000))
 
+async function wakeOnADeadConnection(socket: ReturnType<typeof installChannelSocket>) {
+  socket.goSilent()
+  await wake()
+  expect(socket.pings()).toBe(1)
+}
+
 /** The connection dies, and its regular ping has 3 of its 15 seconds left as the app comes back. */
 async function wakeWithTheRegularPingWaiting(socket: ReturnType<typeof installChannelSocket>) {
   socket.goSilent()
@@ -139,32 +145,36 @@ test('phon#219: a working connection is asked and kept each time the app comes b
   expect(historyReads()).toBe(reads)
 })
 
-test('phon#219: a message sent while the app asks keeps its 15 seconds before it shows as not sent', async () => {
+test.each([
+  ['with no regular ping waiting', wakeOnADeadConnection],
+  ['with the regular ping about to give up', wakeWithTheRegularPingWaiting],
+])(
+  'phon#219: a message sent while the app asks keeps its 15 seconds, and the connection is still opened again within 6: %s',
+  async (_, wakeUp) => {
+    const socket = installChannelSocket()
+    await openChannel()
+    await wakeUp(socket)
+    const wokeAt = Date.now()
+
+    const { sentAt } = await send(socket)
+    await tickUntil(wokeAt + 6000)
+    expect(socket.upgradeHeaders).toHaveLength(2)
+    await tickUntil(sentAt + 14_500)
+    expect(screen.getByText('Sending')).toBeOnTheScreen()
+
+    await tick(3)
+    expect(screen.getByText('Not sent')).toBeOnTheScreen()
+  },
+)
+
+test('phon#219: a message sent just before the app left keeps its 15 seconds too', async () => {
   const socket = installChannelSocket()
   await openChannel()
   socket.goSilent()
+  const { sentAt } = await send(socket)
+
   await wake()
-  expect(socket.pings()).toBe(1)
-  await tick(2)
-
-  const { sentAt } = await send(socket)
-  await tickUntil(sentAt + 14_500)
-  expect(socket.sent).toHaveLength(1)
-  expect(screen.getByText('Sending')).toBeOnTheScreen()
-
-  await tick(3)
-  expect(screen.getByText('Not sent')).toBeOnTheScreen()
-  expect(socket.upgradeHeaders).toHaveLength(2)
-})
-
-test('phon#219: that message keeps its 15 seconds when the regular ping gives up first', async () => {
-  const socket = installChannelSocket()
-  await openChannel()
-  await wakeWithTheRegularPingWaiting(socket)
-  const wokeAt = Date.now()
-
-  const { sentAt } = await send(socket)
-  await tickUntil(wokeAt + 6000)
+  await tick(6)
   expect(socket.upgradeHeaders).toHaveLength(2)
   await tickUntil(sentAt + 14_500)
   expect(screen.getByText('Sending')).toBeOnTheScreen()

@@ -88,9 +88,7 @@ export function openChannelSocket(
       if (teamAnnouncement) frame.teamAnnouncement = true
       if (urgent) frame.urgent = true
       if (clientId !== undefined) frame.clientId = clientId
-      const taken = sendFrame(frame)
-      if (taken && clientId !== undefined) events.sent(clientId)
-      return taken
+      return sendFrame(frame)
     },
     react(messageId, emoji) {
       return sendFrame({ type: 'react', messageId, emoji })

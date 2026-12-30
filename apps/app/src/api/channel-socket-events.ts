@@ -7,8 +7,6 @@ import { PONG, socketHeartbeat } from './socket-heartbeat.ts'
 export interface ChannelSocketEvents {
   opened(): void
   message(data: unknown): void
-  /** A message went out on the socket, with its client ID. */
-  sent(clientId: string): void
   /** The app came back to the foreground: check that the connection still works. */
   wake(): void
   /** The platform closed the socket, with the close code and reason when it reports them. */
@@ -66,7 +64,6 @@ export function channelSocketEvents(
       }
       handlers.onFrame(frame)
     },
-    sent: heartbeat.sent,
     wake: heartbeat.wake,
     closed(code, reason) {
       heartbeat.stop()

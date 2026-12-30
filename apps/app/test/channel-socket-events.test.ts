@@ -340,36 +340,4 @@ describe('a channel connection as the app comes back', () => {
     assert.equal(closes(), 1)
     assert.deepEqual(seen, ['open'])
   })
-
-  it('waits for a message without an answer for as long as the message waits', (t) => {
-    const { events, seen, tick } = greeted(t)
-    events.wake()
-    tick(2000)
-    events.sent('client-0001')
-    tick(3000)
-    tick(11_999)
-    assert.deepEqual(seen, ['open'])
-    tick(1)
-    assert.deepEqual(seen, ['open', dropped])
-  })
-
-  it('does not wait for a message the server answered', (t) => {
-    const { events, seen, tick } = greeted(t)
-    events.sent('client-0001')
-    events.message(JSON.stringify({ ...frame, clientId: 'client-0001' }))
-    events.wake()
-    tick(5000)
-    assert.deepEqual(seen, ['open', 'frame removed', dropped])
-  })
-
-  it('never outlasts the regular ping, however many messages are sent', (t) => {
-    const { events, seen, pings, tick } = greeted(t)
-    events.wake()
-    assert.equal(pings(), 1)
-    for (let second = 0; second < 35; second += 1) {
-      events.sent(`client-${second}`)
-      tick(1000)
-    }
-    assert.deepEqual(seen, ['open', dropped])
-  })
 })

@@ -1,5 +1,3 @@
-import { sendWaitMs } from '../pending-sends.ts'
-
 /** What the app sends to ask whether a channel's connection still works (`apps/server/src/channel.ts`). */
 export const PING = 'ping'
 /** What the server answers a ping with, and greets each new socket with. */
@@ -18,8 +16,6 @@ const lateMs = 1000
 export interface SocketHeartbeat {
   /** The server sent something, a pong or a frame, so the connection works. */
   heard(data: string): void
-  /** A message went out, with the client ID the server's answer to it carries. */
-  sent(clientId: string): void
   /**
    * The app came back to the foreground: ping at once, and with no answer within 5 seconds the
    * connection is dead. A check that already runs keeps its deadline, unless the phone slept past
@@ -39,7 +35,6 @@ export interface SocketHeartbeat {
  *
  * The check on `wake` runs beside that one and is stricter. Only the pong to its own ping ends it,
  * since frames and older pongs can have been waiting on the phone since before the connection died.
- * It never cuts a message's wait for its answer short: while one waits, the check waits with it.
  */
 export function socketHeartbeat({
   ping,
@@ -56,8 +51,6 @@ export function socketHeartbeat({
   let pongs = 0
   let wakePing = 0
   let wakeDue: number | undefined
-  // When the wait of each message still without an answer ends, by its client ID.
-  const sendWaits = new Map<string, number>()
   const sendPing = () => {
     pings += 1
     ping()
@@ -86,20 +79,15 @@ export function socketHeartbeat({
       else end()
     }, answerMs)
   }
-  const waitForWakePong = (ms: number) => {
-    wakeDue = Date.now() + ms
-    wakeTimer = setTimeout(() => {
-      const sendLeft = Math.max(...sendWaits.values()) - Date.now()
-      if (sleptPastWakeCheck()) askOnWake()
-      else if (sendLeft > 0) waitForWakePong(sendLeft)
-      else end()
-    }, ms)
-  }
   const askOnWake = () => {
     clearWakeCheck()
     sendPing()
     wakePing = pings
-    waitForWakePong(wakeAnswerMs)
+    wakeDue = Date.now() + wakeAnswerMs
+    wakeTimer = setTimeout(() => {
+      if (sleptPastWakeCheck()) askOnWake()
+      else end()
+    }, wakeAnswerMs)
   }
   return {
     heard(data) {
@@ -108,17 +96,10 @@ export function socketHeartbeat({
         if (started) pongs += 1
         started = true
         if (pongs >= wakePing) clearWakeCheck()
-      } else {
-        for (const clientId of sendWaits.keys()) {
-          if (data.includes(clientId)) sendWaits.delete(clientId)
-        }
       }
       if (!started) return
       clearTimeout(timer)
       timer = setTimeout(ask, quietMs)
-    },
-    sent(clientId) {
-      sendWaits.set(clientId, Date.now() + sendWaitMs)
     },
     wake() {
       if (started && (wakeTimer === undefined || sleptPastWakeCheck())) askOnWake()
