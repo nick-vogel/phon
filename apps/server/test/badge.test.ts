@@ -1,5 +1,6 @@
 import { runInDurableObject } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
+import type { ChannelList } from '@phon/api-types'
 import { describe, expect, it, vi } from 'vitest'
 import { type Channel, channelObjectName } from '../src/channel.ts'
 import type { ChurchDirectory } from '../src/church-directory.ts'
@@ -237,6 +238,51 @@ describe('a channel list load', () => {
     logged.mockRestore()
     const next = await postMessage(churchId, 'ana', 'general', 'Cy, the keys?', ['cy'])
     expect(await badgeFor(expo, 'cy', next.id)).toBe(2)
+  })
+
+  // phon#207: the person waited for the total, and only then for the names.
+  it("asks for the authors' names while the total is being stored, and answers once it is", async () => {
+    const { expo, churchId } = await church()
+    const mention = await postMessage(churchId, 'ana', 'staff', 'Cy, the budget?', ['cy'])
+    expect(await badgeFor(expo, 'cy', mention.id)).toBe(1)
+    const directory = env.CHURCH_DIRECTORY.getByName(churchId)
+    const { promise: storing, resolve: reachTotal } = Promise.withResolvers<void>()
+    const { promise: opened, resolve: storeTotal } = Promise.withResolvers<void>()
+    const { promise: named, resolve: answerNames } = Promise.withResolvers<void>()
+    let namesAsked = false
+    const held = passThrough(directory, {
+      setMentionTotal: async (...args: Parameters<ChurchDirectory['setMentionTotal']>) => {
+        reachTotal()
+        await opened
+        return directory.setMentionTotal(...args)
+      },
+      authorNames: async (...args: Parameters<ChurchDirectory['authorNames']>) => {
+        namesAsked = true
+        const names = await directory.authorNames(...args)
+        answerNames()
+        return names
+      },
+    })
+
+    const load = requestWith(envWithDirectory(churchId, held), churchId, 'cy', '/channels')
+    try {
+      await storing
+      expect(namesAsked).toBe(true)
+      await named
+      const first = await Promise.race([
+        load.then(() => 'answered'),
+        new Promise((resolve) => setTimeout(() => resolve('still waiting'), 50)),
+      ])
+      expect(first).toBe('still waiting')
+    } finally {
+      storeTotal()
+    }
+
+    const { channels } = await (await load).json<ChannelList>()
+    expect(channels.find(({ id }) => id === 'staff')).toMatchObject({
+      mentions: 1,
+      lastMessage: { authorFirstName: 'Ana' },
+    })
   })
 })
 

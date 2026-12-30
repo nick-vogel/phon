@@ -17,8 +17,8 @@ import type { Identity } from './identity.ts'
  * `GET /channels`: the channels a person may open, sorted by name, each of their own with its
  * `unread`, `mentions` and `lastMessage` from the channel's object, one call per channel, and the
  * `alertLevel` the directory answers. The last messages' authors are named in one more call to the
- * directory, and the person's unread mention total is set there to the sum of their `mentions`, less
- * any channel they lost meanwhile.
+ * directory, and at the same time the person's unread mention total is set there to the sum of their
+ * `mentions`, less any channel they lost meanwhile. The list answers once both are done.
  * An oversight channel is passed through as the directory answers it, and so is a channel whose
  * object cannot give its summary: the failure is logged, and the mention total is left as it was,
  * since the sum would be short. Null when the directory does not know the person.
@@ -44,19 +44,21 @@ export async function channelList(env: Env, identity: Identity): Promise<Channel
       }
     }),
   )
-  if (!summaries.some(({ failed }) => failed)) {
-    await setMentionTotal(
-      directory,
-      identity,
-      summaries.map(({ summary }) => ({ channelId: summary.id, mentions: summary.mentions ?? 0 })),
-    )
-  }
   const authorIds = summaries.flatMap(({ lastPost }) => (lastPost ? [lastPost.authorId] : []))
-  const names = new Map(
-    (authorIds.length === 0 ? [] : await directory.authorNames(identity.churchId, authorIds)).map(
-      ({ personId, name }) => [personId, name],
-    ),
-  )
+  const [, authors] = await Promise.all([
+    summaries.some(({ failed }) => failed)
+      ? undefined
+      : setMentionTotal(
+          directory,
+          identity,
+          summaries.map(({ summary }) => ({
+            channelId: summary.id,
+            mentions: summary.mentions ?? 0,
+          })),
+        ),
+    authorIds.length === 0 ? [] : directory.authorNames(identity.churchId, authorIds),
+  ])
+  const names = new Map(authors.map(({ personId, name }) => [personId, name]))
   return {
     channels: summaries.map(({ summary, lastPost }) =>
       lastPost === undefined
