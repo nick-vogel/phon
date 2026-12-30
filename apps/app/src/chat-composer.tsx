@@ -1,15 +1,13 @@
 import type { ChatIcons, ChatLabels, IMessage, SendProps } from '@kesha-antonov/react-native-chat'
-import {
-  ArrowUp,
-  Check,
-  Eye,
-  ImagePlay,
-  Lock,
-  type LucideIcon,
-  Megaphone,
-  Paperclip,
-  Siren,
-} from 'lucide-react-native'
+import type { LucideIcon } from 'lucide-react-native'
+import ArrowUp from 'lucide-react-native/icons/arrow-up'
+import Check from 'lucide-react-native/icons/check'
+import Eye from 'lucide-react-native/icons/eye'
+import ImagePlay from 'lucide-react-native/icons/image-play'
+import Lock from 'lucide-react-native/icons/lock'
+import Megaphone from 'lucide-react-native/icons/megaphone'
+import Paperclip from 'lucide-react-native/icons/paperclip'
+import Siren from 'lucide-react-native/icons/siren'
 import { useMemo } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
