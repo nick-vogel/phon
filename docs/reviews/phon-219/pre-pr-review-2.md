@@ -135,3 +135,19 @@ Keep both socket timeouts independent of delivery. Identify attempts accepted du
 ## Verdict
 
 Three MEDIUM merge blockers, zero CRITICAL, HIGH or LOW. Fix #1 and resolve #2 and #3 together before merge. Both preserved commands must pass. Nick owns the merge under the ticket's risk decision.
+
+## Remediation — 2026-12-30
+
+Fixed in the order 1, 3, 2: the check could end on time only once the screen kept each message's wait.
+
+| Finding    | Commit                                                                               | Proof                                                                                                                                                        | Comments added                                                                | Verify verdict      |
+| ---------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------- | ------------------- |
+| 1 (MEDIUM) | `b1a98d5` an answer from before a sleep could end the check after it                 | red→green: `node --test docs/reviews/phon-219/repro/queued-pong.mjs` and `apps/app/test/channel-socket-events.test.ts`                                       | 0, one interface comment corrected                                            | proved by execution |
+| 3 (MEDIUM) | `4282d44` the regular timeout could mark a message not sent in its first six seconds | red→green: `sh docs/reviews/phon-219/repro/run-send-deadline.sh`, the row with the regular ping waiting, and `apps/app/test/router/dead-connection.test.tsx` | 4: the new field, the new function, the new handler argument, one test helper | proved by execution |
+| 2 (MEDIUM) | `4f46405` sending during the check held back the reconnect of a silent channel       | red→green: `sh docs/reviews/phon-219/repro/run-send-deadline.sh`, both rows, and `apps/app/test/router/dead-connection.test.tsx`                             | 0                                                                             | proved by execution |
+
+## Approach decisions
+
+- The deadline of the check on return is kept beside its timer, and a return that finds it passed by more than `lateMs` replaces the check. It mirrors the late timer in the same file, which already asked again.
+- The heartbeat decides only when a connection is dead. The screen owns each message's wait, on the per-attempt timer that `notSent` already matched.
+- On a drop during that check, whichever ping gave up, every message still waiting keeps the wait of its current attempt (`socketDropped`). This includes one sent just before the return, which the brief does not name: the wait that finding 2 removes covered it, so leaving it out would mark it not sent early. A platform close and a drop outside the check still mark every message without a kept wait as not sent.
