@@ -134,7 +134,9 @@ export async function listClosedReports(env: Env, identity: Identity): Promise<R
 
 /**
  * The reported messages of a list of reports, by channel and message ID, as the reader may see them
- * now. Each channel is opened through `openChannel` before its messages are read.
+ * now. The channels are read at the same time, each opened through `openChannel` before its messages
+ * are read. Every `openChannel` goes through one stub, in the list's order: calls on one stub arrive
+ * in the order they were made, so the oversight log keeps that order.
  */
 async function reportedMessages(
   env: Env,
@@ -150,18 +152,20 @@ async function reportedMessages(
     ])
   }
   const messages = new Map<string, Record<string, Report['message']>>()
-  for (const [channelId, messageIds] of idsByChannel) {
-    if ((await directory.openChannel(identity, channelId)) === 'denied') continue
-    messages.set(
-      channelId,
-      await env.CHANNEL.getByName(channelObjectName(identity.churchId, channelId)).messagesById(
-        identity.churchId,
+  await Promise.all(
+    [...idsByChannel].map(async ([channelId, messageIds]) => {
+      if ((await directory.openChannel(identity, channelId)) === 'denied') return
+      messages.set(
         channelId,
-        messageIds,
-        { withDeleted: list.seesDeleted },
-      ),
-    )
-  }
+        await env.CHANNEL.getByName(channelObjectName(identity.churchId, channelId)).messagesById(
+          identity.churchId,
+          channelId,
+          messageIds,
+          { withDeleted: list.seesDeleted },
+        ),
+      )
+    }),
+  )
   return messages
 }
 
