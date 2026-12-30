@@ -12,8 +12,9 @@ export interface ChannelSocketHandlers {
    * The socket closed without the app asking, or its connection died without closing. `opened` is false when it never connected at all.
    * `code` is the close code, when the platform reports one: the server sends `NO_LONGER_A_MEMBER`
    * when it takes the person out of the channel, which `channelClosed` tells apart from a drop.
+   * `checkingReturn` is true when the connection died while `wake` was checking it.
    */
-  onClose(opened: boolean, code: number | undefined): void
+  onClose(opened: boolean, code: number | undefined, checkingReturn: boolean): void
 }
 
 /** What a send carries beyond its text. */

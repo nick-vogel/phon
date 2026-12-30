@@ -2,7 +2,7 @@ import type { ChannelHistory, ChannelPeople, Message } from '@phon/api-types'
 import { act, fireEvent, screen, waitFor } from 'expo-router/testing-library'
 import { AppState } from 'react-native'
 import { message } from '../fixtures'
-import { tapSend } from './bubble-gestures'
+import { longPressTheBubble, tapSend } from './bubble-gestures'
 import { installChannelSocket } from './channel-socket'
 import { layOutChat } from './chat-layout'
 import { answerServer, serverRequests } from './fakes'
@@ -60,6 +60,28 @@ async function tick(seconds: number) {
       jest.advanceTimersByTime(1000)
     })
   }
+}
+
+async function send(socket: ReturnType<typeof installChannelSocket>) {
+  await fireEvent.changeText(screen.getByPlaceholderText('Type a message...'), 'I can bring it')
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled())
+  await tapSend()
+  const sentAt = Date.now()
+  await layOutChat()
+  const frame = socket.sent.at(-1)
+  if (frame?.type !== 'send') throw new Error('The screen sent no send frame')
+  return { frame, sentAt }
+}
+
+const tickUntil = (time: number) => tick(Math.floor((time - Date.now()) / 1000))
+
+/** The connection dies, and its regular ping has 3 of its 15 seconds left as the app comes back. */
+async function wakeWithTheRegularPingWaiting(socket: ReturnType<typeof installChannelSocket>) {
+  socket.goSilent()
+  for (let second = 0; second < 21 && socket.pings() === 0; second += 1) await tick(1)
+  await tick(12)
+  await wake()
+  expect(socket.pings()).toBe(2)
 }
 
 /** Passes the time, and then the seconds the chat takes to draw what came. */
@@ -125,16 +147,81 @@ test('phon#219: a message sent while the app asks keeps its 15 seconds before it
   expect(socket.pings()).toBe(1)
   await tick(2)
 
-  await fireEvent.changeText(screen.getByPlaceholderText('Type a message...'), 'I can bring it')
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled())
-  await tapSend()
-  const sentAt = Date.now()
-  await layOutChat()
-  await tick(Math.floor((sentAt + 14_500 - Date.now()) / 1000))
+  const { sentAt } = await send(socket)
+  await tickUntil(sentAt + 14_500)
   expect(socket.sent).toHaveLength(1)
   expect(screen.getByText('Sending')).toBeOnTheScreen()
 
   await tick(3)
   expect(screen.getByText('Not sent')).toBeOnTheScreen()
   expect(socket.upgradeHeaders).toHaveLength(2)
+})
+
+test('phon#219: that message keeps its 15 seconds when the regular ping gives up first', async () => {
+  const socket = installChannelSocket()
+  await openChannel()
+  await wakeWithTheRegularPingWaiting(socket)
+  const wokeAt = Date.now()
+
+  const { sentAt } = await send(socket)
+  await tickUntil(wokeAt + 6000)
+  expect(socket.upgradeHeaders).toHaveLength(2)
+  await tickUntil(sentAt + 14_500)
+  expect(screen.getByText('Sending')).toBeOnTheScreen()
+
+  await tick(3)
+  expect(screen.getByText('Not sent')).toBeOnTheScreen()
+})
+
+test('phon#219: that message keeps its 15 seconds while each reconnect fails, and sent again it does not outlast a drop', async () => {
+  const socket = installChannelSocket()
+  await openChannel()
+  await wakeWithTheRegularPingWaiting(socket)
+
+  const { frame, sentAt } = await send(socket)
+  socket.refuseUpgrades('Received bad response code from server: 503.')
+  await tickUntil(sentAt + 14_500)
+  expect(socket.upgradeHeaders.length).toBeGreaterThan(2)
+  expect(screen.getByText('Sending')).toBeOnTheScreen()
+  await tick(3)
+  expect(screen.getByText('Not sent')).toBeOnTheScreen()
+
+  socket.restore()
+  await fireEvent.press(screen.getByRole('button', { name: 'Reconnect' }))
+  await layOutChat()
+  await longPressTheBubble()
+  await fireEvent.press(await screen.findByRole('button', { name: 'Send again' }))
+  await layOutChat()
+  expect(socket.sent).toEqual([frame, frame])
+  expect(screen.getByText('Sending')).toBeOnTheScreen()
+  await socket.drop()
+  await layOutChat()
+  expect(screen.getByText('Not sent')).toBeOnTheScreen()
+})
+
+test('phon#219: that message is settled by its stored copy when the first history read of the reconnect fails', async () => {
+  const socket = installChannelSocket()
+  await openChannel()
+  await wakeWithTheRegularPingWaiting(socket)
+
+  const { frame, sentAt } = await send(socket)
+  answerServer('GET', '/channels/channel-1/messages', { status: 500, body: { error: 'transient' } })
+  const reads = historyReads()
+  for (let second = 0; second < 8 && historyReads() === reads; second += 1) await tick(1)
+  expect(historyReads()).toBeGreaterThan(reads)
+  expect(screen.getByText('Sending')).toBeOnTheScreen()
+
+  const stored = message({
+    id: 'message-3',
+    authorId: 'person-1',
+    body: 'I can bring it',
+    clientId: frame.clientId,
+  })
+  serverHolds([QUESTION, stored])
+  await fireEvent.press(screen.getByRole('button', { name: 'Reconnect' }))
+  await tickUntil(sentAt + 14_500)
+  await layOutChat()
+  expect(screen.getAllByText('I can bring it')).toHaveLength(1)
+  expect(screen.queryByText('Sending')).toBeNull()
+  expect(screen.queryByText('Not sent')).toBeNull()
 })

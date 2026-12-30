@@ -34,13 +34,20 @@ export interface SocketHeartbeat {
  * Notices a connection that died without closing. Once it has been quiet for 20 seconds the server
  * is pinged, and with nothing heard for 15 more, `dead` is called once. It starts at the socket's
  * first pong: a server from before the ping sends none, so it is never pinged and its silence is
- * never taken for a dead connection.
+ * never taken for a dead connection. `dead` is told whether the check on `wake` was running, whichever
+ * of the two gave up.
  *
  * The check on `wake` runs beside that one and is stricter. Only the pong to its own ping ends it,
  * since frames and older pongs can have been waiting on the phone since before the connection died.
  * It never cuts a message's wait for its answer short: while one waits, the check waits with it.
  */
-export function socketHeartbeat({ ping, dead }: { ping(): void; dead(): void }): SocketHeartbeat {
+export function socketHeartbeat({
+  ping,
+  dead,
+}: {
+  ping(): void
+  dead(checkingReturn: boolean): void
+}): SocketHeartbeat {
   let started = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let wakeTimer: ReturnType<typeof setTimeout> | undefined
@@ -67,8 +74,9 @@ export function socketHeartbeat({ ping, dead }: { ping(): void; dead(): void }):
     clearWakeCheck()
   }
   const end = () => {
+    const checkingReturn = wakeTimer !== undefined
     stop()
-    dead()
+    dead(checkingReturn)
   }
   const ask = () => {
     const due = Date.now() + answerMs

@@ -40,9 +40,9 @@ export function channelSocketEvents(
   }
   const heartbeat = socketHeartbeat({
     ping,
-    dead() {
+    dead(checkingReturn) {
       close()
-      handlers.onClose(true, undefined)
+      handlers.onClose(true, undefined, checkingReturn)
     },
   })
   return {
@@ -72,7 +72,7 @@ export function channelSocketEvents(
       heartbeat.stop()
       // A refused upgrade never opens, and only its reason carries the status.
       if (!opened && reason !== undefined) noteUpdateRequiredMessage(reason)
-      if (!closedByApp) handlers.onClose(opened, code)
+      if (!closedByApp) handlers.onClose(opened, code, false)
     },
     close,
   }

@@ -7,13 +7,17 @@ import { isUpdateRequired } from '../src/update-required.ts'
 /** A socket's events wired to handlers that record what reaches the screen. */
 function harness() {
   const seen: string[] = []
+  const dropsWhileChecking: boolean[] = []
   let platformCloses = 0
   let pings = 0
   const events = channelSocketEvents(
     {
       onOpen: () => seen.push('open'),
       onFrame: (frame) => seen.push(`frame ${frame.type}`),
-      onClose: (opened, code) => seen.push(`close ${opened} ${code}`),
+      onClose(opened, code, checkingReturn) {
+        seen.push(`close ${opened} ${code}`)
+        dropsWhileChecking.push(checkingReturn)
+      },
     },
     () => {
       platformCloses += 1
@@ -22,7 +26,7 @@ function harness() {
       pings += 1
     },
   )
-  return { events, seen, closes: () => platformCloses, pings: () => pings }
+  return { events, seen, dropsWhileChecking, closes: () => platformCloses, pings: () => pings }
 }
 
 /** An open socket on a mocked clock, whose server greeted it. */
@@ -235,6 +239,26 @@ describe('a channel connection as the app comes back', () => {
     tick(120_000)
     assert.equal(closes(), 1)
     assert.deepEqual(seen, ['open', dropped])
+  })
+
+  it('says a drop came during the check, whichever ping gave up, and not when the platform closed it', (t) => {
+    const drops = [
+      { drop: 'no answer to the ping of the return', quiet: 0, wake: true, checking: true },
+      { drop: 'no answer to an earlier regular ping', quiet: 13_000, wake: true, checking: true },
+      { drop: 'no answer, with no return', quiet: 13_000, wake: false, checking: false },
+      { drop: 'closed by the platform', quiet: 0, wake: true, code: 1006, checking: false },
+    ]
+    for (const { drop, quiet, wake, code, checking } of drops) {
+      const { events, seen, dropsWhileChecking, tick } = greeted(t)
+      if (quiet > 0) tick(20_000)
+      tick(quiet)
+      if (wake) events.wake()
+      if (code !== undefined) events.closed(code)
+      for (let second = 0; second < 5; second += 1) tick(1000)
+      assert.deepEqual(seen, ['open', `close true ${code}`], drop)
+      assert.deepEqual(dropsWhileChecking, [checking], drop)
+      t.mock.timers.reset()
+    }
   })
 
   it('keeps its first deadline however often the app comes back', (t) => {
