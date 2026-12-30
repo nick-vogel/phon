@@ -125,3 +125,23 @@ pnpm --dir apps/app exec jest --runInBand --roots . ../../docs/reviews/phon-214/
 ## Verdict
 
 0 CRITICAL, 0 HIGH, 2 MEDIUM, 0 LOW. Findings 1 and 2 block merge. Re-run both preserved probes and the project suite after remediation.
+
+## Remediation — 2026-12-30
+
+| Finding    | Commit                                                           | Proof                                                                                                                                                                    | Comments added                                                                                | Verify verdict      |
+| ---------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- | ------------------- |
+| 1 (MEDIUM) | `4bd5b11` a tap for a removed channel left its row on screen     | red→green: `repro/tap.test.tsx`, and in `tapped-push.test.tsx` the launch row drawn, the launch row still on its way, and a list opened for the first time after the tap | 1 constraint in `index.tsx` extended by two sentences, 3 one-line docs on new names in `src/` | proved by execution |
+| 2 (MEDIUM) | `0b90535` the member read at the start outlived an unseen notice | red→green: both cases of `repro/notice.test.tsx`, and both notice variants in `slow-network.test.tsx`                                                                    | 0                                                                                             | proved by execution |
+
+Two more tests for finding 1 passed before the fix and hold its limits: a list asked for after the tap wins, and a push over another screen keeps its badge. In scratch trees, removing the check for a later request failed the first, and removing the check that the list is in view failed the second. `pnpm gate` passed all 7 checks on `0b90535`. No verify agent ran, since both proofs were executed and both findings are MEDIUM.
+
+### Known regressions, deferred
+
+None found.
+
+## Approach decisions
+
+- **A tap's channel answer reaches the list through `channelsChanged(fresh)`.** It is the notification both the list and the early list already hear, so one call replaces the rows and drops an early answer no screen took.
+- **An answer is handed over only while no later request for the channels was sent**, by `channelRequestCount()`. A count, not a clock, since two requests can share a millisecond.
+- **A list under another screen does not take the answer.** It asks again as it comes back into view, as it did before phon#214, and a push meanwhile may have set a newer badge.
+- **An unseen or failed notice drops both reads of the start**, with the client's own `forgetMe()` beside `dropEarlyChannels()`.
