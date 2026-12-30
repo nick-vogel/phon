@@ -11,10 +11,10 @@ import { startApp } from './start-app'
 
 test('a 426 from a server call shows the update screen in place of every other screen', async () => {
   storeSession('test-session')
-  answerServer('GET', '/me/oversight-notice', {
-    status: 426,
-    body: { problem: 'update-required' },
-  })
+  // The start asks for all three at once, and the server refuses each.
+  for (const path of ['/me/oversight-notice', '/me', '/channels']) {
+    answerServer('GET', path, { status: 426, body: { problem: 'update-required' } })
+  }
 
   await startApp({ initialUrl: '/' })
 

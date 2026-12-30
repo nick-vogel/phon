@@ -11,7 +11,7 @@ import {
   type AppStateStatus,
 } from 'react-native'
 import { channelsChanged, forgetMe, getMe } from '../../src/api/client'
-import { bearerToken, saveSession } from '../../src/api/session'
+import { bearerToken, clearSession, saveSession } from '../../src/api/session'
 import type * as Push from '../../src/push'
 import { signOutOnThisPhone, useSigningOut } from '../../src/sign-out'
 import { markUrgentSetupSeen } from '../../src/urgent-setup'
@@ -21,6 +21,7 @@ import {
   answerServer,
   holdServer,
   planningCenterAnswers,
+  receivePush,
   serverRequests,
 } from './fakes'
 import { answerSignedIn, CHANNELS, MEMBER, signIn } from './signed-in'
@@ -133,6 +134,115 @@ test('phon#98: a sign-in after launch shows that the channels are loading while 
   expect(await screen.findByText('Loading channels')).toBeOnTheScreen()
   await notice.answer(0, { status: 200, body: { seen: true } })
   expect(await screen.findByRole('button', { name: /^Welcome/ })).toBeOnTheScreen()
+})
+
+describe('phon#214: the list asked for while the notice is checked', () => {
+  const FRESH = {
+    status: 200,
+    body: { channels: [{ id: 'channel-2', name: 'Fresh', kind: 'open', canPost: true }] },
+  }
+  const asked = (path: string) =>
+    serverRequests.filter(({ route }) => route === `GET ${path}`).length
+
+  /** Starts the app with the notice held, and answers it once the list has been asked for. */
+  async function startBehindNotice(initialUrl = '/') {
+    const notice = holdServer('GET', NOTICE_PATH)
+    await startApp({ initialUrl })
+    expect(notice.count).toBe(1)
+    expect([asked('/me'), asked('/channels')]).toEqual([1, 1])
+    return notice
+  }
+
+  test('shows nothing until the notice is settled, is used once, and the next focus asks again', async () => {
+    installChannelSocket()
+    await signIn()
+    const notice = await startBehindNotice()
+    // The launch screen still covers the app, so the layout draws no text at all.
+    expect(screen.queryByText(/./)).toBeNull()
+
+    await notice.answer(0, { status: 200, body: { seen: true } })
+    expect(await screen.findByRole('button', { name: /^Welcome/ })).toBeOnTheScreen()
+    expect([asked('/me'), asked('/channels')]).toEqual([1, 1])
+
+    await fireEvent.press(screen.getByRole('button', { name: /^Welcome/ }))
+    await screen.findByRole('button', { name: 'Send' })
+    answerServer('GET', '/channels', FRESH)
+    await testRouter.back('/')
+    expect(await screen.findByRole('button', { name: /^Fresh/ })).toBeOnTheScreen()
+    expect(asked('/channels')).toBe(2)
+  })
+
+  test.each([
+    ['unseen', { status: 200, body: { seen: false } }],
+    ['failed', failure],
+  ])('is dropped with the member when the notice is %s', async (_how, answer) => {
+    await signIn()
+    answerServer('PUT', NOTICE_PATH, { status: 204 })
+    const notice = await startBehindNotice()
+    answerServer('GET', '/channels', FRESH)
+    answerServer('GET', '/me', { status: 200, body: { ...MEMBER, canCreate: ['open'] } })
+
+    await notice.answer(0, answer)
+    await fireEvent.press(await screen.findByRole('button', { name: 'I understand' }))
+
+    expect(await screen.findByRole('button', { name: /^Fresh/ })).toBeOnTheScreen()
+    expect(await screen.findByRole('button', { name: 'New channel' })).toBeOnTheScreen()
+  })
+
+  test('is dropped at a sign-out, and a sign-in asks for no list before its notice', async () => {
+    await signIn()
+    await startBehindNotice()
+    await act(async () => clearSession())
+    await findSignInButton()
+    const notice = holdServer('GET', NOTICE_PATH)
+    answerServer('GET', '/channels', FRESH)
+
+    await act(async () => saveSession('next-session'))
+    expect(notice.count).toBe(1)
+    expect(asked('/channels')).toBe(1)
+    await notice.answer(0, { status: 200, body: { seen: true } })
+
+    expect(await screen.findByRole('button', { name: /^Fresh/ })).toBeOnTheScreen()
+  })
+
+  test.each([
+    ['it is 10 seconds old', waitOutTheLimit],
+    ['a push arrived', receivePush],
+    ['the app learned of a change to the channels', async () => channelsChanged()],
+  ])('is dropped when the app opened on another screen and %s', async (_when, happens) => {
+    await signIn()
+    const notice = await startBehindNotice('/settings')
+    await notice.answer(0, { status: 200, body: { seen: true } })
+    await screen.findByRole('button', { name: 'Sign out' })
+    answerServer('GET', '/channels', FRESH)
+
+    await happens()
+    await testRouter.navigate('/')
+
+    expect(await screen.findByRole('button', { name: /^Fresh/ })).toBeOnTheScreen()
+  })
+
+  test('says it could not be loaded when it failed, and a pull asks again', async () => {
+    await signIn()
+    answerServer('GET', '/channels', failure)
+    const notice = await startBehindNotice()
+    await notice.answer(0, { status: 200, body: { seen: true } })
+
+    expect(await screen.findByText(LIST_FAILED)).toBeOnTheScreen()
+    expect(asked('/channels')).toBe(1)
+    answerServer('GET', '/channels', FRESH)
+    await pull()
+    expect(screen.getByRole('button', { name: /^Fresh/ })).toBeOnTheScreen()
+  })
+
+  test('signs the member out when the server no longer takes the session, before the notice answers', async () => {
+    await signIn()
+    answerServer('GET', '/me', { status: 401 })
+    answerServer('GET', '/channels', { status: 401 })
+    await startBehindNotice()
+
+    expect(await findSignInButton()).toBeOnTheScreen()
+  })
 })
 
 test('phon#100: a list that loaded stays through a reload that fails under a channel', async () => {
