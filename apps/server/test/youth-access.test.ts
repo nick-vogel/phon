@@ -313,6 +313,28 @@ describe('a private channel and a minor', () => {
     },
   )
 
+  it('closes one live to all its members when a sync leaves it two adults and a minor', async () => {
+    const { churchId } = await seedChurch({
+      people: [ada, abe, cal, dot],
+      channels: [
+        { channelId: 'core', name: 'Core', kind: 'private', members: ['abe', 'cal', 'dot'] },
+      ],
+    })
+    const sockets = {
+      abe: await openSocket(churchId, 'abe', 'core'),
+      cal: await openSocket(churchId, 'cal', 'core'),
+      dot: await openSocket(churchId, 'dot', 'core'),
+    }
+
+    await applyRoster(churchId, [abe, cal, { ...dot, birthdate: birthdateFor(15) }])
+    await syncChurch(env, churchId)
+
+    for (const [personId, socket] of Object.entries(sockets)) {
+      expect(await socket.closed(), personId).toEqual({ code: 4403, reason: 'No longer a member' })
+      expect(await access(churchId, personId, 'core'), personId).toEqual(REFUSED)
+    }
+  })
+
   it('gives a minor chat admin or admin no kind of channel to create', async () => {
     const { churchId } = await seedChurch({
       people: [
