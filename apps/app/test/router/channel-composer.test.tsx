@@ -5,7 +5,7 @@ import {
   type GifSearchResults,
   MAX_MESSAGE_LENGTH,
 } from '@phon/api-types'
-import { fireEvent, screen, testRouter, waitFor } from 'expo-router/testing-library'
+import { act, fireEvent, screen, testRouter, waitFor } from 'expo-router/testing-library'
 import { AccessibilityInfo } from 'react-native'
 import { tapSend } from './bubble-gestures'
 import { installChannelSocket } from './channel-socket'
@@ -166,6 +166,51 @@ describe('the trending GIFs', () => {
 
     await waitFor(() => expect(screen.queryByPlaceholderText('Search KLIPY')).toBeNull())
     expect(screen.queryByRole('button', { name: 'Add a GIF' })).toBeNull()
+  })
+
+  // phon#220: the wait is for typing, and opening the sheet is not typing.
+  // `renderRouter` fakes the clock, so a test can say how long a request waits.
+  describe('on the fake clock', () => {
+    const wait = (ms: number) => act(async () => jest.advanceTimersByTime(ms))
+
+    test('are asked for once and without a wait each time the sheet opens', async () => {
+      await openChannel({ ops_gif_search: true })
+      const trending = holdServer('GET', '/gifs/trending')
+
+      await openGifs()
+      await wait(0)
+      expect(trending.count).toBe(1)
+      await wait(1000)
+      expect(trending.count).toBe(1)
+
+      await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }))
+      await openGifs()
+      await wait(0)
+      expect(trending.count).toBe(2)
+      await wait(1000)
+      expect(trending.count).toBe(2)
+    })
+
+    test('wait 300 ms once the field is cleared, as a search does after typing', async () => {
+      await openChannel({ ops_gif_search: true })
+      const trending = holdServer('GET', '/gifs/trending')
+      const search = holdServer('GET', '/gifs')
+      const field = await openGifs()
+      await wait(0)
+      expect(trending.count).toBe(1)
+
+      await fireEvent.changeText(field, 'cheer')
+      await wait(299)
+      expect(search.count).toBe(0)
+      await wait(1)
+      expect(search.count).toBe(1)
+
+      await fireEvent.changeText(field, '')
+      await wait(299)
+      expect(trending.count).toBe(1)
+      await wait(1)
+      expect(trending.count).toBe(2)
+    })
   })
 })
 
