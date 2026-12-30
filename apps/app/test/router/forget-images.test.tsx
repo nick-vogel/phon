@@ -9,6 +9,7 @@ import { findSignInButton } from './steps'
 
 const mockFiles = new Set<string>()
 let mockDownload: (path: string) => Promise<void> = async () => {}
+let mockExistsError: Error | null = null
 
 jest.mock('expo-file-system', () => {
   class Directory {
@@ -30,6 +31,7 @@ jest.mock('expo-file-system', () => {
       this.uri = `${directory.path}/${name}`
     }
     get exists() {
+      if (mockExistsError !== null) throw mockExistsError
       return mockFiles.has(this.uri)
     }
     static async downloadFileAsync(_url: string, destination: File) {
@@ -48,7 +50,7 @@ jest.mock('expo-file-system', () => {
   return { Directory, File, Paths: { cache: 'cache' } }
 })
 
-const { localGif, localImage } =
+const { keptImage, localGif, localImage } =
   jest.requireActual<typeof import('../../src/api/images')>('../../src/api/images')
 
 const PHOTO = { id: 'image-1', contentType: 'image/jpeg' }
@@ -57,6 +59,7 @@ const GIF = { id: 'gif-1', send: { url: 'https://gifs.example/1.gif' } } as Gif
 afterEach(() => {
   mockFiles.clear()
   mockDownload = async () => {}
+  mockExistsError = null
 })
 
 test('the photos and GIFs of a session leave the phone when it ends, and nothing else does', async () => {
@@ -75,6 +78,28 @@ test('the photos and GIFs of a session leave the phone when it ends, and nothing
   await findSignInButton()
 
   expect([...mockFiles]).toEqual(['cache/other/kept'])
+})
+
+test('a downloaded photo is found at once by keptImage, and gone once the session ends', async () => {
+  await signIn()
+  await startApp({ initialUrl: '/' })
+  expect(keptImage(PHOTO)).toBeNull()
+
+  const uri = await localImage('channel-1', PHOTO)
+  expect(keptImage(PHOTO)).toBe(uri)
+
+  await clearSession()
+  await findSignInButton()
+  expect(keptImage(PHOTO)).toBeNull()
+})
+
+test('when checking the cache throws, keptImage falls back to localImage and its failure still surfaces', async () => {
+  await signIn()
+  const unreadable = new Error('cache unreadable')
+  mockExistsError = unreadable
+
+  expect(keptImage(PHOTO)).toBeNull()
+  await expect(localImage('channel-1', PHOTO)).rejects.toBe(unreadable)
 })
 
 test('photos an earlier version left behind go at a signed-out start', async () => {
