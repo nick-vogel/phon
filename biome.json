@@ -18,7 +18,27 @@
   "linter": {
     "enabled": true,
     "rules": {
-      "preset": "recommended"
+      "preset": "recommended",
+      "style": {
+        "noRestrictedImports": {
+          "level": "error",
+          "options": {
+            "paths": {
+              "lucide-react-native": {
+                "allowImportNames": [
+                  "IconNode",
+                  "LucideIcon",
+                  "LucideIconData",
+                  "LucideIconNode",
+                  "LucideProps"
+                ],
+                "message": "The package's root loads every icon it has. Import one icon from its own file: import House from 'lucide-react-native/icons/house'. Only types come from the root."
+              },
+              "lucide-react-native/icons": "This loads every icon the package has. Import one icon from its own file: import House from 'lucide-react-native/icons/house'."
+            }
+          }
+        }
+      }
     }
   },
   "javascript": {
