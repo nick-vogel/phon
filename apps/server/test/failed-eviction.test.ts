@@ -2,6 +2,7 @@ import { runInDurableObject } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { describe, expect, it, vi } from 'vitest'
 import { type Channel, channelObjectName } from '../src/channel.ts'
+import type { ChurchDirectory } from '../src/church-directory.ts'
 import {
   envWithDirectory,
   envWithFailingEvict,
@@ -236,5 +237,44 @@ describe('a person whose eviction failed, sending a message again by its client 
 
     expect(await bensSocket.closed()).toEqual({ code: 4403, reason: 'No longer a member' })
     expect(bensSocket.received().map((frame) => frame.type)).toEqual(['message'])
+  })
+})
+
+/** What a church with none pending answers for its evictions, and the rows read to answer it. */
+async function idleEvictions(peopleCount: number, channelCount: number) {
+  const { churchId } = await seedChurch({
+    people: Array.from({ length: peopleCount }, (_, i) => ({
+      personId: `person-${i}`,
+      name: `Person ${i}`,
+    })),
+    channels: Array.from({ length: channelCount }, (_, i) => ({
+      channelId: `channel-${i}`,
+      name: `Channel ${i}`,
+      kind: 'open' as const,
+    })),
+  })
+  return runInDurableObject(
+    env.CHURCH_DIRECTORY.getByName(churchId),
+    (directory: ChurchDirectory, state) => {
+      const exec = vi.spyOn(state.storage.sql, 'exec')
+      try {
+        const pending = directory.pendingEvictions(churchId)
+        const cursors = exec.mock.results.map((result) => result.value as { rowsRead: number })
+        return { pending, rowsRead: cursors.reduce((sum, { rowsRead }) => sum + rowsRead, 0) }
+      } finally {
+        exec.mockRestore()
+      }
+    },
+  )
+}
+
+describe('a church with no eviction pending', () => {
+  it('reads as few rows to answer so with many people and channels as with few', async () => {
+    const small = await idleEvictions(2, 1)
+    const large = await idleEvictions(40, 10)
+
+    expect(small.pending).toEqual([])
+    expect(large.pending).toEqual([])
+    expect(large.rowsRead).toBe(small.rowsRead)
   })
 })
