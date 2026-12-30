@@ -1,5 +1,5 @@
 import type { Gif, GifSearchResults } from '@phon/api-types'
-import { Search } from 'lucide-react-native'
+import Search from 'lucide-react-native/icons/search'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   FlatList,
