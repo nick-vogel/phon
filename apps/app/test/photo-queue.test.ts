@@ -16,6 +16,7 @@ function harness(onPhone: string[] = []) {
   const asked: string[] = []
   const running = new Map<string, { resolve: (uri: string) => void; reject: () => void }>()
   const shown: string[][] = []
+  const waits: { run: () => void; cancelled: boolean }[] = []
   const photos = photoQueue({
     kept: ({ id }) => (onPhone.includes(id) ? `kept/${id}` : null),
     download: ({ image }) => {
@@ -23,6 +24,13 @@ function harness(onPhone: string[] = []) {
       return new Promise((resolve, reject) => running.set(image.id, { resolve, reject }))
     },
     show: (uris) => shown.push([...uris.values()]),
+    schedule: (run) => {
+      const wait = { run, cancelled: false }
+      waits.push(wait)
+      return () => {
+        wait.cancelled = true
+      }
+    },
   })
   photos.start()
   const end = async (id: string, how: 'arrives' | 'fails') => {
@@ -38,6 +46,7 @@ function harness(onPhone: string[] = []) {
     asked,
     running: () => [...running.keys()],
     shown,
+    waits,
     arrives: (id: string) => end(id, 'arrives'),
     fails: (id: string) => end(id, 'fails'),
   }
@@ -77,9 +86,108 @@ describe("the channel screen's photo queue", () => {
 
   it('takes the photo of the message a notification opened first', () => {
     const { photos, asked } = harness()
-    photos.onScreen(['m8'])
+    photos.onScreen(['m2', 'm3'])
     photos.update(photoMessages(9), 'm2')
-    assert.deepEqual(asked, ['p2', 'p8', 'p9', 'p7'])
+    assert.deepEqual(asked, ['p2', 'p3', 'p9', 'p8'])
+  })
+
+  it('holds the other photos until the list reports the rows around that message', () => {
+    const { photos, asked, waits } = harness()
+    photos.update(photoMessages(9), 'm3')
+    photos.onScreen([])
+    photos.onScreen(['m8', 'm9'])
+    assert.deepEqual(asked, ['p3'])
+
+    photos.onScreen(['m2', 'm3', 'm4'])
+    assert.deepEqual(asked, ['p3', 'p4', 'p2', 'p9'])
+    assert.deepEqual(
+      waits.map(({ cancelled }) => cancelled),
+      [true],
+    )
+  })
+
+  for (const [what, onPhone, image] of [
+    ['has no photo', [], null],
+    ['has its photo on the phone', ['p3'], { id: 'p3', contentType: 'image/jpeg' }],
+  ] as const) {
+    it(`holds the photos too when that message ${what}, and shows those on the phone`, () => {
+      const { photos, asked, shown } = harness([...onPhone, 'p9'])
+      const messages = photoMessages(9).map((m) => (m.id === 'm3' ? { ...m, image } : m))
+      photos.update(messages, 'm3')
+      assert.deepEqual(asked, [])
+      assert.deepEqual(shown, [[...onPhone, 'p9'].map((id) => `kept/${id}`)])
+
+      photos.onScreen(['m3', 'm4'])
+      assert.deepEqual(asked, ['p4', 'p8', 'p7', 'p6'])
+    })
+  }
+
+  it('holds nothing when that message is the newest, or not in the channel', () => {
+    for (const openedAt of ['m9', 'gone']) {
+      const { photos, asked, waits } = harness()
+      photos.update(photoMessages(9), openedAt)
+      assert.deepEqual(asked, ['p9', 'p8', 'p7', 'p6'])
+      assert.deepEqual(waits, [])
+    }
+  })
+
+  it('goes on from the newest when no rows are reported, and still follows a later report', async () => {
+    const { photos, asked, waits, arrives } = harness()
+    const messages = photoMessages(9)
+    photos.update(messages, 'm3')
+    photos.update([...messages], 'm3')
+    assert.equal(waits.length, 1)
+
+    waits[0]?.run()
+    assert.deepEqual(asked, ['p3', 'p9', 'p8', 'p7'])
+    photos.update([...messages], 'm3')
+    assert.equal(waits.length, 1)
+
+    photos.onScreen(['m2', 'm3'])
+    await arrives('p9')
+    assert.deepEqual(asked.slice(4), ['p2'])
+  })
+
+  it('drops the wait when the screen leaves, and a late one starts nothing', () => {
+    const { photos, asked, waits } = harness()
+    const messages = photoMessages(9)
+    photos.update(messages, 'm3')
+    photos.stop()
+    assert.equal(waits[0]?.cancelled, true)
+    waits[0]?.run()
+
+    photos.start()
+    photos.update([...messages], 'm2')
+    waits[0]?.run()
+    assert.deepEqual(asked, ['p3', 'p2'])
+  })
+
+  it('waits anew for the rows around a second message, and drops the wait for the first', async () => {
+    const { photos, asked, waits } = harness()
+    const messages = photoMessages(9)
+    photos.update(messages, 'm3')
+    photos.update([...messages], 'm5')
+    assert.deepEqual(
+      waits.map(({ cancelled }) => cancelled),
+      [true, false],
+    )
+    waits[0]?.run()
+    assert.deepEqual(asked, ['p3', 'p5'])
+
+    photos.onScreen(['m5', 'm6'])
+    assert.deepEqual(asked, ['p3', 'p5', 'p6', 'p9'])
+  })
+
+  it('drops the wait when that message is removed', () => {
+    const { photos, asked, waits } = harness()
+    const messages = photoMessages(9)
+    photos.update(messages, 'm3')
+    photos.update(
+      messages.filter(({ id }) => id !== 'm3'),
+      'm3',
+    )
+    assert.equal(waits[0]?.cancelled, true)
+    assert.deepEqual(asked, ['p3', 'p9', 'p8', 'p7'])
   })
 
   it('shows the photos already on the phone at once, while downloads fill the queue', () => {

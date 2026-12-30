@@ -72,12 +72,12 @@ const allArrive = async () => {
   while (mockRunning.size > 0) await oneArrives()
 }
 
-async function openChannel(query = '') {
+async function openChannel(query = '', messages = MESSAGES) {
   const socket = installChannelSocket()
-  await signIn({ history: { messages: MESSAGES, authors: [] } })
+  await signIn({ history: { messages, authors: [] } })
   await startApp({ initialUrl: `/channels/channel-1${query}` })
-  await waitFor(() => expect(mockAsked.length).toBeGreaterThan(0))
   await layOutChat()
+  await waitFor(() => expect(mockAsked.length).toBeGreaterThan(0))
   return socket
 }
 
@@ -122,6 +122,16 @@ test('a message opened from a notification has its photo asked for first', async
   await openChannel('?messageId=m9')
   expect(mockAsked[0]).toBe('p9')
   expect(mockAsked).toHaveLength(4)
+})
+
+test('a notification for a message without a photo has photos in its opening rows asked for', async () => {
+  const messages = MESSAGES.map((m) => (m.id === 'm9' ? { ...m, image: null } : m))
+  await openChannel('?messageId=m9', messages)
+
+  expect(screen.getByText('caption 9')).toBeOnTheScreen()
+  const drawn = drawnPhotos(messages)
+  expect(drawn).not.toContain('p30')
+  expect(mockAsked.slice(0, 4).filter((id) => drawn.includes(id))).not.toEqual([])
 })
 
 test('coming back from Alerts asks for a photo in the rows it opens at', async () => {

@@ -209,6 +209,7 @@ export default function ChannelScreen() {
       kept: keptImage,
       download: (message) => localImage(message.channelId, message.image),
       show: (uris) => setLocalImages((current) => new Map([...current, ...uris])),
+      schedule,
     }),
   )
   // The GIF keyboard's sheet is open.
@@ -262,10 +263,6 @@ export default function ChannelScreen() {
       }
       learn({})
 
-      const schedule: Schedule = (run, ms) => {
-        const timer = setTimeout(run, ms)
-        return () => clearTimeout(timer)
-      }
       // A dropped socket is opened again by itself, after a wait that grows with each try. The
       // channel refusing the person is not a drop, so it ends the tries for good.
       const reconnect = reconnects({ connect: () => connect(), schedule })
@@ -1085,6 +1082,11 @@ export default function ChannelScreen() {
       )}
     </View>
   )
+}
+
+const schedule: Schedule = (run, ms) => {
+  const timer = setTimeout(run, ms)
+  return () => clearTimeout(timer)
 }
 
 /** Takes off a server's refusal that names no send, once the member's next try goes out. */
