@@ -7,13 +7,17 @@ import { isUpdateRequired } from '../src/update-required.ts'
 /** A socket's events wired to handlers that record what reaches the screen. */
 function harness() {
   const seen: string[] = []
+  const dropsWhileChecking: boolean[] = []
   let platformCloses = 0
   let pings = 0
   const events = channelSocketEvents(
     {
       onOpen: () => seen.push('open'),
       onFrame: (frame) => seen.push(`frame ${frame.type}`),
-      onClose: (opened, code) => seen.push(`close ${opened} ${code}`),
+      onClose(opened, code, checkingReturn) {
+        seen.push(`close ${opened} ${code}`)
+        dropsWhileChecking.push(checkingReturn)
+      },
     },
     () => {
       platformCloses += 1
@@ -22,7 +26,16 @@ function harness() {
       pings += 1
     },
   )
-  return { events, seen, closes: () => platformCloses, pings: () => pings }
+  return { events, seen, dropsWhileChecking, closes: () => platformCloses, pings: () => pings }
+}
+
+/** An open socket on a mocked clock, whose server greeted it. */
+function greeted(t: TestContext) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const socket = harness()
+  socket.events.opened()
+  socket.events.message('pong')
+  return { ...socket, tick: (ms: number) => t.mock.timers.tick(ms) }
 }
 
 const frame: ServerFrame = { type: 'removed', messageId: 'm1' }
@@ -77,15 +90,6 @@ describe("a channel socket's events", () => {
 // A connection that dies without closing (phon#95): the server greets each socket with a `pong` and
 // answers each `ping` with one.
 describe('a channel connection that goes silent', () => {
-  /** An open socket on a mocked clock, whose server greeted it. */
-  function greeted(t: TestContext) {
-    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
-    const socket = harness()
-    socket.events.opened()
-    socket.events.message('pong')
-    return { ...socket, tick: (ms: number) => t.mock.timers.tick(ms) }
-  }
-
   it('is closed as a drop within 35 seconds of the last thing heard, and only once', (t) => {
     const { events, seen, closes, pings, tick } = greeted(t)
     tick(20_000)
@@ -154,6 +158,186 @@ describe('a channel connection that goes silent', () => {
     assert.equal(pings(), 2)
     events.message('pong')
     tick(15_000)
+    assert.deepEqual(seen, ['open'])
+  })
+})
+
+// The app comes back to a channel whose connection may have died without closing (phon#219).
+describe('a channel connection as the app comes back', () => {
+  const dropped = 'close true undefined'
+
+  it('is pinged at once, and closed as a drop once, 5 seconds later, with no answer', (t) => {
+    const { events, seen, closes, pings, tick } = greeted(t)
+    tick(3000)
+    events.wake()
+    assert.equal(pings(), 1)
+    tick(4999)
+    assert.deepEqual(seen, ['open'])
+    tick(1)
+    assert.deepEqual(seen, ['open', dropped])
+    events.wake()
+    tick(120_000)
+    assert.deepEqual(seen, ['open', dropped])
+    assert.equal(closes(), 1)
+    assert.equal(pings(), 1)
+  })
+
+  it('stays open when the ping is answered, and is checked again the next time', (t) => {
+    const { events, seen, pings, tick } = greeted(t)
+    for (let wake = 1; wake <= 3; wake += 1) {
+      events.wake()
+      assert.equal(pings(), wake)
+      tick(4000)
+      events.message('pong')
+      tick(10_000)
+    }
+    assert.deepEqual(seen, ['open'])
+  })
+
+  it('is not kept by a frame that was already waiting on the phone', (t) => {
+    const { events, seen, tick } = greeted(t)
+    events.wake()
+    events.message(JSON.stringify(frame))
+    tick(5000)
+    assert.deepEqual(seen, ['open', 'frame removed', dropped])
+  })
+
+  it('is not kept by the pong to a ping from before, and is closed only once', (t) => {
+    const { events, seen, closes, pings, tick } = greeted(t)
+    tick(20_000)
+    assert.equal(pings(), 1)
+    tick(1000)
+    events.wake()
+    assert.equal(pings(), 2)
+    events.message('pong')
+    tick(5000)
+    assert.deepEqual(seen, ['open', dropped])
+    tick(120_000)
+    assert.equal(closes(), 1)
+    assert.deepEqual(seen, ['open', dropped])
+  })
+
+  it('stays open when a ping from before and its own are both answered', (t) => {
+    const { events, seen, pings, tick } = greeted(t)
+    tick(20_000)
+    events.wake()
+    events.message('pong')
+    events.message('pong')
+    tick(19_000)
+    assert.equal(pings(), 2)
+    assert.deepEqual(seen, ['open'])
+  })
+
+  it('is closed by the regular ping when that one gives up first, and only once', (t) => {
+    const { events, seen, closes, pings, tick } = greeted(t)
+    tick(20_000)
+    tick(13_000)
+    events.wake()
+    assert.equal(pings(), 2)
+    tick(2000)
+    assert.deepEqual(seen, ['open', dropped])
+    tick(120_000)
+    assert.equal(closes(), 1)
+    assert.deepEqual(seen, ['open', dropped])
+  })
+
+  it('says a drop came during the check, whichever ping gave up, and not when the platform closed it', (t) => {
+    const drops = [
+      { drop: 'no answer to the ping of the return', quiet: 0, wake: true, checking: true },
+      { drop: 'no answer to an earlier regular ping', quiet: 13_000, wake: true, checking: true },
+      { drop: 'no answer, with no return', quiet: 13_000, wake: false, checking: false },
+      { drop: 'closed by the platform', quiet: 0, wake: true, code: 1006, checking: false },
+    ]
+    for (const { drop, quiet, wake, code, checking } of drops) {
+      const { events, seen, dropsWhileChecking, tick } = greeted(t)
+      if (quiet > 0) tick(20_000)
+      tick(quiet)
+      if (wake) events.wake()
+      if (code !== undefined) events.closed(code)
+      for (let second = 0; second < 5; second += 1) tick(1000)
+      assert.deepEqual(seen, ['open', `close true ${code}`], drop)
+      assert.deepEqual(dropsWhileChecking, [checking], drop)
+      t.mock.timers.reset()
+    }
+  })
+
+  it('keeps its first deadline however often the app comes back', (t) => {
+    const { events, seen, pings, tick } = greeted(t)
+    for (let second = 0; second < 5; second += 1) {
+      events.wake()
+      tick(1000)
+    }
+    assert.deepEqual(seen, ['open', dropped])
+    assert.equal(pings(), 1)
+  })
+
+  // The phone can sleep again during the check, and the answer may be waiting when it wakes. The
+  // stopped timer, the answer and the return can then come in any order.
+  const returns = {
+    'the return, the answer, the timer': ['wake', 'answer', 'timer'],
+    'the answer, the return, the timer': ['answer', 'wake', 'timer'],
+    'the timer, the return, the answer': ['timer', 'wake', 'answer'],
+  } as const
+
+  for (const [order, steps] of Object.entries(returns)) {
+    const sleptThroughTheCheck = (t: TestContext) => {
+      const socket = greeted(t)
+      const { events, pings, tick } = socket
+      events.wake()
+      t.mock.timers.setTime(Date.now() + 10_000)
+      for (const step of steps) {
+        if (step === 'wake') events.wake()
+        else if (step === 'answer') events.message('pong')
+        else tick(0)
+      }
+      assert.equal(pings(), 2)
+      return socket
+    }
+
+    it(`is asked again after a sleep, and an answer from before it does not count: ${order}`, (t) => {
+      const { seen, closes, pings, tick } = sleptThroughTheCheck(t)
+      tick(4999)
+      assert.deepEqual(seen, ['open'])
+      tick(1)
+      assert.deepEqual(seen, ['open', dropped])
+      tick(120_000)
+      assert.deepEqual(seen, ['open', dropped])
+      assert.equal(closes(), 1)
+      assert.equal(pings(), 2)
+    })
+
+    it(`stays open after a sleep when the second ping is answered too: ${order}`, (t) => {
+      const { events, seen, pings, tick } = sleptThroughTheCheck(t)
+      tick(4000)
+      events.message('pong')
+      tick(19_999)
+      assert.equal(pings(), 2)
+      assert.deepEqual(seen, ['open'])
+    })
+  }
+
+  it('is not checked when its server never sent a pong', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+    const { events, seen, pings } = harness()
+    events.opened()
+    events.wake()
+    t.mock.timers.tick(600_000)
+    assert.equal(pings(), 0)
+    assert.deepEqual(seen, ['open'])
+
+    events.message('pong')
+    events.wake()
+    assert.equal(pings(), 1)
+  })
+
+  it('is left alone once the app closed it', (t) => {
+    const { events, seen, closes, pings, tick } = greeted(t)
+    events.wake()
+    events.close()
+    events.wake()
+    tick(120_000)
+    assert.equal(pings(), 1)
+    assert.equal(closes(), 1)
     assert.deepEqual(seen, ['open'])
   })
 })

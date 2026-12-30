@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { Message } from '@phon/api-types'
-import { notSent, type PendingSend, sendingAgain, settleByFrame } from '../src/pending-sends.ts'
+import {
+  notSent,
+  type PendingSend,
+  sendingAgain,
+  settleByFrame,
+  socketDropped,
+} from '../src/pending-sends.ts'
 import { message } from './fixtures.ts'
 
 const SENT: PendingSend = {
@@ -24,6 +30,37 @@ describe("a send's wait for its answer", () => {
 
     assert.equal(afterFirstWait[0]?.state, 'sending')
     assert.equal(afterSecondWait[0]?.state, 'not-sent')
+  })
+})
+
+describe('a send whose socket dropped', () => {
+  const SENDING: PendingSend = { ...SENT, state: 'sending' }
+  const states = (sends: readonly PendingSend[]) => sends.map(({ state }) => state)
+
+  it('is not sent, unless the check of a returning app was running', () => {
+    assert.deepEqual(states(socketDropped([SENDING], false)), ['not-sent'])
+    assert.deepEqual(states(socketDropped([SENDING], true)), ['sending'])
+    assert.deepEqual(states(socketDropped([SENT], true)), ['not-sent'])
+  })
+
+  it('that keeps its wait keeps it through later drops, which fail the sends made since', () => {
+    const kept = socketDropped([SENDING], true)
+    const later: PendingSend = { ...SENDING, clientId: 'client-id-2' }
+
+    const afterReconnectFailed = socketDropped([...kept, later], false)
+
+    assert.deepEqual(states(afterReconnectFailed), ['sending', 'not-sent'])
+    assert.deepEqual(states(notSent(afterReconnectFailed, SENT.clientId, 1)), [
+      'not-sent',
+      'not-sent',
+    ])
+  })
+
+  it('and is sent again is not kept through the next drop', () => {
+    const kept = socketDropped([SENDING], true)
+    const again = sendingAgain(notSent(kept, SENT.clientId, 1), SENT.clientId)
+
+    assert.deepEqual(states(socketDropped(again, false)), ['not-sent'])
   })
 })
 

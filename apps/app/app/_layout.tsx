@@ -10,9 +10,10 @@ import { forgetImages } from '../src/api/images'
 import { loadSession, useSession } from '../src/api/session'
 import { showMentionBadge } from '../src/app-badge'
 import { startCrashReporting } from '../src/crash-reporting'
+import { dropEarlyChannels } from '../src/early-channels'
 import { useOpenTappedPush } from '../src/open-tapped-push'
 import { loadOversightNotice, useOversightNotice } from '../src/oversight-notice'
-import { keepRegisteredForPush, setAppBadgeCount } from '../src/push'
+import { keepRegisteredForPush, setAppBadgeCount, subscribePushReceived } from '../src/push'
 import { finishSignOuts } from '../src/sign-out'
 import { loadAppearance, useAppearance } from '../src/theme/appearance'
 import { headerOptions, navigationColours } from '../src/theme/header-options'
@@ -80,9 +81,14 @@ export default function RootLayout() {
     return () => foreground.remove()
   }, [])
 
+  // False until the launch screen gives way, so a session found by then is the stored one.
+  const [launched, setLaunched] = useState(false)
   useEffect(() => {
-    if (session.token !== null) loadOversightNotice()
-  }, [session.token])
+    if (session.token !== null) loadOversightNotice({ atStart: !launched })
+  }, [session.token, launched])
+
+  // A push can bring news that the channel list asked for at the start does not hold.
+  useEffect(() => subscribePushReceived(dropEarlyChannels), [])
 
   // Once per session: this device alerts the person signed in, and follows a new push token.
   useEffect(() => {
@@ -107,7 +113,6 @@ export default function RootLayout() {
   }, [session.loaded, session.token])
 
   // A sign-in waits for the notice again, with the launch screen long gone.
-  const [launched, setLaunched] = useState(false)
   useEffect(() => {
     if (launching) return
     setLaunched(true)
