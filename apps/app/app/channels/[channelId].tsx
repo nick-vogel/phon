@@ -24,13 +24,12 @@ import {
   getMe,
   markRead,
   pinMessage,
-  postImage,
   removeMessage as removeOnServer,
   reportMessage,
   ServerError,
   unpinMessage,
 } from '../../src/api/client'
-import { keptImage, localGif, localImage } from '../../src/api/images'
+import { keptImage, localGif, localImage, sendImage } from '../../src/api/images'
 import { channelClosed } from '../../src/channel-close'
 import {
   applyReactions,
@@ -204,12 +203,13 @@ export default function ChannelScreen() {
   // frame shows as the notice when not. Both reset after a send, an image pick or a GIF.
   const [asTeamAnnouncement, setAsTeamAnnouncement] = useState(false)
   const [asUrgent, setAsUrgent] = useState(false)
-  // Each message image downloaded to the device, by image ID, and what downloads them.
+  // Each message image on the device, by image ID, and what gets them there.
   const [localImages, setLocalImages] = useState<ReadonlyMap<string, string>>(new Map())
   const [photos] = useState(() =>
     photoQueue({
       kept: keptImage,
-      download: (message) => localImage(message.channelId, message.image),
+      download: (message) =>
+        localImage(message.channelId, message.image, message.authorId === meId.current),
       show: (uris) => setLocalImages((current) => new Map([...current, ...uris])),
       schedule,
     }),
@@ -847,7 +847,7 @@ export default function ChannelScreen() {
       void (async () => {
         for (const [index, image] of images.entries()) {
           try {
-            await postImage(
+            await sendImage(
               channelId,
               image,
               index === 0 ? caption : '',
@@ -874,7 +874,7 @@ export default function ChannelScreen() {
       void (async () => {
         try {
           const uri = await localGif(gif)
-          await postImage(channelId, { uri }, '', asked)
+          await sendImage(channelId, { uri }, '', asked)
         } catch (error) {
           setNotice({ text: uploadRefusal(error) })
         }

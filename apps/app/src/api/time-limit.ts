@@ -30,6 +30,12 @@ export const MEMBER_LIMIT_MS = 10_000
 export const PUSH_TAP_LIMIT_MS = 5_000
 
 /**
+ * How long the sender's own photo waits for its upload's answer, which says that the phone holds the
+ * file already, before it is downloaded as anyone else's is.
+ */
+export const OWN_UPLOAD_LIMIT_MS = 2_000
+
+/**
  * Runs a request and fails when it has not finished within `ms`, its answer's body included. The
  * request's signal is aborted then, so the phone drops it, and the wait ends whether or not the
  * platform heeds the signal. A request that calls `restart` as parts of its answer arrive has `ms`
