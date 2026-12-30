@@ -1,4 +1,4 @@
-import { acknowledgeOversightNotice, getMe, getOversightNotice } from './api/client'
+import { acknowledgeOversightNotice, forgetMe, getMe, getOversightNotice } from './api/client'
 import { bearerToken, subscribeSession } from './api/session'
 import { askForChannelsEarly, dropEarlyChannels } from './early-channels'
 import { store, useStore } from './store'
@@ -30,7 +30,7 @@ subscribeSession(() => {
  *
  * `atStart`, the member and their channel list are asked for at the same time, so the channel list
  * need not wait for one answer after another. Nothing shows them before the notice is settled, and
- * a person who still has to see it gets a list asked for after they have.
+ * a person who still has to see it gets both asked for after they have.
  */
 export function loadOversightNotice({ atStart }: { atStart: boolean }): void {
   const token = bearerToken()
@@ -50,7 +50,10 @@ export function loadOversightNotice({ atStart }: { atStart: boolean }): void {
 }
 
 function settle(seen: boolean): void {
-  if (!seen) dropEarlyChannels()
+  if (!seen) {
+    dropEarlyChannels()
+    forgetMe()
+  }
   state.set({ loaded: true, seen })
 }
 

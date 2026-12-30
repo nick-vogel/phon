@@ -175,16 +175,18 @@ describe('phon#214: the list asked for while the notice is checked', () => {
   test.each([
     ['unseen', { status: 200, body: { seen: false } }],
     ['failed', failure],
-  ])('is dropped when the notice is %s', async (_how, answer) => {
+  ])('is dropped with the member when the notice is %s', async (_how, answer) => {
     await signIn()
     answerServer('PUT', NOTICE_PATH, { status: 204 })
     const notice = await startBehindNotice()
     answerServer('GET', '/channels', FRESH)
+    answerServer('GET', '/me', { status: 200, body: { ...MEMBER, canCreate: ['open'] } })
 
     await notice.answer(0, answer)
     await fireEvent.press(await screen.findByRole('button', { name: 'I understand' }))
 
     expect(await screen.findByRole('button', { name: /^Fresh/ })).toBeOnTheScreen()
+    expect(await screen.findByRole('button', { name: 'New channel' })).toBeOnTheScreen()
   })
 
   test('is dropped at a sign-out, and a sign-in asks for no list before its notice', async () => {
