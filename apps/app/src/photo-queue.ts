@@ -102,11 +102,13 @@ export function photoQueue({
       next()
     },
     onScreen(messageIds) {
+      if (stopped) return
       shown = new Set(messageIds)
     },
     stop() {
       stopped = true
       waiting = []
+      shown = new Set()
     },
   }
 }

@@ -130,4 +130,19 @@ describe("the channel screen's photo queue", () => {
     photos.update([...messages])
     assert.deepEqual(asked.slice(4), ['p7', 'p4'])
   })
+
+  it('takes the newest first on a new opening, whatever was on screen before it', async () => {
+    const { photos, asked, running, arrives } = harness()
+    const messages = photoMessages(12)
+    photos.update(messages)
+    photos.onScreen(['m1'])
+
+    photos.stop()
+    photos.onScreen(['m2'])
+    for (const id of running()) await arrives(id)
+    photos.start()
+    photos.update([...messages])
+
+    assert.deepEqual(asked.slice(4), ['p8', 'p7', 'p6', 'p5'])
+  })
 })

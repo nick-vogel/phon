@@ -41,14 +41,23 @@ jest.mock('expo-file-system', () => {
   return { Directory, File, Paths: { cache: { uri: 'file:///cache' } } }
 })
 
-/** Thirty messages, `m1` the oldest, each with a photo `p<n>`. */
-const MESSAGES: Message[] = Array.from({ length: 30 }, (_, index) =>
-  message({
-    id: `m${index + 1}`,
-    sentAt: new Date(Date.UTC(2026, 11, 1, 9, index)).toISOString(),
-    image: { id: `p${index + 1}`, contentType: 'image/jpeg' },
-  }),
-)
+/** Messages `m1` to `m<count>`, oldest first, each with a photo `p<n>` and the text `caption <n>`. */
+function photoMessages(count: number): Message[] {
+  return Array.from({ length: count }, (_, index) =>
+    message({
+      id: `m${index + 1}`,
+      body: `caption ${index + 1}`,
+      sentAt: new Date(Date.UTC(2026, 11, 1, 9, index)).toISOString(),
+      image: { id: `p${index + 1}`, contentType: 'image/jpeg' },
+    }),
+  )
+}
+
+const MESSAGES = photoMessages(30)
+
+/** The photos of the rows the list has drawn, some of them past the screen's edges. */
+const drawnPhotos = (messages: Message[]) =>
+  messages.flatMap(({ image, body }) => (image && screen.queryByText(body) ? [image.id] : []))
 
 /** Ends the download that has run the longest, as its bytes arriving do. */
 const oneArrives = () =>
@@ -113,6 +122,27 @@ test('a message opened from a notification has its photo asked for first', async
   await openChannel('?messageId=m9')
   expect(mockAsked[0]).toBe('p9')
   expect(mockAsked).toHaveLength(4)
+})
+
+test('coming back from Alerts asks for a photo in the rows it opens at', async () => {
+  const { router } = require('expo-router')
+  await openChannel()
+  await scrollToOldest()
+  await act(async () => router.push('/channel-alerts?channelId=channel-1&name=Welcome'))
+  await allArrive()
+  expect(mockAsked).toHaveLength(4)
+
+  const messages = photoMessages(50)
+  answerServer('GET', '/channels/channel-1/messages', {
+    status: 200,
+    body: { messages, authors: [] },
+  })
+  await act(async () => router.back())
+  await layOutChat()
+
+  const drawn = drawnPhotos(messages)
+  expect(drawn).toContain('p50')
+  expect(mockAsked.slice(4, 8).filter((id) => drawn.includes(id))).not.toEqual([])
 })
 
 type Socket = Awaited<ReturnType<typeof openChannel>>
