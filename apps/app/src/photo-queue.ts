@@ -1,0 +1,118 @@
+import type { Message, MessageImage } from '@phon/api-types'
+
+/**
+ * How many photos download at once. The rest wait, so the photos on screen share the connection
+ * with a few others and not with the channel's whole history.
+ */
+const DOWNLOADS_AT_ONCE = 4
+
+/** A message with a photo. */
+export type PhotoMessage = Message & { image: MessageImage }
+
+/** The photos a chat screen still has to download, and which goes next. */
+export interface PhotoQueue {
+  /** An opening of the channel: downloads may start. */
+  start(): void
+  /**
+   * The channel's messages now, oldest first, and the one a notification opened, if any. A photo
+   * whose download failed is asked for again here, and at no other time.
+   */
+  update(messages: readonly Message[], openedAt?: string): void
+  /** The IDs of the messages on screen now. */
+  onScreen(messageIds: readonly string[]): void
+  /** The screen left or the channel is gone: starts nothing more. What already runs still ends. */
+  stop(): void
+}
+
+/**
+ * Downloads each photo of a channel once, a few at a time: first the photo of the message a
+ * notification opened, then those on screen, then the rest, each group from newest to oldest. The
+ * next one is chosen when a download ends, so photos the person scrolls to go ahead of the ones
+ * still waiting. A photo the phone already keeps waits for nothing, and all of those are shown in
+ * one call. Pure apart from what it is given, so a test runs it without a phone.
+ */
+export function photoQueue({
+  kept,
+  download,
+  show,
+}: {
+  /** The URI of a photo already on the phone, or null. */
+  kept: (image: MessageImage) => string | null
+  /** Downloads a message's photo and answers its URI. */
+  download: (message: PhotoMessage) => Promise<string>
+  /** Takes the URIs of photos now on the phone, by image ID. */
+  show: (uris: ReadonlyMap<string, string>) => void
+}): PhotoQueue {
+  // The images shown or downloading, by ID. A failed one leaves it.
+  const asked = new Set<string>()
+  // The messages whose photos are still to download, newest first.
+  let waiting: PhotoMessage[] = []
+  let first: string | undefined
+  let shown: ReadonlySet<string> = new Set()
+  let running = 0
+  let stopped = true
+
+  const next = () => {
+    while (!stopped && running < DOWNLOADS_AT_ONCE) {
+      const photo =
+        waiting.find(({ id }) => id === first) ??
+        waiting.find(({ id }) => shown.has(id)) ??
+        waiting[0]
+      if (photo === undefined) return
+      const { image } = photo
+      waiting = waiting.filter((other) => other !== photo)
+      asked.add(image.id)
+      running += 1
+      download(photo)
+        .then(
+          (uri) => show(new Map([[image.id, uri]])),
+          () => {
+            asked.delete(image.id)
+          },
+        )
+        .finally(() => {
+          running -= 1
+          next()
+        })
+    }
+  }
+
+  return {
+    start() {
+      stopped = false
+    },
+    update(messages, openedAt) {
+      if (stopped) return
+      first = openedAt
+      const notKept = new Set(waiting.map(({ image }) => image.id))
+      waiting = []
+      const onPhone = new Map<string, string>()
+      for (const message of messages) {
+        const { image } = message
+        if (image === null || asked.has(image.id)) continue
+        const uri = notKept.has(image.id) ? null : kept(image)
+        if (uri === null) {
+          waiting.unshift({ ...message, image })
+        } else {
+          asked.add(image.id)
+          onPhone.set(image.id, uri)
+        }
+      }
+      if (onPhone.size > 0) show(onPhone)
+      next()
+    },
+    onScreen(messageIds) {
+      shown = new Set(messageIds)
+    },
+    stop() {
+      stopped = true
+      waiting = []
+    },
+  }
+}
+
+/**
+ * The photo queue's own viewability config for the chat list, beside the read marker's
+ * (`READ_MARKER_VIEWABILITY` says why each needs an `id`). Any pixel on screen counts.
+ */
+export const PHOTO_VIEWABILITY = { id: 'photos', viewAreaCoveragePercentThreshold: 0 }

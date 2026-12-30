@@ -1,0 +1,145 @@
+import type { Message } from '@phon/api-types'
+import { act, fireEvent, screen, waitFor } from 'expo-router/testing-library'
+import { AppState } from 'react-native'
+import { clearSession } from '../../src/api/session'
+import { message } from '../fixtures'
+import { installChannelSocket } from './channel-socket'
+import { layOutChat } from './chat-layout'
+import { answerServer, serverRequests } from './fakes'
+import { signIn } from './signed-in'
+import { startApp } from './start-app'
+
+// The order a channel's photos are asked for, on the real chat library and its list. What these
+// tests cannot observe: how many rows fit a phone's screen, and how long a real download takes.
+
+const mockAsked: string[] = []
+const mockRunning = new Map<string, () => void>()
+
+jest.mock('expo-file-system', () => {
+  class Directory {
+    readonly uri: string
+    exists = false
+    constructor(parent: { uri: string }, name: string) {
+      this.uri = `${parent.uri}/${name}`
+    }
+    create() {}
+  }
+  class File {
+    readonly uri: string
+    readonly exists = false
+    constructor(directory: { uri: string }, name: string) {
+      this.uri = `${directory.uri}/${name}`
+    }
+    static downloadFileAsync(url: string, destination: File) {
+      const id = url.split('/').at(-1) ?? ''
+      mockAsked.push(id)
+      return new Promise((resolve) => mockRunning.set(id, () => resolve(destination)))
+    }
+    async move() {}
+    delete() {}
+  }
+  return { Directory, File, Paths: { cache: { uri: 'file:///cache' } } }
+})
+
+/** Thirty messages, `m1` the oldest, each with a photo `p<n>`. */
+const MESSAGES: Message[] = Array.from({ length: 30 }, (_, index) =>
+  message({
+    id: `m${index + 1}`,
+    sentAt: new Date(Date.UTC(2026, 11, 1, 9, index)).toISOString(),
+    image: { id: `p${index + 1}`, contentType: 'image/jpeg' },
+  }),
+)
+
+/** Ends the download that has run the longest, as its bytes arriving do. */
+const oneArrives = () =>
+  act(async () => {
+    const [id] = mockRunning.keys()
+    if (id === undefined) throw new Error('Nothing is downloading')
+    mockRunning.get(id)?.()
+    mockRunning.delete(id)
+  })
+
+const allArrive = async () => {
+  while (mockRunning.size > 0) await oneArrives()
+}
+
+async function openChannel(query = '') {
+  const socket = installChannelSocket()
+  await signIn({ history: { messages: MESSAGES, authors: [] } })
+  await startApp({ initialUrl: `/channels/channel-1${query}` })
+  await waitFor(() => expect(mockAsked.length).toBeGreaterThan(0))
+  await layOutChat()
+  return socket
+}
+
+/** Scrolls the list to its oldest messages. */
+async function scrollToOldest() {
+  const [list] = screen
+    .getByTestId('GC_CONTENT')
+    .queryAll((element) => element.type === 'RCTScrollView')
+  if (list === undefined) throw new Error('The message list is not drawn')
+  await fireEvent.scroll(list, {
+    nativeEvent: {
+      contentOffset: { x: 0, y: 0 },
+      contentSize: { width: 390, height: 24_000 },
+      layoutMeasurement: { width: 390, height: 800 },
+    },
+  })
+  await act(async () => jest.advanceTimersByTime(1000))
+}
+
+beforeEach(() => {
+  AppState.currentState = 'active'
+  mockAsked.length = 0
+})
+// `src/api/images.ts` joins a download that still runs, the next test's included.
+afterEach(allArrive)
+
+test('the photos on screen are asked for before older ones, a few at once, until all are', async () => {
+  await openChannel()
+  expect(mockAsked).toEqual(['p30', 'p29', 'p28', 'p27'])
+  // The read marker still hears of the rows on screen, beside the photo queue.
+  expect(serverRequests.map(({ route }) => route)).toContain('PUT /channels/channel-1/read')
+
+  await scrollToOldest()
+  await allArrive()
+
+  // The oldest is on screen now, and `p26` was the next in line.
+  expect(mockAsked.indexOf('p1')).toBeLessThan(mockAsked.indexOf('p26'))
+  expect([...mockAsked].sort()).toEqual(MESSAGES.map(({ image }) => image?.id).sort())
+})
+
+test('a message opened from a notification has its photo asked for first', async () => {
+  await openChannel('?messageId=m9')
+  expect(mockAsked[0]).toBe('p9')
+  expect(mockAsked).toHaveLength(4)
+})
+
+type Socket = Awaited<ReturnType<typeof openChannel>>
+test.each<[string, (socket: Socket) => Promise<void>]>([
+  [
+    'the person leaves the channel',
+    async () => {
+      const { router } = require('expo-router')
+      await act(async () => router.push('/settings'))
+    },
+  ],
+  ['the person is taken out of the channel', (socket) => socket.evict()],
+  [
+    'the server no longer finds the channel',
+    async (socket) => {
+      answerServer('GET', '/channels/channel-1/messages', { status: 404 })
+      await socket.drop()
+      await act(async () => jest.advanceTimersByTime(1000))
+    },
+  ],
+  ['the session ends', () => act(() => clearSession())],
+])('no more photos are asked for once %s', async (_what, ends) => {
+  const socket = await openChannel()
+  expect(mockAsked).toHaveLength(4)
+
+  await ends(socket)
+  await allArrive()
+
+  expect(mockAsked).toHaveLength(4)
+})
