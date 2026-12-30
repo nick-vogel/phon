@@ -111,3 +111,17 @@
 ## Verdict
 
 **Not ready to merge**: 1 proven break (0 CRITICAL, 0 HIGH, 1 MEDIUM, 0 LOW). Finding 1 (MEDIUM) is a merge blocker.
+
+## Remediation — 2026-12-30
+
+| Finding    | Commit                                                                         | Proof                                                                                                                                                                                                                                                         | Comments added | Verify verdict      |
+| ---------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- | ------------------- |
+| 1 (MEDIUM) | `68603a6` read each departed person once per access scan, not once per channel | red→green: `pnpm --filter @phon/server exec vitest run --config ../../docs/reviews/phon-206/repro/vitest.config.ts --root .` and the new test in `apps/server/test/roster-sync-reads.test.ts` (40,772 rows read before, 5,942 after, against a 7,740 ceiling) | 0              | proved by execution |
+
+- `pnpm gate` passed all 7 checks on the tree that `68603a6` commits.
+- Differential check: the scan's SQL at `150c6ff`, before the fix and at `68603a6` returned the same rows in 9,000 random cases (54,632 rows, two churches in one database, minors, missing birthdates, departed people, empty channels, orphan memberships). It ran on Python's SQLite v3.55.0, not in workerd.
+- No verify agent ran: the finding is MEDIUM and its proof was executed.
+
+## Approach decisions
+
+- Join order in the access scan: `CROSS JOIN` on the materialized channel counts, with the per-person birthdate lookup ahead of it, so people stay on the outer loop. No precedent in the repo; the source is SQLite's optimizer overview, section 7.1.2.
