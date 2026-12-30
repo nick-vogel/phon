@@ -34,6 +34,32 @@ export function envWithDirectory(churchId: string, directory: object, base: Env 
 }
 
 /**
+ * The Worker's bindings, with each new stub of one church's directory quicker than the one before
+ * it. Calls on one stub keep their order and calls on two do not, which is all Cloudflare promises.
+ */
+export function envWithUnorderedDirectoryStubs(churchId: string): Env {
+  let delay = 200
+  const directories = new Proxy(env.CHURCH_DIRECTORY, {
+    get: (target, property) => {
+      if (property !== 'getByName') return Reflect.get(target, property)
+      return (name: string) => {
+        const stub = target.getByName(name)
+        if (name !== churchId) return stub
+        delay = Math.max(0, delay - 40)
+        const wait = delay
+        return passThrough(stub, {
+          openChannel: async (...args) => {
+            await new Promise((resolve) => setTimeout(resolve, wait))
+            return Reflect.apply(stub.openChannel, stub, args)
+          },
+        })
+      }
+    },
+  })
+  return envWith(env, 'CHURCH_DIRECTORY', directories)
+}
+
+/**
  * A Durable Object stub that answers the given calls itself and passes every other call through to
  * the real object.
  */
@@ -53,15 +79,15 @@ export function passThrough(
   })
 }
 
-/** The Worker's bindings, with one channel object answered by the given stub. */
-export function envWithChannel(objectName: string, channel: object): Env {
-  const channels = new Proxy(env.CHANNEL, {
+/** The Worker's bindings, or the given ones, with one channel object answered by the given stub. */
+export function envWithChannel(objectName: string, channel: object, base: Env = env): Env {
+  const channels = new Proxy(base.CHANNEL, {
     get: (target, property) =>
       property === 'getByName'
         ? (name: string) => (name === objectName ? channel : target.getByName(name))
         : Reflect.get(target, property),
   })
-  return envWith(env, 'CHANNEL', channels)
+  return envWith(base, 'CHANNEL', channels)
 }
 
 /** The Worker's bindings, with every `evict` on one channel object failing like a reset object. */
