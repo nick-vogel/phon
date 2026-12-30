@@ -247,18 +247,50 @@ describe('a channel connection as the app comes back', () => {
     assert.equal(pings(), 1)
   })
 
-  // The phone can sleep again during the check, and the answer may be waiting when it wakes.
-  it('is asked again when the phone slept through the check', (t) => {
-    const { events, seen, pings, tick } = greeted(t)
-    events.wake()
-    t.mock.timers.setTime(Date.now() + 600_000)
-    events.wake()
-    tick(5000)
-    assert.equal(pings() > 1, true)
-    assert.deepEqual(seen, ['open'])
-    tick(5000)
-    assert.deepEqual(seen, ['open', dropped])
-  })
+  // The phone can sleep again during the check, and the answer may be waiting when it wakes. The
+  // stopped timer, the answer and the return can then come in any order.
+  const returns = {
+    'the return, the answer, the timer': ['wake', 'answer', 'timer'],
+    'the answer, the return, the timer': ['answer', 'wake', 'timer'],
+    'the timer, the return, the answer': ['timer', 'wake', 'answer'],
+  } as const
+
+  for (const [order, steps] of Object.entries(returns)) {
+    const sleptThroughTheCheck = (t: TestContext) => {
+      const socket = greeted(t)
+      const { events, pings, tick } = socket
+      events.wake()
+      t.mock.timers.setTime(Date.now() + 10_000)
+      for (const step of steps) {
+        if (step === 'wake') events.wake()
+        else if (step === 'answer') events.message('pong')
+        else tick(0)
+      }
+      assert.equal(pings(), 2)
+      return socket
+    }
+
+    it(`is asked again after a sleep, and an answer from before it does not count: ${order}`, (t) => {
+      const { seen, closes, pings, tick } = sleptThroughTheCheck(t)
+      tick(4999)
+      assert.deepEqual(seen, ['open'])
+      tick(1)
+      assert.deepEqual(seen, ['open', dropped])
+      tick(120_000)
+      assert.deepEqual(seen, ['open', dropped])
+      assert.equal(closes(), 1)
+      assert.equal(pings(), 2)
+    })
+
+    it(`stays open after a sleep when the second ping is answered too: ${order}`, (t) => {
+      const { events, seen, pings, tick } = sleptThroughTheCheck(t)
+      tick(4000)
+      events.message('pong')
+      tick(19_999)
+      assert.equal(pings(), 2)
+      assert.deepEqual(seen, ['open'])
+    })
+  }
 
   it('is not checked when its server never sent a pong', (t) => {
     t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })

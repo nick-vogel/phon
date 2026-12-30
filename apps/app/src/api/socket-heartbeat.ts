@@ -22,7 +22,8 @@ export interface SocketHeartbeat {
   sent(clientId: string): void
   /**
    * The app came back to the foreground: ping at once, and with no answer within 5 seconds the
-   * connection is dead. Nothing when such a check already runs, so its deadline stays.
+   * connection is dead. A check that already runs keeps its deadline, unless the phone slept past
+   * it: then it is asked again.
    */
   wake(): void
   /** The socket is over: ping nothing more. */
@@ -47,17 +48,23 @@ export function socketHeartbeat({ ping, dead }: { ping(): void; dead(): void }):
   let pings = 0
   let pongs = 0
   let wakePing = 0
+  let wakeDue: number | undefined
   // When the wait of each message still without an answer ends, by its client ID.
   const sendWaits = new Map<string, number>()
   const sendPing = () => {
     pings += 1
     ping()
   }
+  const clearWakeCheck = () => {
+    clearTimeout(wakeTimer)
+    wakeTimer = undefined
+    wakeDue = undefined
+  }
+  const sleptPastWakeCheck = () => wakeDue !== undefined && Date.now() - wakeDue > lateMs
   const stop = () => {
     started = false
     clearTimeout(timer)
-    clearTimeout(wakeTimer)
-    wakeTimer = undefined
+    clearWakeCheck()
   }
   const end = () => {
     stop()
@@ -72,15 +79,16 @@ export function socketHeartbeat({ ping, dead }: { ping(): void; dead(): void }):
     }, answerMs)
   }
   const waitForWakePong = (ms: number) => {
-    const due = Date.now() + ms
+    wakeDue = Date.now() + ms
     wakeTimer = setTimeout(() => {
       const sendLeft = Math.max(...sendWaits.values()) - Date.now()
-      if (Date.now() - due > lateMs) askOnWake()
+      if (sleptPastWakeCheck()) askOnWake()
       else if (sendLeft > 0) waitForWakePong(sendLeft)
       else end()
     }, ms)
   }
   const askOnWake = () => {
+    clearWakeCheck()
     sendPing()
     wakePing = pings
     waitForWakePong(wakeAnswerMs)
@@ -91,10 +99,7 @@ export function socketHeartbeat({ ping, dead }: { ping(): void; dead(): void }):
         // The first pong is the server's greeting and answers no ping.
         if (started) pongs += 1
         started = true
-        if (pongs >= wakePing) {
-          clearTimeout(wakeTimer)
-          wakeTimer = undefined
-        }
+        if (pongs >= wakePing) clearWakeCheck()
       } else {
         for (const clientId of sendWaits.keys()) {
           if (data.includes(clientId)) sendWaits.delete(clientId)
@@ -108,7 +113,7 @@ export function socketHeartbeat({ ping, dead }: { ping(): void; dead(): void }):
       sendWaits.set(clientId, Date.now() + sendWaitMs)
     },
     wake() {
-      if (started && wakeTimer === undefined) askOnWake()
+      if (started && (wakeTimer === undefined || sleptPastWakeCheck())) askOnWake()
     },
     stop,
   }
