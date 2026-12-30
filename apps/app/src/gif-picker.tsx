@@ -1,5 +1,5 @@
 import type { Gif, GifSearchResults } from '@phon/api-types'
-import { Search } from 'lucide-react-native'
+import Search from 'lucide-react-native/icons/search'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   FlatList,
@@ -22,7 +22,8 @@ import { GIF_PICKER_COLOURS } from './ui/screen-colours'
 
 /**
  * How long typing pauses before a search goes, so a word typed is one search, not one a letter, and
- * a field cleared to type another word asks for no trending GIFs in between.
+ * a field cleared to type another word asks for no trending GIFs in between. Opening the sheet is not
+ * typing, so its first request does not wait.
  */
 const SEARCH_DELAY_MS = 300
 const COLUMNS = 2
@@ -73,6 +74,7 @@ export function GifPicker({
   // search is dropped.
   const searchRef = useRef(0)
   const loadingMore = useRef(false)
+  const wasVisible = useRef(false)
   const { tokens, mode } = useTheme()
   const styles = useMemo(() => stylesFor(tokens), [tokens])
   const { width } = useWindowDimensions()
@@ -81,6 +83,8 @@ export function GifPicker({
 
   useEffect(() => {
     const search = ++searchRef.current
+    const delay = visible && !wasVisible.current ? 0 : SEARCH_DELAY_MS
+    wasVisible.current = visible
     if (!visible || text === '') setResults({ state: 'idle' })
     if (!visible) {
       setQuery('')
@@ -107,7 +111,7 @@ export function GifPicker({
           else if (text !== '' || !isUnknown(error)) setResults({ state: 'failed' })
         },
       )
-    }, SEARCH_DELAY_MS)
+    }, delay)
     return () => clearTimeout(timer)
   }, [visible, text, onTurnedOff])
 

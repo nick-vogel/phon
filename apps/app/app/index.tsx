@@ -1,17 +1,15 @@
 import type { ChannelKind, Member } from '@phon/api-types'
 import { getCalendars } from 'expo-localization'
 import { useFocusEffect, useNavigation, useRouter } from 'expo-router'
-import {
-  Hash,
-  House,
-  Lock,
-  type LucideIcon,
-  Megaphone,
-  Settings,
-  SquarePen,
-  UserStar,
-  Users,
-} from 'lucide-react-native'
+import type { LucideIcon } from 'lucide-react-native'
+import Hash from 'lucide-react-native/icons/hash'
+import House from 'lucide-react-native/icons/house'
+import Lock from 'lucide-react-native/icons/lock'
+import Megaphone from 'lucide-react-native/icons/megaphone'
+import Settings from 'lucide-react-native/icons/settings'
+import SquarePen from 'lucide-react-native/icons/square-pen'
+import UserStar from 'lucide-react-native/icons/user-star'
+import Users from 'lucide-react-native/icons/users'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   AppState,

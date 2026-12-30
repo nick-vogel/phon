@@ -1,4 +1,6 @@
-import { Check, ChevronRight, type LucideIcon } from 'lucide-react-native'
+import type { LucideIcon } from 'lucide-react-native'
+import Check from 'lucide-react-native/icons/check'
+import ChevronRight from 'lucide-react-native/icons/chevron-right'
 import { type ReactNode, useMemo } from 'react'
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native'
 import { useTheme } from '../theme/use-theme'
