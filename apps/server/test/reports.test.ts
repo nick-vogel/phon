@@ -1,7 +1,16 @@
-import { exports } from 'cloudflare:workers'
+import { env, exports } from 'cloudflare:workers'
 import type { ReportList } from '@phon/api-types'
 import { describe, expect, it, vi } from 'vitest'
-import { envWithRegistry, requestWith } from './support/bindings.ts'
+import { channelObjectName } from '../src/channel.ts'
+import type { Identity } from '../src/identity.ts'
+import {
+  envWithChannel,
+  envWithDirectory,
+  envWithRegistry,
+  envWithUnorderedDirectoryStubs,
+  passThrough,
+  requestWith,
+} from './support/bindings.ts'
 import {
   asMember,
   closeReport,
@@ -350,6 +359,71 @@ describe('the open reports list', () => {
     expect((await readReports(churchId, 'fay')).reports).toHaveLength(2)
 
     expect((await readOversightLog(churchId, 'hal')).views).toEqual([])
+  })
+
+  it('reads a channel while another waits, and none before its own look is recorded', async () => {
+    const { churchId } = await seedChurch({ people: EVERYONE, channels: [staff, general] })
+    for (const channelId of ['staff', 'general']) {
+      const message = await postMessage(churchId, 'ben', channelId, 'Something unkind')
+      expect((await reportMessage(churchId, 'cy', channelId, message.id)).status).toBe(204)
+    }
+    const expected = await readReports(churchId, 'ana')
+    const { promise: opened, resolve: open } = Promise.withResolvers<void>()
+    const directory = env.CHURCH_DIRECTORY.getByName(churchId)
+    // The newest report is general's, so its channel comes first.
+    let bindings = envWithDirectory(
+      churchId,
+      passThrough(directory, {
+        openChannel: async (identity: Identity, channelId: string) => {
+          if (channelId === 'general') await opened
+          return directory.openChannel(identity, channelId)
+        },
+      }),
+    )
+    const read: string[] = []
+    for (const channelId of ['staff', 'general']) {
+      const objectName = channelObjectName(churchId, channelId)
+      const channel = env.CHANNEL.getByName(objectName)
+      const watched = passThrough(channel, {
+        messagesById: async (...args: Parameters<typeof channel.messagesById>) => {
+          read.push(channelId)
+          return channel.messagesById(...args)
+        },
+      })
+      bindings = envWithChannel(objectName, watched, bindings)
+    }
+
+    const response = requestWith(bindings, churchId, 'ana', '/reports')
+    try {
+      await vi.waitFor(() => expect(read).toEqual(['staff']), { timeout: 3000 })
+    } finally {
+      open()
+      await response
+    }
+
+    expect(read).toEqual(['staff', 'general'])
+    expect(await (await response).json()).toEqual(expected)
+  })
+
+  it("records the looks at several private channels in the list's order", async () => {
+    const ids = ['staff', 'elders', 'care']
+    const { churchId } = await seedChurch({
+      people: EVERYONE,
+      channels: ids.map((channelId) => ({ ...staff, channelId, name: channelId })),
+    })
+    for (const channelId of ids) {
+      const message = await postMessage(churchId, 'ben', channelId, 'Something unkind')
+      expect((await reportMessage(churchId, 'cy', channelId, message.id)).status).toBe(204)
+    }
+
+    const bindings = envWithUnorderedDirectoryStubs(churchId)
+    const response = await requestWith(bindings, churchId, 'ana', '/reports')
+
+    const { reports } = (await response.json()) as ReportList
+    expect(reports.map(({ channelId }) => channelId)).toEqual(['care', 'elders', 'staff'])
+    // The log is newest first, so the first channel looked at comes last.
+    const { views } = await readOversightLog(churchId, 'hal')
+    expect(views.map(({ channelId }) => channelId)).toEqual(['staff', 'elders', 'care'])
   })
 
   it('answers 403 to a member', async () => {
