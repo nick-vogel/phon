@@ -3,10 +3,11 @@ import { router } from 'expo-router'
 import { act, fireEvent, screen, waitFor } from 'expo-router/testing-library'
 import { channelsChanged } from '../../src/api/client'
 import { clearSession, saveSession } from '../../src/api/session'
+import type * as Push from '../../src/push'
 import { member, message } from '../fixtures'
 import { installChannelSocket } from './channel-socket'
 import { layOutChat } from './chat-layout'
-import { answerServer, holdServer, pushWaits, storeOpenedPush, tapPush } from './fakes'
+import { answerServer, holdServer, pushWaits, receivePush, storeOpenedPush, tapPush } from './fakes'
 import { CHANNELS, signIn } from './signed-in'
 import { startApp } from './start-app'
 import { findSignInButton } from './steps'
@@ -157,6 +158,89 @@ test('a channel the person no longer has leads to the channel list', async () =>
 
   await shows(app, '/')
   expect(router.canGoBack()).toBe(false)
+})
+
+describe('phon#214: a launch by a tap for a channel the person was taken out of', () => {
+  const FRESH = {
+    status: 200,
+    body: { channels: [{ id: 'channel-2', name: 'Fresh', kind: 'open', canPost: true }] },
+  }
+  const NEWEST = {
+    status: 200,
+    body: { channels: [{ id: 'channel-3', name: 'Newest', kind: 'open', canPost: true }] },
+  }
+  const OLD = { status: 200, body: CHANNELS }
+  const rows = () =>
+    screen
+      .queryAllByRole('button', { name: / channel$/ })
+      .map((row) => row.props.accessibilityLabel.split(',')[0])
+
+  /** Starts the app by the tap. The launch's request for the list is 0, and the tap's own is 1. */
+  async function startByTap(initialUrl = '/') {
+    const lists = holdServer('GET', '/channels')
+    await tapPush(MESSAGE_PUSH)
+    const app = await startApp({ initialUrl })
+    await waitFor(() => expect(lists.count).toBe(2))
+    return { app, lists }
+  }
+
+  test.each([
+    ['is on screen', [0, 1]],
+    ['is still on its way', [1, 0]],
+  ])(
+    'shows the list the tap was answered with when the one from the launch %s',
+    async (_when, order) => {
+      const { app, lists } = await startByTap()
+
+      for (const index of order) await lists.answer(index, index === 0 ? OLD : FRESH)
+
+      await waitFor(() => expect(pushWaits()).toBe(false))
+      expect(app.getPathname()).toBe('/')
+      expect(rows()).toEqual(['Fresh'])
+      expect(lists.count).toBe(2)
+    },
+  )
+
+  test('keeps a list asked for after the tap was', async () => {
+    const { lists } = await startByTap()
+    await receivePush()
+    expect(lists.count).toBe(3)
+    await lists.answer(2, NEWEST)
+
+    await lists.answer(1, FRESH)
+
+    await waitFor(() => expect(pushWaits()).toBe(false))
+    expect(rows()).toEqual(['Newest'])
+  })
+
+  test('asks for the list again when it opens for the first time after the tap', async () => {
+    const { app, lists } = await startByTap('/settings')
+    await lists.answer(0, OLD)
+
+    await lists.answer(1, FRESH)
+
+    await shows(app, '/')
+    expect(lists.count).toBe(3)
+    await lists.answer(2, NEWEST)
+    expect(rows()).toEqual(['Newest'])
+  })
+
+  test('leaves the badge of a push that arrived over another screen', async () => {
+    const app = await startApp({ initialUrl: '/' })
+    await settle()
+    await act(async () => router.push('/settings'))
+    const lists = holdServer('GET', '/channels')
+    await tapPush(MESSAGE_PUSH)
+    await waitFor(() => expect(lists.count).toBe(1))
+    await receivePush()
+    const badge = jest.spyOn(jest.requireMock<typeof Push>('../../src/push'), 'setAppBadgeCount')
+
+    await lists.answer(0, FRESH)
+
+    await shows(app, '/')
+    expect(badge).not.toHaveBeenCalled()
+    badge.mockRestore()
+  })
 })
 
 test.each([

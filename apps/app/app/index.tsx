@@ -1,4 +1,4 @@
-import type { ChannelKind, Member } from '@phon/api-types'
+import type { ChannelKind, ChannelList as Channels, Member } from '@phon/api-types'
 import { getCalendars } from 'expo-localization'
 import { useFocusEffect, useNavigation, useRouter } from 'expo-router'
 import {
@@ -139,7 +139,7 @@ export default function ChannelList() {
   )
   // A pull waits for its list until a load lands: a load that overtakes it answers for it.
   const pullWaits = useRef(false)
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (fresh?: Channels) => {
     loads.current += 1
     const current = loads.current
     getMe()
@@ -150,7 +150,7 @@ export default function ChannelList() {
         if (current === loads.current) setMe(null)
       })
     try {
-      const list = await (takeEarlyChannels() ?? getChannels())
+      const list = fresh ?? (await (takeEarlyChannels() ?? getChannels()))
       if (current === loads.current) {
         setLoad({ state: 'loaded', channels: list.channels })
         pullWaits.current = false
@@ -168,8 +168,16 @@ export default function ChannelList() {
     }
   }, [])
 
-  // A channel this member created, or a read sent from a channel on top, shows without a pull.
-  useEffect(() => subscribeChannelsChanged(() => void refresh()), [refresh])
+  // A channel this member created, or a read sent from a channel on top, shows without a pull. A
+  // list handed over is for the one in view: a hidden one asks again when it comes back, and a push
+  // since then may have set a newer badge.
+  useEffect(
+    () =>
+      subscribeChannelsChanged((fresh) => {
+        if (fresh === undefined || navigation.isFocused()) void refresh(fresh)
+      }),
+    [navigation, refresh],
+  )
 
   // The foreground reloads the list even under another screen, so the icon's badge is current
   // whichever screen the app opens on.

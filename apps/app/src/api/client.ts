@@ -204,18 +204,29 @@ function loadMe(): Promise<Member> {
   )
 }
 
+let channelRequests = 0
+
 /** The channels the server says the signed-in member may open, in the server's order. */
 export function getChannels(): Promise<ChannelList> {
+  channelRequests += 1
   return get<ChannelList>('/channels')
 }
 
-const channelListeners = new Set<() => void>()
+/** How many times the app has asked for the channels, to tell whether an answer is the newest. */
+export function channelRequestCount(): number {
+  return channelRequests
+}
+
+type ChannelsListener = (fresh?: ChannelList) => void
+
+const channelListeners = new Set<ChannelsListener>()
 
 /**
  * Listens for a change to the signed-in member's channels that the app learned of, such as a
- * channel they created or read, so the channel list can load them again. Answers the unsubscribe.
+ * channel they created or read, so the channel list can load them again, or take the ones
+ * handed to it. Answers the unsubscribe.
  */
-export function subscribeChannelsChanged(listener: () => void): () => void {
+export function subscribeChannelsChanged(listener: ChannelsListener): () => void {
   channelListeners.add(listener)
   return () => {
     channelListeners.delete(listener)
@@ -225,10 +236,10 @@ export function subscribeChannelsChanged(listener: () => void): () => void {
 /**
  * Tells the channel list of a change to the signed-in member's channels that the app learned of,
  * such as a channel created here, a read marker the server took, or a channel the server took
- * them out of.
+ * them out of. `fresh` is the server's newest answer, when the app already has it.
  */
-export function channelsChanged(): void {
-  for (const listener of channelListeners) listener()
+export function channelsChanged(fresh?: ChannelList): void {
+  for (const listener of channelListeners) listener(fresh)
 }
 
 /** Every person of the church with their role, for an admin. */
