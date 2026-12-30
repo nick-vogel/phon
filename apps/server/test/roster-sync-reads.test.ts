@@ -47,3 +47,51 @@ it('reads rows by people and channels when a roster is applied, not by members a
   // A sync scans every person and channel pair twice, before and after it applies.
   expect(read).toBeLessThan(12 * people.length * channels.length)
 })
+
+it('reads no row of a departed person again for each channel a turned-off Group type leaves behind', async () => {
+  const churchId = `church-${crypto.randomUUID()}`
+  const volunteers = Array.from({ length: 15 }, (_, i) => ({
+    personId: `volunteer-${i}`,
+    name: `Volunteer ${i}`,
+  }))
+  const groupMembers = Array.from({ length: 400 }, (_, i) => ({
+    personId: `group-member-${i}`,
+    name: `Group Member ${i}`,
+  }))
+  const teams = Array.from({ length: 3 }, (_, i) => ({
+    channelId: `team-${i}`,
+    name: `Team ${i}`,
+    kind: 'team' as const,
+    keepName: false,
+  }))
+  const groups = Array.from({ length: 40 }, (_, i) => ({
+    channelId: `group-${i}`,
+    name: `Group ${i}`,
+    kind: 'small-group' as const,
+    keepName: false,
+    groupTypeId: 'small-groups',
+  }))
+  const groupTypes = [{ groupTypeId: 'small-groups', name: 'Small Groups' }]
+  const onTeams = volunteers.map(({ personId }, i) => ({ channelId: `team-${i % 3}`, personId }))
+  const inGroups = groupMembers.map(({ personId }, i) => ({
+    channelId: `group-${i % 40}`,
+    personId,
+  }))
+  await applyRoster(churchId, [...volunteers, ...groupMembers], {
+    groupTypes,
+    enabledGroupTypes: ['small-groups'],
+    channels: [...teams, ...groups],
+    memberships: [...onTeams, ...inGroups],
+  })
+  const turnedOff = {
+    groupTypes,
+    enabledGroupTypes: [],
+    channels: teams,
+    memberships: onTeams,
+  }
+  await applyRoster(churchId, volunteers, turnedOff)
+
+  const read = await rowsReadWhile(churchId, () => applyRoster(churchId, volunteers, turnedOff))
+
+  expect(read).toBeLessThan(12 * volunteers.length * (teams.length + groups.length))
+})

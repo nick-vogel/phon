@@ -2844,10 +2844,10 @@ export class ChurchDirectory extends DurableObject<Env> {
          SELECT c.channel_id, p.person_id, p.role, c.kind, (m.person_id IS NOT NULL) AS is_member,
                 p.serves, b.birthdate, c.member_count, c.people_count
          FROM people p
-         JOIN counted c ON c.church_id = p.church_id
+         LEFT JOIN birthdates b ON b.church_id = p.church_id AND b.person_id = p.person_id
+         CROSS JOIN counted c ON c.church_id = p.church_id
          LEFT JOIN memberships m ON m.church_id = c.church_id AND m.channel_id = c.channel_id
            AND m.person_id = p.person_id
-         LEFT JOIN birthdates b ON b.church_id = p.church_id AND b.person_id = p.person_id
          WHERE p.church_id = ? AND p.left_at IS NULL`,
         adultCutoff(),
         churchId,
