@@ -441,6 +441,7 @@ export default function ChannelScreen() {
         // A message that comes on screen while the phone is locked waits until it is unlocked.
         marks?.active(state === 'active')
         if (state === 'active') retry()
+        if (state === 'active') current?.live.wake()
       })
 
       // Without the list there is no completion, and a message still sends as typed. A failed read

@@ -38,6 +38,11 @@ export interface ChannelSocket {
   react(messageId: string, emoji: string): boolean
   /** Takes the signed-in person's reaction off a message. False, and nothing sent, when not open. */
   unreact(messageId: string, emoji: string): boolean
+  /**
+   * Checks an open socket as the app comes back to the foreground: with no answer from the server
+   * within a few seconds, it is closed as a drop (`socketHeartbeat`).
+   */
+  wake(): void
   close(): void
 }
 
@@ -82,13 +87,18 @@ export function openChannelSocket(
       if (teamAnnouncement) frame.teamAnnouncement = true
       if (urgent) frame.urgent = true
       if (clientId !== undefined) frame.clientId = clientId
-      return sendFrame(frame)
+      const taken = sendFrame(frame)
+      if (taken && clientId !== undefined) events.sent(clientId)
+      return taken
     },
     react(messageId, emoji) {
       return sendFrame({ type: 'react', messageId, emoji })
     },
     unreact(messageId, emoji) {
       return sendFrame({ type: 'unreact', messageId, emoji })
+    },
+    wake() {
+      events.wake()
     },
     close() {
       events.close()
