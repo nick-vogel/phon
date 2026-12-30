@@ -1,7 +1,7 @@
 import type { Gif, GifSearchResults, Message } from '@phon/api-types'
 import { fetch as expoFetch } from 'expo/fetch'
 import { act, fireEvent, screen, waitFor } from 'expo-router/testing-library'
-import { localImage, sendImage } from '../../src/api/images'
+import { forgetImages, localImage, sendImage } from '../../src/api/images'
 import { clearSession, saveSession } from '../../src/api/session'
 import { message } from '../fixtures'
 import { installChannelSocket } from './channel-socket'
@@ -15,6 +15,7 @@ import { startApp } from './start-app'
 // chat library's photo menu, whose buttons Jest cannot press, and the order in which a real network brings the message and the answer.
 
 const mockFiles = new Map<string, string>()
+const mockFolders = new Set<string>()
 const mockDownloads: string[] = []
 
 jest.mock('expo-file-system', () => {
@@ -24,10 +25,13 @@ jest.mock('expo-file-system', () => {
       this.uri = `${parent}/${name}`
     }
     get exists() {
-      return [...mockFiles.keys()].some((uri) => uri.startsWith(`${this.uri}/`))
+      return mockFolders.has(this.uri)
     }
-    create() {}
+    create() {
+      mockFolders.add(this.uri)
+    }
     delete() {
+      mockFolders.delete(this.uri)
       for (const uri of mockFiles.keys()) {
         if (uri.startsWith(`${this.uri}/`)) mockFiles.delete(uri)
       }
@@ -56,6 +60,8 @@ jest.mock('expo-file-system', () => {
     async copy(to: File) {
       const held = mockFiles.get(this.uri)
       if (held === undefined) throw new Error(`${this.uri} is not there`)
+      const folder = to.uri.slice(0, to.uri.lastIndexOf('/'))
+      if (!mockFolders.has(folder)) throw new Error(`${folder} is not there`)
       mockFiles.set(to.uri, held)
     }
     async move(to: File) {
@@ -98,6 +104,7 @@ afterEach(async () => {
   for (const { lose } of uploads.splice(0)) lose()
   await wait(0)
   mockFiles.clear()
+  mockFolders.clear()
   mockDownloads.length = 0
 })
 
@@ -164,6 +171,12 @@ describe('the file of a posted image', () => {
   beforeEach(() => saveSession('test-session'))
 
   const load = (id: string, own = true) => localImage('channel-1', picture(id), own)
+
+  async function changePerson() {
+    await clearSession()
+    forgetImages()
+    await saveSession('next-session')
+  }
 
   test('is there once the answer comes, for a message that comes after it', async () => {
     const { ended } = await send(A)
@@ -244,13 +257,63 @@ describe('the file of a posted image', () => {
   ])('is not kept when the session ended before the answer, %s', async (_when, waiting) => {
     await send(A)
     const loading = waiting ? load('image-1').catch(() => 'not kept') : 'not kept'
-    await clearSession()
-    await saveSession('next-session')
+    await changePerson()
 
     await answer(0, 'image-1')
     await wait(0)
 
     expect(await loading).toBe('not kept')
+    expect(mockDownloads).toEqual([])
     expect([...mockFiles.keys()]).toEqual([A, B])
+  })
+
+  test('is not downloaded for the next person when the upload fails after the session ended', async () => {
+    await send(A)
+    const loading = load('image-1').catch(() => 'not kept')
+    await changePerson()
+
+    await act(async () => uploads[0]?.lose())
+
+    expect(await loading).toBe('not kept')
+    expect(mockDownloads).toEqual([])
+  })
+
+  test("is downloaded for the next person, not copied from the last one's upload", async () => {
+    await send(A)
+    await changePerson()
+    const loading = load('image-1')
+    await wait(0)
+
+    await answer(0, 'image-1')
+
+    expect(await shown(loading)).toBe('downloaded image-1')
+  })
+
+  test("is downloaded for the next person at once, while the last one's upload still runs", async () => {
+    await send(A)
+    const last = load('image-1').catch(() => 'not kept')
+    await changePerson()
+    await wait(0)
+
+    const next = load('image-1')
+    await wait(0)
+
+    expect(mockDownloads).toHaveLength(1)
+    expect(await last).toBe('not kept')
+    expect(await shown(next)).toBe('downloaded image-1')
+  })
+
+  test('is still its own when the same session is saved again before the answer', async () => {
+    await send(A)
+    await send(B)
+    const waiting = load('image-1')
+    await saveSession('test-session')
+    const later = load('image-2')
+
+    await answer(0, 'image-1')
+    await answer(1, 'image-2')
+
+    expect(await shown(waiting)).toBe('photo A')
+    expect(await shown(later)).toBe('photo B')
   })
 })

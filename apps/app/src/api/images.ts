@@ -3,7 +3,7 @@ import { Directory, File, Paths } from 'expo-file-system'
 import { watchForUpdateRequired } from '../update-required'
 import { serverHeaders } from './app-version'
 import { imageUrl, postImage } from './client'
-import { bearerToken } from './session'
+import { bearerToken, subscribeSession } from './session'
 import { OWN_UPLOAD_LIMIT_MS, withinLimit } from './time-limit'
 
 /** The file extension for each image type the server serves. */
@@ -36,8 +36,11 @@ export function localImage(channelId: string, image: MessageImage, own = false):
 
 async function fetchOnce(channelId: string, image: MessageImage, own: boolean): Promise<string> {
   const name = `${encodeURIComponent(image.id)}.${EXTENSIONS[image.contentType] ?? 'img'}`
-  return keptFile('images', name, async (partial) => {
-    if (own && (await copySent(channelId, image.id, partial))) return partial
+  return keptFile('images', name, async (partial, session) => {
+    if (own && (await copySent(channelId, image.id, partial, session))) return partial
+    if (bearerToken() !== session) {
+      throw new Error(`The session ended while images/${name} was loading`)
+    }
     // The download hands the app no status on a failure, only a message that carries it.
     return watchForUpdateRequired(
       File.downloadFileAsync(imageUrl(channelId, image.id), partial, {
@@ -63,11 +66,19 @@ export function localGif(gif: Gif): Promise<string> {
 interface Upload {
   channelId: string
   uri: string
+  session: string | null
   posted: Promise<MessageImage | null>
 }
 
-/** The uploads whose image is not in the cache yet. */
+/** The current session's uploads whose image is not in the cache yet. */
 const uploads = new Set<Upload>()
+
+subscribeSession(() => {
+  const current = bearerToken()
+  for (const upload of uploads) {
+    if (upload.session !== current) uploads.delete(upload)
+  }
+})
 
 /**
  * Posts an image as `postImage` does, and keeps a copy of its file as the posted image, so the
@@ -79,7 +90,7 @@ export async function sendImage(...post: Parameters<typeof postImage>): Promise<
   const session = bearerToken()
   const posting = postImage(...post)
   const posted = posting.then(({ message }) => message.image).catch(() => null)
-  const upload = { channelId, uri, posted }
+  const upload = { channelId, uri, session, posted }
   uploads.add(upload)
   void posted
     .then(async (image) => {
@@ -95,25 +106,38 @@ export async function sendImage(...post: Parameters<typeof postImage>): Promise<
  * message usually comes before the upload's answer, and only the answer says which file the image
  * is, so this waits for the uploads running to the channel, `OWN_UPLOAD_LIMIT_MS` at most.
  */
-async function copySent(channelId: string, imageId: string, partial: File): Promise<boolean> {
-  const running = [...uploads].filter((upload) => upload.channelId === channelId)
+async function copySent(
+  channelId: string,
+  imageId: string,
+  partial: File,
+  session: string | null,
+): Promise<boolean> {
+  const running = [...uploads].filter(
+    (upload) => upload.channelId === channelId && upload.session === session,
+  )
   if (running.length === 0) return false
+  let unsubscribe = () => {}
   try {
     const uri = await withinLimit(
       OWN_UPLOAD_LIMIT_MS,
       () =>
         new Promise<string | null>((resolve) => {
+          unsubscribe = subscribeSession(() => {
+            if (bearerToken() !== session) resolve(null)
+          })
           const answers = running.map(async ({ uri, posted }) => {
             if ((await posted)?.id === imageId) resolve(uri)
           })
           void Promise.all(answers).then(() => resolve(null))
         }),
     )
-    if (uri === null) return false
+    if (uri === null || bearerToken() !== session) return false
     await new File(uri).copy(partial, { overwrite: true })
     return true
   } catch {
     return false
+  } finally {
+    unsubscribe()
   }
 }
 
@@ -128,14 +152,14 @@ const FOLDERS = ['images', 'gifs'] as const
 async function keptFile(
   folder: (typeof FOLDERS)[number],
   name: string,
-  download: (partial: File) => Promise<File>,
+  download: (partial: File, session: string | null) => Promise<File>,
 ): Promise<string> {
   const directory = new Directory(Paths.cache, folder)
   const file = new File(directory, name)
   if (file.exists) return file.uri
   directory.create({ intermediates: true, idempotent: true })
   const session = bearerToken()
-  const downloaded = await download(new File(directory, `${name}.part`))
+  const downloaded = await download(new File(directory, `${name}.part`), session)
   if (bearerToken() !== session) {
     downloaded.delete()
     throw new Error(`The session ended while ${folder}/${name} was downloading`)
