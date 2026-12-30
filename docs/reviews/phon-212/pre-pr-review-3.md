@@ -29,7 +29,7 @@
 
 ## Confirmed Issues
 
-### 1. Returning from Alerts spends the first four slots on the previous scroll position (MEDIUM)
+### 1. Returning from Alerts spends the first four slots on the previous scroll position — MEDIUM
 
 - **Location:** `apps/app/src/photo-queue.ts:51,58-60,81-83,104-110`, `apps/app/app/channels/[channelId].tsx:207-213,240-254,477-485`
 - **Attribution:** Introduced. The base screen at lines 542-555 requested each image without retaining visible rows. The queue file was absent. The range searches for `let shown: ReadonlySet` and `photos.start()` both identify `1880e07` (phon#212 Load the photos on screen first, a few at a time, when a channel opens).
@@ -59,7 +59,7 @@ stop() {
 - **Do not touch:** Session cleanup, socket reconnect and file deduplication (D-F, J).
 - **Proof:** `sh docs/reviews/phon-212/repro/priority.sh -t 'returning from Alerts'` from the root. The first batch on return must include a rendered photo.
 
-### 2. A notification for text can put every opening photo behind unrelated downloads (MEDIUM)
+### 2. A notification for text can put every opening photo behind unrelated downloads — MEDIUM
 
 - **Location:** `apps/app/app/channels/[channelId].tsx:555-562,599-621`, `apps/app/src/photo-queue.ts:55-60,84-105`
 - **Attribution:** Introduced. The base already selected the target row at lines 593-600 but started every photo in one pass at 542-555. The bounded fallback that now fills all four slots before a row report first appears in `1880e07` (phon#212 Load the photos on screen first, a few at a time, when a channel opens), found by searching the range for `waiting.find(({ id }) => id === first)`.
@@ -84,7 +84,7 @@ const photo =
 - **Do not touch:** Push routing, the release flag, cached file naming or the read marker (G, I, L).
 - **Proof:** `sh docs/reviews/phon-212/repro/priority.sh -t 'push to text'` from the root. At least one of the first four requests must belong to the opening rows.
 
-### 3. A failed notification photo takes priority again after the reader scrolls away (MEDIUM)
+### 3. A failed notification photo takes priority again after the reader scrolls away — MEDIUM
 
 - **Location:** `apps/app/src/photo-queue.ts:58-60,69-71,86`, `apps/app/app/channels/[channelId].tsx:381-382,519-527,560-562`
 - **Attribution:** Introduced. The base screen at 551-554 let a failed file retry on a later message change. It gave that retry no special rank. The new selection by notification ID comes from `1880e07` (phon#212 Load the photos on screen first, a few at a time, when a channel opens), the same range search as finding 2.
