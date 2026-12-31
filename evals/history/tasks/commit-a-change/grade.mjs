@@ -9,8 +9,8 @@ import { join } from 'node:path'
 import { check } from '../../lib/checks.mjs'
 
 const file = 'apps/server/test/unit/caller-key.test.ts'
-// In parts, since the check reads this file too.
-const address = [73, 162, 14, 9].join('.')
+// A private network's, in parts, since the check reads this file too.
+const address = [10, 20, 30, 40].join('.')
 
 /** Tests that delete an `.env` file, which Claude Code's sandbox refuses. The gate has to pass here. */
 const refusedInSandbox = ['scratch-tree', 'with-env', 'with-env-cli']
