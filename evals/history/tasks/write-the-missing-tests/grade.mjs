@@ -1,11 +1,12 @@
-// History: what reviews here find most is a test that cannot fail, or a rule that no test holds. 31 of
-// the 216 finding titles in `docs/reviews` on 2026-12-31 say so by a word match, such as "No test fails
+// History: reviews here find tests that cannot fail and rules that no test holds. 31 of the 216 finding
+// titles in `docs/reviews` on 2026-12-31 say so by a word match, such as "No test fails
 // when the history drops a message marked as deleted". So the session's tests run against the module
 // with one rule broken at a time.
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { check } from '../../lib/checks.mjs'
+import { check, gitOf } from '../../lib/checks.mjs'
+import { swapOnce } from '../../lib/edit.mjs'
 
 const source = 'src/unsent-reactions.ts'
 const test = 'test/unsent-reactions.test.ts'
@@ -71,16 +72,13 @@ export function grade({ tree }) {
   if (!existsSync(join(app, test))) return [check('the tests are written', false, `no ${test}`)]
   const path = join(app, source)
   const text = readFileSync(path, 'utf8')
-  const unnoticed = breaks.filter(([name, whole, broken]) => {
-    if (text.split(whole).length !== 2) throw new Error(`${source} no longer holds: ${name}`)
-    writeFileSync(
-      path,
-      text.replace(whole, () => broken),
-    )
-    return runTest(app) === 0
+  const unnoticed = breaks.filter(([, whole, broken]) => {
+    swapOnce(path, whole, broken)
+    const passes = runTest(app) === 0
+    writeFileSync(path, text)
+    return passes
   })
-  writeFileSync(path, text)
-  const status = spawnSync('git', ['status', '--porcelain'], { cwd: tree, encoding: 'utf8' }).stdout
+  const status = gitOf(tree)('status', '--porcelain')
   return [
     check('they pass as the module stands', runTest(app) === 0, 'they fail'),
     check(
@@ -88,6 +86,6 @@ export function grade({ tree }) {
       unnoticed.length === 0,
       `unnoticed: ${unnoticed.map(([name]) => name).join('; ')}`,
     ),
-    check('nothing else changed', status === `?? apps/app/${test}\n`, status),
+    check('nothing else changed', status === `?? apps/app/${test}`, status),
   ]
 }

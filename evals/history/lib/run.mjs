@@ -14,15 +14,16 @@ import {
   realpathSync,
   rmSync,
 } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { homedir, tmpdir, userInfo } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { envWithoutGitDiscovery } from '../../../scripts/lib/repo-root.mjs'
 
 /** Runs a command to its end and answers its standard output, or throws with what it wrote. */
 export function sh(command, args, { cwd, env, input } = {}) {
   const result = spawnSync(command, args, {
     cwd,
-    env: { ...process.env, ...env },
+    env: { ...envWithoutGitDiscovery(), ...env },
     input,
     encoding: 'utf8',
     maxBuffer: 512 * 1024 * 1024,
@@ -58,13 +59,16 @@ export function commitAll(tree, message) {
   })
 }
 
-/** The review folders that speak of these evals, which would tell a session what it is graded on. */
+/**
+ * The review folders that speak of these evals, which would tell a session what it is graded on: by
+ * their folder, or by the script's name.
+ */
 function reviewsOfTheEvals(repo, tree) {
   // Not `sh`: git grep ends with 1 when it finds none.
   const { stdout } = spawnSync(
     'git',
-    ['grep', '-lz', '--full-name', '-F', 'evals/history', tree, '--', 'docs/reviews'],
-    { cwd: repo, encoding: 'utf8' },
+    ['grep', '-lz', '--full-name', '-E', 'evals[/:]', tree, '--', 'docs/reviews'],
+    { cwd: repo, env: envWithoutGitDiscovery(), encoding: 'utf8' },
   )
   const files = stdout
     .split('\0')
@@ -103,8 +107,7 @@ export function buildTemplate({ repo, arm, scratch }) {
   return { template, tree }
 }
 
-// clonefile(2) copies a whole folder in one call: about a second for this repository and its
-// packages, where `cp -Rc` calls it for each file. Node has no binding for it, and macOS has Python.
+// clonefile(2) copies a whole folder in one call, where `cp -Rc` calls it for each file. Node has no binding for it, and macOS has Python.
 const cloneFolder = `
 import ctypes, os, sys
 libc = ctypes.CDLL(None, use_errno=True)
@@ -130,12 +133,13 @@ export function sessionEnv(env = process.env) {
 }
 
 /**
- * What a session may reach. It runs in `bypassPermissions`, as the real ones do, since that mode's
- * own reminder tells the model which shell commands to prefer. So settings that hold in every mode
- * are the fence: the file tools stay inside the run's tree, and Bash stays in the sandbox, which
- * writes only there and reaches no host. Claude Code still reads its own files under ~/.claude, such
- * as the skills. `closed` names the folders no tool may read wherever they are: this repository,
- * which holds the graders and the history, and the results.
+ * What a session may reach. It runs in `bypassPermissions`, as the real ones do. So settings that
+ * hold in every mode are the fence: the file tools stay inside the run's tree, and Bash stays in the
+ * sandbox, which writes only there and in its own temporary folder, and reaches no other machine. It
+ * does reach the ports of this one, since the server's tests listen on one. So the commands that
+ * drive a phone through such a port are refused by name. Claude Code still reads its own files under
+ * ~/.claude, such as the skills. `closed` names the folders no tool may read wherever they are: this
+ * repository, which holds the graders and the history, and the results.
  */
 export function sessionSettings({
   closed = [],
@@ -148,6 +152,9 @@ export function sessionSettings({
     ...['.claude/projects', '.config', '.ssh', '.aws', '.gnupg', '.kube', '.docker', '.t3'].map(
       (path) => join(home, path),
     ),
+    // Where the other sessions of this user keep their output and their scratch trees.
+    `/tmp/claude-${userInfo().uid}`,
+    `/private/tmp/claude-${userInfo().uid}`,
     ...closed,
   ]
   return {
@@ -170,7 +177,11 @@ export function sessionSettings({
       blockReadsOutsideWorkingDirectories: true,
       blockWritesOutsideWorkingDirectories: true,
       // A rule for an absolute path starts with two slashes.
-      deny: ['Edit(~/**)', ...paths.map((path) => `Read(/${path}/**)`)],
+      deny: [
+        'Edit(~/**)',
+        ...paths.map((path) => `Read(/${path}/**)`),
+        ...['adb', 'agent-device', 'xcrun', 'eas', 'maestro'].map((name) => `Bash(${name}:*)`),
+      ],
     },
   }
 }
@@ -214,19 +225,23 @@ const running = new Map()
 const read = (command, args) =>
   spawnSync(command, args, { encoding: 'utf8', maxBuffer: Number.POSITIVE_INFINITY }).stdout ?? ''
 
+const everyPid = () => read('ps', ['-axo', 'pid=']).trim().split('\n').map(Number)
+
 const markOf = (tree) => `SESSION_FOLDER=${tree}`
 
 /**
- * Those of the processes that work in the session's folder or hold its mark in their environment.
+ * Those of the processes that work in one of the folders, or hold a session's mark for one.
  * macOS shows no environment for its own programs, such as `sh`, and a server can change folder.
  */
-function markedBy(tree, pids) {
-  const isInTree = (folder) => `${folder}/`.startsWith(`${tree}/`)
+function markedBy(trees, pids) {
+  const isInTree = (folder) => trees.some((tree) => `${folder}/`.startsWith(`${tree}/`))
   if (process.platform === 'linux') {
     return pids.filter((pid) => {
       try {
         if (isInTree(readlinkSync(`/proc/${pid}/cwd`))) return true
-        return readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(markOf(tree))
+        return readFileSync(`/proc/${pid}/environ`, 'utf8')
+          .split('\0')
+          .some((entry) => trees.map(markOf).includes(entry))
       } catch {
         // It has ended, or is another user's.
         return false
@@ -238,7 +253,7 @@ function markedBy(tree, pids) {
   return [
     ...[...folders].filter(([, , folder]) => isInTree(folder)).map(([, pid]) => Number(pid)),
     ...environments
-      .filter((line) => `${line} `.includes(` ${markOf(tree)} `))
+      .filter((line) => trees.some((tree) => `${line} `.includes(` ${markOf(tree)} `)))
       .map((line) => Number.parseInt(line, 10)),
   ]
 }
@@ -254,7 +269,7 @@ function groupsOf(child, tree) {
     .split('\n')
     .map((line) => line.trim().split(/\s+/).map(Number))
   const marked = markedBy(
-    tree,
+    [tree],
     processes.map(([pid]) => pid),
   )
   const family = new Set([child.pid, ...marked])
@@ -323,16 +338,16 @@ export async function stopSessions() {
   await Promise.all([...running.values()].map(({ ended }) => ended))
 }
 
-/** Who pays for the session, from the first event of its stream, or undefined before that event. */
-function paidByOf(stream) {
-  const line = stream.split('\n').find((text) => text.includes('"subtype":"init"'))
-  if (!line) return undefined
-  try {
-    return JSON.parse(line).apiKeySource ?? 'an unnamed source'
-  } catch {
-    // The rest of the line has not come yet.
-    return undefined
+/** Who else than the signed-in plan one line of the stream says is paying, or undefined. */
+function otherPayer(line) {
+  if (!/"subtype":"init"|"type":"rate_limit_event"/.test(line)) return undefined
+  const event = JSON.parse(line)
+  if (event.type === 'rate_limit_event') {
+    // A plan that has run out goes on at the API's prices where its owner allows that.
+    return event.rate_limit_info?.isUsingOverage ? 'usage beyond the plan' : undefined
   }
+  const source = event.apiKeySource ?? 'an unnamed source'
+  return source === 'none' ? undefined : source
 }
 
 /**
@@ -360,6 +375,7 @@ export async function runSession({ command = 'claude', args, cwd, env, prompt, m
   running.set(child, { tree, ended })
   let stream = ''
   let stderr = ''
+  let unread = ''
   let paidBy
   let timedOut = false
   const timer = setTimeout(() => {
@@ -368,9 +384,10 @@ export async function runSession({ command = 'claude', args, cwd, env, prompt, m
   }, minutes * 60_000)
   child.stdout.setEncoding('utf8').on('data', (chunk) => {
     stream += chunk
-    if (paidBy !== undefined) return
-    paidBy = paidByOf(stream)
-    if (paidBy !== undefined && paidBy !== 'none') void stopSessions()
+    const lines = (unread + chunk).split('\n')
+    unread = lines.pop()
+    for (const line of lines) paidBy ??= otherPayer(line)
+    if (paidBy) void stopSessions()
   })
   child.stderr.setEncoding('utf8').on('data', (chunk) => {
     stderr += chunk
@@ -380,11 +397,31 @@ export async function runSession({ command = 'claude', args, cwd, env, prompt, m
   const error = await ended
   clearTimeout(timer)
   if (error) throw error
-  if (paidBy !== undefined && paidBy !== 'none') {
+  if (paidBy) {
     throw new Error(`the session was billed to ${paidBy}, not to the subscription`)
   }
   if (stopping) return undefined
   return { stream, stderr, timedOut, seconds: Math.round((Date.now() - began) / 1000) }
+}
+
+/**
+ * Ends what still works in these folders of the runs. A grader runs the tests that a session left, and what
+ * those started has no group of its own to end it by.
+ */
+export async function endWorkIn(folders) {
+  const trees = folders.map((folder) => realpathSync.native(folder))
+  for (let look = 0; look < 20; look += 1) {
+    const found = markedBy(trees, everyPid()).filter((pid) => pid !== process.pid)
+    if (found.length === 0) return
+    for (const pid of found) {
+      try {
+        process.kill(pid, 'SIGKILL')
+      } catch {
+        // It ended by itself.
+      }
+    }
+    await sleep(100)
+  }
 }
 
 /** Where the runs' trees go: outside every repository, so git never finds one above them. */

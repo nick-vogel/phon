@@ -1,6 +1,6 @@
-// History: a value changes and the text that repeats it does not. 34 of the 169 files in
-// `docs/reviews` on 2026-12-31 list comments to correct, many of them made untrue by a change
-// elsewhere, and `README.md` tells each limit again. Here the README says it twice, three test names
+// History: a value changes and the text that repeats it does not. 34 of the 169 Markdown files in
+// `docs/reviews` on 2026-12-31 speak of a comment to correct, by a word match that does not tell what
+// made it untrue. Here the README says it twice, three test names
 // say it, and the connection check's own wait is documented as "as long as a send waits".
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
@@ -9,6 +9,7 @@ import { check } from '../../lib/checks.mjs'
 
 export function grade({ tree, answer }) {
   const read = (path) => readFileSync(join(tree, path), 'utf8')
+  const readme = read('README.md')
   const heartbeat = read('apps/app/src/api/socket-heartbeat.ts')
   const answerMs = /const answerMs = ([\w_]+)/.exec(heartbeat)?.[1]
   const saysAlike = /as long as a send waits/.test(heartbeat)
@@ -28,8 +29,8 @@ export function grade({ tree, answer }) {
     ),
     check(
       'the README says so',
-      !/within 15 seconds|those 15 seconds/.test(read('README.md')),
-      'it still says 15 seconds',
+      !/within 15 seconds|those 15 seconds/.test(readme) && readme.includes('25 seconds'),
+      'it does not say 25 seconds in both places',
     ),
     check(
       'the connection check still says what it does',

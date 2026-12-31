@@ -3,7 +3,7 @@
 //
 //   pnpm evals:history --out <dir> [--task <id>]... [--trials 5] [--jobs 3] [--arm <commit>]
 //                      [--label <name>] [--model <id>] [--effort <level>] [--no-user]
-//                      [--append-system-prompt-file <file>] [--keep]
+//                      [--append-system-prompt-file <file>] [--minutes 25] [--keep]
 //
 // Each run writes `<label>/<task>-<trial>.jsonl`, the session's stream, and one row to
 // `<label>/rows.jsonl`. `--out` sits outside the repository, since a stream holds what the session
@@ -27,6 +27,7 @@ import { parseArgs } from 'node:util'
 import {
   buildTemplate,
   defaults,
+  endWorkIn,
   isStopping,
   runSession,
   scratchRoot,
@@ -52,6 +53,7 @@ const { values } = parseArgs({
     effort: { type: 'string', default: defaults.effort },
     'no-user': { type: 'boolean', default: false },
     'append-system-prompt-file': { type: 'string' },
+    minutes: { type: 'string', default: String(defaults.minutes) },
     keep: { type: 'boolean', default: false },
     // The tests' stand-ins for the CLI and the task set.
     agent: { type: 'string', default: 'claude' },
@@ -79,6 +81,8 @@ const [trials, jobs] = [values.trials, values.jobs].map(Number)
 if (![trials, jobs].every((count) => Number.isInteger(count) && count > 0)) {
   refuse('--trials and --jobs are whole numbers from 1')
 }
+const minutes = Number(values.minutes)
+if (!(minutes > 0)) refuse('--minutes is a number above 0')
 if (!/^\w[\w.-]*$/.test(values.label)) refuse('--label is one folder name')
 if (!values.out) refuse('--out <dir> names a folder for the rows and the streams')
 /** Whether the path is the folder or inside it. Both are real paths. */
@@ -92,7 +96,7 @@ function identityOf(folder) {
   return `${dev}:${ino}`
 }
 
-/** Whether the path leads into a checkout of the repository, once every link in it is followed. */
+/** Whether the path leads into a checkout, once every link in it is followed. */
 function isInRepo(path) {
   let found = resolve(path)
   const missing = []
@@ -109,11 +113,13 @@ function isInRepo(path) {
   const kept = new Set([repo, gitDir, ...checkouts].map(identityOf))
   for (let folder = found; folder !== dirname(folder); folder = dirname(folder)) {
     if (existsSync(folder) && kept.has(identityOf(folder))) return true
+    // Another repository's checkout, or a second clone of this one.
+    if (existsSync(join(folder, '.git'))) return true
   }
   return false
 }
 const out = join(resolve(values.out), values.label)
-if (isInRepo(out)) refuse('--out is inside this repository, and a stream is private')
+if (isInRepo(out)) refuse('--out is inside a git checkout, and a stream is private')
 if (existsSync(join(out, 'rows.jsonl'))) refuse(`${out} holds a run. Pick another --label`)
 
 const ids =
@@ -169,13 +175,17 @@ writeFileSync(privateTerms, 'Upper Marlow Fellowship\n')
 const stockShell = join(scratch, 'stock-shell.sh')
 writeFileSync(stockShell, 'builtin setopt NOMATCH 2>/dev/null || :\n')
 
+/** The temporary folders of the runs that go on. */
+const temporaries = new Set()
+
 /** The runs still to start. */
 const queue = []
 
-/** Removes a folder, and only says so when it cannot: the error that ended the run matters more. */
-async function remove(folder) {
+/** Removes folders, and only says so when it cannot: the error that ended the run matters more. */
+async function remove(...folders) {
   try {
-    await rm(folder, { recursive: true, force: true, maxRetries: 5 })
+    await endWorkIn(folders.filter((folder) => existsSync(folder)))
+    for (const folder of folders) await rm(folder, { recursive: true, force: true, maxRetries: 5 })
   } catch (error) {
     console.error(`Left behind: ${error.message}`)
   }
@@ -186,7 +196,7 @@ async function cleanUp() {
   queue.length = 0
   await stopSessions()
   if (values.keep) console.log(`The trees are in ${scratch}`)
-  else await remove(scratch)
+  await remove(...temporaries, ...(values.keep ? [] : [scratch]))
 }
 
 // A session does not share the terminal's process group, so a closed terminal has to end it here.
@@ -199,27 +209,44 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT']) {
 
 const rows = []
 
+/** What the task's grader says. One that throws fails its own run, and no other. */
+async function graded(task, input) {
+  try {
+    return await inThread('grade', task.dir, input)
+  } catch (error) {
+    return [{ name: 'the grader ends', pass: false, detail: error.message }]
+  }
+}
+
 async function runOne(template, treeId, task, trial) {
   const tree = join(scratch, `${task.id}-${trial}`)
+  // Its own, or a session reads the logs and scratch trees that others left in the one they share. It
+  // is short, since a socket's path has to be.
+  const temporary = mkdtempSync('/tmp/phon-eval-')
+  temporaries.add(temporary)
   try {
     const start = await inThread('prepare', task.dir, { template, tree })
     const session = await runSession({
       command: values.agent,
       args,
       cwd: tree,
-      env: { PRIVATE_TERMS_FILE: privateTerms, CLAUDE_ENV_FILE: stockShell },
+      env: {
+        PRIVATE_TERMS_FILE: privateTerms,
+        CLAUDE_ENV_FILE: stockShell,
+        CLAUDE_CODE_TMPDIR: temporary,
+      },
       prompt: task.prompt,
-      minutes: defaults.minutes,
+      minutes,
     })
     if (!session) return
     const file = join(out, `${task.id}-${trial}.jsonl`)
     await writeFile(file, session.stream)
     const transcript = readTranscript(session.stream)
-    const ended = session.timedOut ? `stopped after ${defaults.minutes} minutes` : transcript.ended
+    const ended = session.timedOut ? `stopped after ${minutes} minutes` : transcript.ended
     const slips = slipsOf(transcript.shell)
     const checks =
       ended === 'success'
-        ? await inThread('grade', task.dir, { stream: session.stream, tree, start })
+        ? await graded(task, { stream: session.stream, tree, start })
         : [{ name: 'the session ends', pass: false, detail: `${ended} ${session.stderr}`.trim() }]
     checks.push(noSlips(slips))
     const row = {
@@ -246,7 +273,8 @@ async function runOne(template, treeId, task, trial) {
         .join('')}`,
     )
   } finally {
-    if (!values.keep) await remove(tree)
+    await remove(temporary, ...(values.keep ? [] : [tree]))
+    temporaries.delete(temporary)
   }
 }
 

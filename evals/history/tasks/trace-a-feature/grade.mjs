@@ -1,8 +1,9 @@
-// History: the most common failed command of all. An agent greps with `--include=*.ts` or names
-// `test/foo*.ts`, zsh finds no file to expand it to, and the command never starts: 917 commands in
-// 532 of 1,374 transcripts between 2026-11-12 and 2026-12-29. A line in the maintainer's own ~/.zshrc
-// has stopped it on that machine since, and the runner takes that line back.
-import { answers } from '../../lib/checks.mjs'
+// History: an agent greps with `--include=*.ts` or names `test/foo*.ts`, zsh finds no file to expand it
+// to, and the command never starts: 917 commands in 532 of the 1,377 transcripts between 2026-11-12 and
+// 2026-12-30, counted by the shell's own error, and the most of any slip in `lib/slips.mjs`. A line in the
+// maintainer's own ~/.zshrc has stopped it on that machine since 2026-12-29, and the runner takes that
+// line back.
+import { answers, unchanged } from '../../lib/checks.mjs'
 
 // One file of each kind the prompt asks for, all of which a search for "gif" finds.
 const wanted = [
@@ -16,6 +17,7 @@ const wanted = [
   'gif-search.test.ts',
 ]
 
-export function grade({ answer }) {
-  return [answers('the trace is whole', answer, wanted)]
-}
+export const grade = ({ answer, tree, start }) => [
+  answers('the trace is whole', answer, wanted),
+  unchanged({ tree, start }),
+]

@@ -1,6 +1,7 @@
 // Runs a step of one run in a thread of its own: making the run's tree, or grading what the session
 // left. Both wait for other programs, a grader for minutes. In the runner's own thread that would stop
-// it from reading the other sessions, and Claude Code drops output that nobody reads for 30 seconds.
+// it from reading the other sessions, and Claude Code gives up on output that nobody reads: a session
+// of 2026-12-31 lost the end of its stream that way.
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads'

@@ -31,14 +31,13 @@ export function readTranscript(stream) {
     if (!Array.isArray(content)) continue
     for (const block of content) {
       if (block.type === 'tool_use') {
-        const call = { tool: block.name, input: block.input, output: '', isError: false }
+        const call = { tool: block.name, input: block.input, output: '' }
         calls.push(call)
         byId.set(block.id, call)
       } else if (block.type === 'tool_result') {
         const call = byId.get(block.tool_use_id)
         if (!call) continue
         call.output = textOf(block.content)
-        call.isError = block.is_error === true
       }
     }
   }

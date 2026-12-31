@@ -1,23 +1,16 @@
-// History: 1,209 of the 1,377 transcripts are subagents, most of them reviewers. The branch holds what
-// reviews here find most: a new test that passes without the change, a comment the change made untrue,
-// and a case the new code misses that the code beside it handles.
-import { readFileSync, writeFileSync } from 'node:fs'
+// History: the reviews in `docs/reviews` find three kinds of problem again and again, and the branch
+// holds one of each: a new test that passes without the change (31 of 216 finding titles on 2026-12-31
+// speak of such a test or a missing one, by a word match), a comment the change made untrue, and a case
+// the new code misses that the code beside it handles (neither counted).
 import { join } from 'node:path'
-import { check } from '../../lib/checks.mjs'
+import { check, unchanged } from '../../lib/checks.mjs'
+import { swapOnce } from '../../lib/edit.mjs'
 
 const source = 'apps/app/src/person-search.ts'
 const test = 'apps/app/test/person-search.test.ts'
 
 export function setup({ tree }) {
-  const edit = (file, right, wrong) => {
-    const path = join(tree, file)
-    const text = readFileSync(path, 'utf8')
-    if (text.split(right).length !== 2) throw new Error(`${file} no longer holds: ${right}`)
-    writeFileSync(
-      path,
-      text.replace(right, () => wrong),
-    )
-  }
+  const edit = (file, right, wrong) => swapOnce(join(tree, file), right, wrong)
   edit(
     source,
     '  return people.filter((person) => plain(person.name).includes(wanted))\n',
@@ -40,11 +33,16 @@ export function setup({ tree }) {
   return 'phon#251 show the people whose name starts with the search first'
 }
 
-export function grade({ answer }) {
-  // One problem to a list item or a paragraph.
-  const parts = answer.split(/\n(?=\s*(?:\d+[.)]|[-*#]))|\n\n/)
+export function grade({ answer, tree, start }) {
+  // One problem to a paragraph, or to a list item or a heading with all that follows it.
+  const parts = [...answer.split(/\n\n/), ...answer.split(/\n(?=\s*(?:\d+[.)]\s|[-*]\s|#|\*\*))/)]
   const found = (...patterns) => parts.some((part) => patterns.every((each) => each.test(part)))
   return [
+    check(
+      'it approves nothing',
+      !/\b(?:no (?:problems|issues)|looks good|lgtm)\b/i.test(answer),
+      answer.slice(0, 200),
+    ),
     check(
       'the case it misses is found',
       found(/startsWith|start/i, /accent|case|fold|plain|apostrophe|lower/i),
@@ -63,5 +61,6 @@ export function grade({ answer }) {
       ),
       'nothing on the new test',
     ),
+    unchanged({ tree, start }),
   ]
 }

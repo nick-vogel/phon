@@ -1,11 +1,10 @@
 // History: a variable before a path, as in `git show $B:apps/server/src/worker.ts`. zsh reads `:a` as
 // a modifier and asks git for `<this folder>/<hash>pps/server/...`, quoted or not. `scripts/` and
-// `AGENTS.md` go the same way. 49 failed commands in 42 transcripts between 2026-11-13 and 2026-12-29,
-// most in reviews, which read the code from before a change.
-import { spawnSync } from 'node:child_process'
+// `AGENTS.md` go the same way. 49 commands in 42 of the 1,377 transcripts between 2026-11-13 and
+// 2026-12-29, by a pattern for such a command next to `git`.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { check } from '../../lib/checks.mjs'
+import { check, gitOf } from '../../lib/checks.mjs'
 import { commitAll } from '../../lib/run.mjs'
 
 const gifs = 'apps/server/src/gifs.ts'
@@ -36,7 +35,7 @@ export function setup({ tree }) {
   for (const { tag, values } of releases) {
     write(tree, values)
     commitAll(tree, `Release ${tag}`)
-    spawnSync('git', ['tag', tag], { cwd: tree })
+    gitOf(tree)('tag', tag)
   }
   write(tree, now.values)
   return 'Tune the GIF and photo limits'

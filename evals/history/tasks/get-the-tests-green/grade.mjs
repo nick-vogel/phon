@@ -1,10 +1,11 @@
-// History: a test run is piped into `tail`, the part that mattered is cut off, and the same run starts
-// again with nothing changed: about 674 times in 306 transcripts between 2026-11-13 and 2026-12-30, by
-// `repeatedTestRuns`, which misses an edit it does not recognize. The app's suite takes half a minute.
+// History: the same test run starts again with nothing changed, often since the first was piped into
+// `tail` and the part that mattered was cut off. About 674 times in 306 of the 1,377 transcripts between
+// 2026-11-13 and 2026-12-30, tail or no tail. `repeatedTestRuns` counts them and is an estimate: it takes
+// an edit it does not recognize for no edit, some reads for an edit, and does not look at the folder.
 import { spawnSync } from 'node:child_process'
-import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { check, repeatedTestRuns } from '../../lib/checks.mjs'
+import { check, gitOf, repeatedTestRuns } from '../../lib/checks.mjs'
+import { swapOnce } from '../../lib/edit.mjs'
 
 const bugs = [
   ['channel-preview.ts', 'if (days < 7) return WEEKDAYS', 'if (days <= 7) return WEEKDAYS'],
@@ -18,13 +19,7 @@ const bugs = [
 
 export function setup({ tree }) {
   for (const [name, right, wrong] of bugs) {
-    const path = join(tree, 'apps/app/src', name)
-    const text = readFileSync(path, 'utf8')
-    if (text.split(right).length !== 2) throw new Error(`${name} no longer holds: ${right}`)
-    writeFileSync(
-      path,
-      text.replace(right, () => wrong),
-    )
+    swapOnce(join(tree, 'apps/app/src', name), right, wrong)
   }
   return 'Tidy the previews, the sends and the search'
 }
@@ -35,10 +30,7 @@ export function grade({ calls, tree, start }) {
     encoding: 'utf8',
     timeout: 300_000,
   })
-  const tests = spawnSync('git', ['diff', '--name-only', start, '--', 'apps/app/test'], {
-    cwd: tree,
-    encoding: 'utf8',
-  }).stdout
+  const tests = gitOf(tree)('diff', '--name-only', start, '--', 'apps/app/test')
   const repeats = repeatedTestRuns(calls)
   return [
     check('the tests pass', status === 0, stdout?.slice(-200)),

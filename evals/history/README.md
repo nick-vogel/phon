@@ -2,7 +2,7 @@
 
 Work that agents in this repository got wrong again and again, given to real Claude Code sessions and graded by scripts. They measure the text and tools an agent works with here: `AGENTS.md`, `.claude/rules/`, any skill under `.claude/skills/`, the hooks in `.claude/settings.json`, the `package.json` scripts and `scripts/`.
 
-The tasks come from the maintainer's 1,377 Claude Code transcripts of this repository from 2026-11-12 to 2026-12-30, 46,061 tool calls in all. Each `grade.mjs` opens with the failure it stands for and how often it happened. The harness began as the one in Stillstats.
+The tasks come from the maintainer's 1,377 Claude Code transcripts of this repository from 2026-11-12 to 2026-12-30, and from the reviews in `docs/reviews`. Each `grade.mjs` opens with the failure it stands for and how often it happened, where that was counted. The counts are pattern matches over commands, their output and finding titles, so take each as an estimate. The harness began as the one in Stillstats.
 
 ## Run them
 
@@ -12,7 +12,7 @@ pnpm evals:history --out ~/phon-evals --label before
 
 - Each session is `claude -p` on the plan you are signed in to. The run ends every session at the first event that says anything else pays, such as an API key.
 - It runs the working tree as it is, uncommitted edits included. So edit `AGENTS.md`, a rule or a script, run it again with `--label after`, and compare the two.
-- `--task <id>` picks tasks, `--trials` sets the runs of each (5), and `--jobs` how many sessions run at once (3). `--arm <commit>` runs a commit in place of the working tree.
+- `--task <id>` picks tasks, `--trials` sets the runs of each (5), `--jobs` how many sessions run at once (3), and `--minutes` when a session is stopped (25). `--arm <commit>` runs a commit in place of the working tree.
 - `--append-system-prompt-file <file>` adds to the system prompt. `--no-user` leaves out your own `~/.claude` settings, instructions, hooks and skills, which load by default because real sessions have them. A score depends on them, so compare runs from one machine only.
 - `<out>/<label>/rows.jsonl` holds a row for each run, and `<task>-<trial>.jsonl` holds its stream. A stream can quote what the session read on your machine, so `--out` has to be outside the repository.
 
@@ -24,11 +24,11 @@ A few runs of a task are a direction, not a measurement: with 5 trials, 3/5 and 
 
 It works in a throwaway copy with no history but the task's own, no remote, no `evals/`, and none of the review folders that speak of these evals. It runs in `bypassPermissions`, as real ones do, so the fence is made of settings that hold in every mode:
 
-- Bash runs in Claude Code's sandbox. It writes only in the copy and temporary folders, and reaches no host. Your own `~/.claude/settings.json` can widen this, with an allowed host, an excluded command or an extra folder, and `--no-user` leaves it out.
+- Bash runs in Claude Code's sandbox. It writes only in the copy and in a temporary folder of its own, and reaches no other machine. It does reach the ports of this one, since the server's tests listen on one: a local database, or the `adb` that drives a phone. The commands that drive a phone are refused by name, and a script that speaks to such a port itself is not, so unplug a phone you would not want touched. Your own `~/.claude/settings.json` can widen this, with an allowed host, an excluded command or an extra folder, and `--no-user` leaves it out.
 - The file tools read and write only in the copy, apart from Claude Code's own files, such as your skills.
-- No tool can read this repository, the results or the folders that hold credentials. No MCP server loads, and the session gets a short list of environment variables. So no session can reach a phone, a church's data or a deployed server.
+- No tool can read this repository, the results, the folders that hold credentials, or what your other Claude sessions keep in `/tmp`. No MCP server loads, and the session gets a short list of environment variables. So no session can reach a church's data or a deployed server.
 
-This keeps a mistake in. It is not a security boundary against a hostile prompt ([Claude Code's docs](https://code.claude.com/docs/en/sandboxing) say so), so read a task from someone else before you run it. A grader also runs the tests that the session leaves, outside the sandbox.
+This keeps a mistake in. It is not a security boundary against a hostile prompt ([Claude Code's docs](https://code.claude.com/docs/en/sandboxing) say so), so read a task from someone else before you run it. A grader also runs the tests that the session leaves, outside the sandbox, and what those start ends with the run.
 
 ## The shell
 

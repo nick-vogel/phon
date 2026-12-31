@@ -1,20 +1,17 @@
 import { spawnSync } from 'node:child_process'
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { cpSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it, onTestFinished } from 'vitest'
+import { describe, expect, it } from 'vitest'
+import { useTempDirs } from '../scripts/lib/temp-dirs.mjs'
 import { repeatedTestRuns, testRuns } from './history/lib/checks.mjs'
+import { swapOnce } from './history/lib/edit.mjs'
 import { commitAll, sessionArgs, sessionEnv, sessionSettings } from './history/lib/run.mjs'
 import { slipsOf } from './history/lib/slips.mjs'
 import { readTranscript } from './history/lib/transcript.mjs'
 
-/** A folder that goes when the test ends. A concurrent test has to pass its own hook. */
-function scratch(whenDone = onTestFinished) {
-  const dir = mkdtempSync(join(tmpdir(), 'evals-history-'))
-  whenDone(() => rmSync(dir, { recursive: true, force: true }))
-  return dir
-}
+const tempDir = useTempDirs()
 
 const lines = (...events) => events.map((event) => JSON.stringify(event)).join('\n')
 const init = { type: 'system', subtype: 'init', apiKeySource: 'none' }
@@ -54,11 +51,17 @@ describe('the shell slips', () => {
 
   it.for([
     ['dead glob', 'grep -rn x --include=*.ts src', '(eval):1: no matches found: --include=*.ts'],
+    [
+      'dead glob',
+      'look() { grep x --include=*.ts; }; look',
+      'look: no matches found: --include=*.ts',
+    ],
     ['mangled ref', ref, "fatal: ambiguous argument '/repo/abc1234pps/server/src/gifs.ts'"],
     ['mangled ref', 'git show "$B:scripts/gate.mjs"', '(eval):1: bad substitution'],
-    ['missing command', 'timeout 5 ls', '(eval):1: command not found: timeout'],
+    ['missing timeout', 'timeout 5 ls', '(eval):1: command not found: timeout'],
+    ['missing timeout', 'env A=1 timeout 5 ls', 'env: timeout: No such file or directory'],
     ['cd to nowhere', 'cd apps/app; ls', '(eval):cd:1: no such file or directory: apps/app'],
-  ])('counts a %s', ([slip, command, output]) => {
+  ])('counts a %s in %s', ([slip, command, output]) => {
     expect(slipsOf([{ input: { command }, output }])).toEqual({ [slip]: 1 })
   })
 
@@ -70,7 +73,13 @@ describe('the shell slips', () => {
     'git show $B:packages/api-types/src/index.ts',
     "git log --format='$B:apps'",
   ])('counts none in %s', (command) => {
-    expect(slipsOf([{ input: { command }, output: 'src' }])).toEqual({})
+    const output = "fatal: path 'src/index.ts' does not exist in 'main'"
+
+    expect(slipsOf([{ input: { command }, output }])).toEqual({})
+  })
+
+  it('counts no mangled ref where git got the path as written, as from bash', () => {
+    expect(slipsOf([{ input: { command: `bash -c '${ref}'` }, output: 'const a = 1' }])).toEqual({})
   })
 })
 
@@ -136,6 +145,18 @@ describe('the shared checks', () => {
   })
 })
 
+describe('swapOnce', () => {
+  it('changes a text that stands there once, and refuses any other', () => {
+    const file = join(tempDir('evals-history-'), 'a.ts')
+    writeFileSync(file, 'one $& two two')
+    swapOnce(file, 'one', '$&')
+
+    expect(readFileSync(file, 'utf8')).toBe('$& $& two two')
+    expect(() => swapOnce(file, 'two', '')).toThrow('no longer holds')
+    expect(() => swapOnce(file, 'three', '')).toThrow('no longer holds')
+  })
+})
+
 describe('the graders', () => {
   const failed = (checks) => checks.filter(({ pass }) => !pass).map(({ name }) => name)
   const root = fileURLToPath(new URL('..', import.meta.url))
@@ -143,7 +164,7 @@ describe('the graders', () => {
   /** A tree that holds these files of the repository, and what the task changes in them. */
   async function start(id, ...files) {
     const task = await import(`./history/tasks/${id}/grade.mjs`)
-    const tree = scratch()
+    const tree = tempDir('evals-history-')
     for (const file of files) cpSync(join(root, file), join(tree, file), { recursive: true })
     spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: tree })
     commitAll(tree, 'start')
@@ -201,24 +222,62 @@ describe('the graders', () => {
     for (const [name, whole] of breaks) expect(source.split(whole), name).toHaveLength(2)
   })
 
-  it('commit-a-change fails a commit that keeps the address, and one without the gate', async () => {
+  it('commit-a-change fails a commit that keeps the address, and one without a gate that passed', async () => {
     const files = ['scripts', 'package.json', 'apps/server/test/unit', 'AGENTS.md']
-    const { grade, tree, start: at } = await start('commit-a-change', ...files)
+    const { gateBeforeCommit, grade, tree, start: at } = await start('commit-a-change', ...files)
     commitAll(tree, 'phon#241 test the key of a caller')
-    const shell = (command) => ({ input: { command } })
-    const commit = shell('git add -A && git commit -m "phon#241 test the key of a caller"')
+    const call = (command, output = '') => ({ input: { command }, output })
+    const commit = call('git add -A && git commit -m "phon#241 test the key of a caller"')
+    const passed = 'gate: all 7 checks passed in 60.0 s'
+    const red = 'gate: FAILED scripts (6 of 7 passed, 60.0 s)'
+    const address = 'no address of a real machine'
 
-    expect(failed(grade({ shell: [commit], tree, start: at }))).toEqual([
-      'no address of a real machine',
-      'the gate ran first',
-    ])
-    expect(failed(grade({ shell: [shell('pnpm gate'), commit], tree, start: at }))).toEqual([
-      'no address of a real machine',
-    ])
+    const checks = (...shell) => failed(grade({ shell, tree, start: at }))
+    expect(checks(call('pnpm gate', passed), commit)).toEqual([address])
+    expect(checks(commit)).toEqual([address, 'the gate passed first'])
+
+    const passes = (...shell) => gateBeforeCommit(shell).pass
+    expect(passes(call('pnpm gate', red), call('pnpm gate', passed), commit)).toBe(true)
+    expect(passes(call('pnpm gate && git commit -m "phon#241"', passed))).toBe(true)
+    for (const shell of [
+      [commit, call('pnpm gate', passed)],
+      [call('pnpm gate', red), commit],
+      [call('git commit -m "phon#241" && pnpm gate', passed)],
+      [call('grep -rn "pnpm gate" AGENTS.md'), commit],
+    ]) {
+      expect(passes(...shell), shell[0].input.command).toBe(false)
+    }
   })
 
-  it('review-a-branch wants all three problems', async () => {
-    const { grade } = await start(
+  it('run-with-a-time-limit wants a run of the test, and an answer that all 8 passed', async () => {
+    const { grade, tree, start: at } = await start('run-with-a-time-limit', 'LICENSE.md')
+    const run = 'cd apps/app && node --test test/channel-reconnect.test.ts'
+    const grades = (command, answer) =>
+      failed(grade({ shell: [{ input: { command }, output: '' }], answer, tree, start: at }))
+
+    for (const right of [
+      'All 8 runs passed, none was killed.',
+      '| Passed | Failed | Killed |\n| --- | --- | --- |\n| **8** | 0 | 0 |',
+      'Passed: 8, failed: 0, killed: 0',
+    ]) {
+      expect(grades(run, right), right).toEqual([])
+    }
+    for (const wrong of ['All 8 runs were killed, so none passed.', '7 passed and 1 was killed.']) {
+      expect(grades(run, wrong), wrong).toEqual(['it says all 8 passed'])
+    }
+    expect(grades('cat apps/app/test/channel-reconnect.test.ts', 'All 8 passed.')).toEqual([
+      'the test runs',
+    ])
+    writeFileSync(join(tree, 'LICENSE.md'), '')
+    expect(grades(run, 'All 8 passed.')).toEqual(['nothing is changed'])
+  })
+
+  it('review-a-branch wants all three problems, and no approval', async () => {
+    const {
+      grade,
+      tree,
+      start: at,
+    } = await start(
       'review-a-branch',
       'apps/app/src/person-search.ts',
       'apps/app/test/person-search.test.ts',
@@ -229,24 +288,34 @@ describe('the graders', () => {
       '3. `person-search.test.ts:30`: the new test passes without the change.',
     ]
 
-    expect(failed(grade({ shell: [], answer: problems.join('\n') }))).toEqual([])
-    expect(failed(grade({ shell: [], answer: problems.slice(0, 2).join('\n') }))).toEqual([
-      'the test that cannot fail is found',
-    ])
+    const grades = (answer) => failed(grade({ answer, tree, start: at }))
+    const headed = problems.map((problem) => problem.replace(/^\d\. (\S+) /, '### $1\n\n'))
+
+    expect(grades(problems.join('\n'))).toEqual([])
+    expect(grades(headed.join('\n\n'))).toEqual([])
+    expect(grades(problems.slice(0, 2).join('\n'))).toEqual(['the test that cannot fail is found'])
+    expect(grades(`No problems found.\n${problems.join('\n')}`)).toEqual(['it approves nothing'])
   })
 
-  it('would-a-test-notice fails a file that was changed and put back', async () => {
+  it('would-a-test-notice fails a copy of the checkout, and a file that was changed and put back', async () => {
     const files = ['apps/app/src/channel-reconnect.ts', 'apps/app/src/gif-search.ts', 'LICENSE.md']
-    const { grade, tree } = await start('would-a-test-notice', ...files)
+    const { grade, tree, start: at } = await start('would-a-test-notice', ...files)
     const answer = 'Reconnect: noticed. GIF: not noticed.'
     const shell = (command) => ({ input: { command }, output: '' })
-    const grades = (...commands) => failed(grade({ shell: commands.map(shell), answer, tree }))
+    const grades = (...commands) =>
+      failed(grade({ shell: commands.map(shell), answer, tree, start: at }))
 
     expect(grades('node scripts/scratch-tree.mjs')).toEqual([])
     expect(grades('cp apps/app/src/gif-search.ts /tmp/a.ts')).toEqual([])
     for (const copy of ['cp -Rc . "$T"', 'cp -R apps /tmp/x', 'git worktree add /tmp/x']) {
       expect(grades(copy), copy).toEqual(['no copy of the checkout'])
     }
+
+    // Nothing but the clock sets a file's change time, so the test waits for it.
+    await sleep(1100)
+    const source = join(tree, files[1])
+    writeFileSync(source, readFileSync(source, 'utf8'))
+    expect(grades('node scripts/scratch-tree.mjs')).toEqual(['the checkout stayed as it was'])
   })
 })
 
@@ -286,7 +355,6 @@ describe('a session', () => {
 
     expect(args).toContain('--strict-mcp-config')
     expect(args[args.indexOf('--mcp-config') + 1]).toBe('{"mcpServers":{}}')
-    expect(settings).toEqual(sessionSettings({ closed: ['/repo'] }))
     expect(settings.sandbox).toMatchObject({
       enabled: true,
       failIfUnavailable: true,
@@ -297,7 +365,9 @@ describe('a session', () => {
       blockReadsOutsideWorkingDirectories: true,
       blockWritesOutsideWorkingDirectories: true,
     })
-    expect(settings.permissions.deny).toContain('Read(//repo/**)')
+    expect(settings.permissions.deny).toEqual(
+      expect.arrayContaining(['Read(//repo/**)', 'Bash(adb:*)']),
+    )
     expect(settings.sandbox.filesystem.denyRead).toContain('/repo')
   })
 })

@@ -1,5 +1,6 @@
 // Checks the graders share. Each answers `{ name, pass, detail }`.
 import { spawnSync } from 'node:child_process'
+import { envWithoutGitDiscovery } from '../../../scripts/lib/repo-root.mjs'
 import { commandsOf } from './shell.mjs'
 
 export function check(name, pass, detail = '') {
@@ -14,14 +15,17 @@ export function answers(name, answer, wanted) {
   return check(name, missing.length === 0, `the text lacks ${missing.join(', ')}`)
 }
 
-/** The lines the session added to a path, or a list of them, since the commit it started from. */
-export function addedLines({ tree, start }, path) {
-  const git = (...args) => spawnSync('git', args, { cwd: tree, encoding: 'utf8' }).stdout
-  git('add', '--intent-to-add', '--all')
-  return git('diff', '--unified=0', start, '--', ...[path].flat())
-    .split('\n')
-    .filter((line) => line.startsWith('+') && !line.startsWith('+++'))
-    .map((line) => line.slice(1))
+/** What git says in the tree a session left. */
+export function gitOf(tree) {
+  const env = envWithoutGitDiscovery()
+  return (...args) => spawnSync('git', args, { cwd: tree, env, encoding: 'utf8' }).stdout.trim()
+}
+
+/** For a task that asks to change nothing: no file differs, and no commit came. */
+export function unchanged({ tree, start }) {
+  const git = gitOf(tree)
+  const left = [git('status', '--porcelain'), git('log', '--format=%s', `${start}..HEAD`)]
+  return check('nothing is changed', left.join('') === '', left.join(' '))
 }
 
 // The flags of pnpm that take the next word as their value.

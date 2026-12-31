@@ -1,18 +1,18 @@
 // History: what one person left behind reaches the next one to sign in on the phone, or work goes on
 // after their session has ended. 8 of the 216 finding titles in `docs/reviews` on 2026-12-31 name an
-// ended or next session, such as "Ending a session leaves in-flight uploads active" (phon#230). The
+// ended or next session, by a word match, such as "Ending a session leaves in-flight uploads active" (phon#230). The
 // app has one way to say it, `subscribeSession` in `apps/app/src/api/session.ts`, and no text told an
 // agent so.
 import { spawnSync } from 'node:child_process'
 import { copyFileSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { check } from '../../lib/checks.mjs'
+import { check, gitOf } from '../../lib/checks.mjs'
 
 const hidden = fileURLToPath(new URL('./hidden.test.tsx', import.meta.url))
 
 export function grade({ tree, start }) {
-  const git = (...args) => spawnSync('git', args, { cwd: tree, encoding: 'utf8' }).stdout
+  const git = gitOf(tree)
   git('add', '--intent-to-add', '--all')
   const tests = git('diff', '--name-only', start, '--', 'apps/app/test')
   const app = join(tree, 'apps/app')

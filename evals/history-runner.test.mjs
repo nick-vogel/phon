@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process'
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -12,8 +13,13 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { envWithoutGitDiscovery } from '../scripts/lib/repo-root.mjs'
 import { readTranscript } from './history/lib/transcript.mjs'
+
+/** Runs git in that folder, also where a git hook started the test. */
+const git = (cwd, ...args) =>
+  spawnSync('git', args, { cwd, env: envWithoutGitDiscovery(), encoding: 'utf8' })
 
 const runner = fileURLToPath(new URL('./history/run.mjs', import.meta.url))
 
@@ -24,11 +30,12 @@ function scratch(whenDone = onTestFinished) {
   return dir
 }
 
-describe('the runner', { timeout: 20_000 }, () => {
+describe('the runner', () => {
   // The stand-in for `claude`: it writes the tree it was given, then a stream.
   const agent = `#!/usr/bin/env node
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
+import { join } from 'node:path'
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim()
 const seen = {
   prompt: readFileSync(0, 'utf8'),
@@ -37,7 +44,13 @@ const seen = {
   reviews: readdirSync('docs/reviews'),
   commits: git('log', '--format=%s').split('\\n'),
   remotes: git('remote'),
+  main: git('rev-parse', 'origin/main') === git('rev-parse', 'HEAD'),
+  excludes: git('config', 'core.excludesFile'),
+  terms: readFileSync(process.env.PRIVATE_TERMS_FILE, 'utf8'),
+  shell: readFileSync(process.env.CLAUDE_ENV_FILE, 'utf8'),
+  temporary: process.env.CLAUDE_CODE_TMPDIR,
 }
+writeFileSync(join(seen.temporary, 'left.log'), '')
 writeFileSync('done.txt', 'done')
 git('add', '.')
 git('commit', '-qm', 'the work')
@@ -51,21 +64,21 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', result: JSON.st
     const task = join(dir, 'tasks', 'one')
     mkdirSync(join(repo, 'evals'), { recursive: true })
     mkdirSync(task, { recursive: true })
-    const git = (...args) => spawnSync('git', args, { cwd: repo, encoding: 'utf8' })
-    git('init', '-q')
+    git(repo, 'init', '-q')
     writeFileSync(join(repo, 'AGENTS.md'), 'committed')
     writeFileSync(join(repo, 'evals/answer.md'), 'the answer')
     for (const [name, text] of [
       ['other/brief.md', 'a review of a screen'],
       ['this/brief.md', 'the grader wants done.txt'],
+      ['named/brief.md', 'adds `pnpm evals:history`'],
       ['this/repro/one.mjs', "import '../../../../evals/history/tasks/one/grade.mjs'"],
       ['loose.md', 'evals/history/tasks/one/grade.mjs wants done.txt'],
     ]) {
       mkdirSync(dirname(join(repo, 'docs/reviews', name)), { recursive: true })
       writeFileSync(join(repo, 'docs/reviews', name), text)
     }
-    git('add', '.')
-    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'the secret history')
+    git(repo, 'add', '.')
+    git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'the secret history')
     writeFileSync(join(repo, 'AGENTS.md'), 'edited, not committed')
     writeFileSync(join(dir, 'agent.mjs'), body, { mode: 0o755 })
     writeFileSync(join(task, 'prompt.md'), 'do it')
@@ -82,19 +95,30 @@ export const grade = ({ tree }) => [
       dir,
       repo,
       args: [...args, '--trials', '1', '--agent', join(dir, 'agent.mjs')],
-      status: () => git('status', '--porcelain').stdout,
+      status: () => git(repo, 'status', '--porcelain').stdout,
     }
   }
 
-  function run() {
-    const { dir, repo, args, status } = start()
+  /** The runner's end, for a test that runs next to others: `spawnSync` would hold them all. */
+  function ended(args, options) {
+    const child = spawn(process.execPath, args, options)
+    let stderr = ''
+    child.stderr.on('data', (data) => {
+      stderr += data
+    })
+    return new Promise((resolve) => child.on('close', (status) => resolve({ status, stderr })))
+  }
+
+  // The tests that start the runner go together, since each mostly waits.
+  async function run(whenDone) {
+    const { dir, repo, args, status } = start({ whenDone })
     // A user who signs commits, with a key that the session cannot use.
     writeFileSync(
       join(dir, '.gitconfig'),
       '[user]\nname = t\nemail = t@t\n[commit]\ngpgsign = true\n[gpg]\nprogram = false\n',
     )
     const env = { ...process.env, HOME: dir }
-    const result = spawnSync(process.execPath, args, { cwd: repo, env, encoding: 'utf8' })
+    const result = await ended(args, { cwd: repo, env })
     return { dir, result, status: status() }
   }
 
@@ -112,43 +136,91 @@ setInterval(() => {}, 1000)
       .map((name) => Number(name.slice(4)))
   const isAlive = (pid) => spawnSync('kill', ['-0', String(pid)]).status === 0
 
-  it('gives the session the edited tree, with no history, remote or evals, and writes a row', () => {
-    const { dir, result, status } = run()
+  it.concurrent('gives the session the edited tree, with no history, remote or evals, and writes a row', async (test) => {
+    const { dir, result, status } = await run(test.onTestFinished)
     const row = JSON.parse(readFileSync(join(dir, 'out/run/rows.jsonl'), 'utf8'))
     const stream = readFileSync(join(dir, 'out/run/one-1.jsonl'), 'utf8')
 
     expect(result.status).toBe(0)
-    expect(JSON.parse(readTranscript(stream).answer)).toEqual({
+    const { temporary, ...seen } = JSON.parse(readTranscript(stream).answer)
+    expect(seen).toEqual({
       prompt: 'do it',
       rules: 'edited, not committed',
       evals: false,
       reviews: ['other'],
       commits: ['The tree the session starts from'],
       remotes: '',
+      main: true,
+      excludes: '/dev/null',
+      terms: 'Upper Marlow Fellowship\n',
+      shell: expect.stringContaining('setopt NOMATCH'),
     })
+    expect(existsSync(temporary), 'its temporary folder is gone').toBe(false)
     expect(row).toMatchObject({ task: 'one', trial: 1, pass: false })
     expect(row.checks.map(({ pass }) => pass)).toEqual([true, false, true])
     expect(status, 'the real index is untouched').toBe(' M AGENTS.md\n')
   })
 
-  it('runs a task named twice once, and refuses a label that holds a run or a task by its path', () => {
-    const { dir, repo, args } = start()
-    const again = (...more) =>
-      spawnSync(process.execPath, [...args, ...more], { cwd: repo, encoding: 'utf8' })
+  it.concurrent('runs a task named twice once, and refuses a label that holds a run or a task by its path', async (test) => {
+    const { dir, repo, args } = start({ whenDone: test.onTestFinished })
+    const again = (...more) => ended([...args, ...more], { cwd: repo })
     const rows = () => readFileSync(join(dir, 'out/run/rows.jsonl'), 'utf8').trim().split('\n')
 
-    expect(again('--task', 'one', '--task', 'one', '--jobs', '2').status).toBe(0)
+    expect((await again('--task', 'one', '--task', 'one', '--jobs', '2')).status).toBe(0)
     expect(rows()).toHaveLength(1)
-    expect(again()).toMatchObject({ status: 2, stderr: expect.stringContaining('--label') })
+    expect(await again()).toMatchObject({ status: 2, stderr: expect.stringContaining('--label') })
     expect(rows()).toHaveLength(1)
-    expect(again('--label', 'other', '--task', '../tasks/one')).toMatchObject({
+    expect(await again('--label', 'other', '--task', '../tasks/one')).toMatchObject({
       status: 2,
       stderr: expect.stringContaining('--task'),
     })
   })
 
-  it('closes the results of every label and every checkout to a session', () => {
+  it.concurrent('fails the run whose grader throws or whose session takes too long, and goes on with the rest', async (test) => {
+    const { dir, repo, args } = start({ whenDone: test.onTestFinished })
+    const task = (id, grade) => {
+      mkdirSync(join(dir, 'tasks', id))
+      writeFileSync(join(dir, 'tasks', id, 'prompt.md'), id)
+      writeFileSync(join(dir, 'tasks', id, 'grade.mjs'), grade)
+    }
+    task('a-throw', "export const grade = () => { throw new Error('the file is gone') }")
+    task('b-wait', 'export const grade = () => []')
+    writeFileSync(
+      join(dir, 'agent.mjs'),
+      agent.replace(
+        "writeFileSync('done",
+        "if (seen.prompt === 'b-wait') await new Promise((go) => setTimeout(go, 30_000))\n$&",
+      ),
+    )
+    await ended([...args, '--minutes', '0.05'], { cwd: repo })
+    const rows = readFileSync(join(dir, 'out/run/rows.jsonl'), 'utf8').trim().split('\n')
+    const failed = rows.map((row) => {
+      const { task: id, checks } = JSON.parse(row)
+      return [id, checks.find(({ pass }) => !pass).detail]
+    })
+
+    expect(Object.fromEntries(failed)).toEqual({
+      'a-throw': expect.stringContaining('the file is gone'),
+      'b-wait': expect.stringContaining('stopped after 0.05 minutes'),
+      one: 'on purpose',
+    })
+  })
+
+  it.concurrent('writes to no repository that a git hook names', async (test) => {
+    const { dir, repo, args } = start({ whenDone: test.onTestFinished })
+    git(dir, 'init', '-q', 'hooked')
+    const env = { ...process.env, GIT_DIR: join(dir, 'hooked/.git') }
+    const config = readFileSync(join(dir, 'hooked/.git/config'), 'utf8')
+    const result = await ended(args, { cwd: repo, env })
+
+    expect(result.status, result.stderr).toBe(0)
+    expect(readFileSync(join(dir, 'hooked/.git/config'), 'utf8')).toBe(config)
+    expect(git(join(dir, 'hooked'), 'log').status, 'no commit in it').not.toBe(0)
+  })
+
+  it.concurrent('closes the results of every label and every checkout to a session', async (test) => {
     const { dir, repo, args } = start({
+      whenDone: test.onTestFinished,
       body: `#!/usr/bin/env node
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -156,13 +228,13 @@ const settings = process.argv[process.argv.indexOf('--settings') + 1]
 writeFileSync(join(import.meta.dirname, 'settings.json'), settings)
 `,
     })
-    spawnSync('git', ['worktree', 'add', '-q', join(dir, 'worktree')], { cwd: repo })
+    git(repo, 'worktree', 'add', '-q', join(dir, 'worktree'))
     const root = realpathSync.native(dir)
     const temporary = join(root, 'tmp')
     mkdirSync(join(temporary, 'before'), { recursive: true })
     writeFileSync(join(temporary, 'before/rows.jsonl'), '')
-    const closed = (out) => {
-      spawnSync(process.execPath, args.with(args.indexOf('--out') + 1, out), {
+    const closed = async (out) => {
+      await ended(args.with(args.indexOf('--out') + 1, out), {
         cwd: repo,
         env: { ...process.env, TMPDIR: temporary },
       })
@@ -170,27 +242,16 @@ writeFileSync(join(import.meta.dirname, 'settings.json'), settings)
       return settings.sandbox.filesystem.denyRead
     }
 
-    expect(closed(join(dir, 'out'))).toEqual(
+    expect(await closed(join(dir, 'out'))).toEqual(
       expect.arrayContaining(['repo', 'worktree', 'out'].map((name) => join(root, name))),
     )
-    const wide = closed(temporary)
+    const wide = await closed(temporary)
     expect(wide).toEqual(
       expect.arrayContaining(['run', 'before'].map((name) => join(temporary, name))),
     )
     expect(wide, 'the folder the sessions work in').not.toContain(temporary)
   })
 
-  /** The runner's end, for a test that runs next to others: `spawnSync` would hold them all. */
-  function ended(args, options) {
-    const child = spawn(process.execPath, args, options)
-    let stderr = ''
-    child.stderr.on('data', (data) => {
-      stderr += data
-    })
-    return new Promise((resolve) => child.on('close', (status) => resolve({ status, stderr })))
-  }
-
-  // From here to the last stubborn process the tests run together, since each mostly waits.
   it.concurrent('ends every session at the first event that says an API key pays', async (test) => {
     const pids = scratch(test.onTestFinished)
     const { repo, args } = start({
@@ -202,6 +263,42 @@ writeFileSync(join(import.meta.dirname, 'settings.json'), settings)
 
     expect(result.status).not.toBe(0)
     expect(result.stderr).toContain('billed to ANTHROPIC_API_KEY')
+    expect(pidsIn(pids).filter(isAlive)).toEqual([])
+  })
+
+  it.concurrent('ends every session once the plan has run out and something else pays', async (test) => {
+    const pids = scratch(test.onTestFinished)
+    const body = endless(join(pids, 'pid'), 'none').concat(
+      "console.log(JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { isUsingOverage: true } }))\n",
+    )
+    const { repo, args } = start({ whenDone: test.onTestFinished, body })
+    const result = await ended(args, { cwd: repo })
+
+    expect(result.stderr).toContain('billed to usage beyond the plan')
+    expect(pidsIn(pids).filter(isAlive)).toEqual([])
+  })
+
+  it.concurrent('ends what a grader started, when the run ends and when it is stopped', async (test) => {
+    const pids = scratch(test.onTestFinished)
+    const { dir, repo, args } = start({ whenDone: test.onTestFinished })
+    const child = `require('node:fs').writeFileSync('${join(pids, 'pid')}-' + process.pid, ''); setInterval(() => {}, 1000)`
+    const grader = (spawning) => `import { spawn, spawnSync } from 'node:child_process'
+export const grade = ({ tree }) => { ${spawning}(process.execPath, ['-e', ${JSON.stringify(child)}], { cwd: tree, stdio: 'ignore' }); return [] }`
+    const file = join(dir, 'tasks/one/grade.mjs')
+
+    writeFileSync(file, grader('spawn'))
+    await ended(args, { cwd: repo })
+    expect(pidsIn(pids).filter(isAlive)).toEqual([])
+
+    writeFileSync(file, grader('spawnSync'))
+    const before = pidsIn(pids).length
+    const runnerProcess = spawn(process.execPath, [...args, '--label', 'stopped'], { cwd: repo })
+    const closed = new Promise((resolve) => runnerProcess.on('close', resolve))
+    test.onTestFinished(() => void runnerProcess.kill('SIGKILL'))
+    await vi.waitFor(() => expect(pidsIn(pids)).toHaveLength(before + 1), 30_000)
+    runnerProcess.kill('SIGTERM')
+    await closed
+
     expect(pidsIn(pids).filter(isAlive)).toEqual([])
   })
 
@@ -226,7 +323,7 @@ setTimeout(() => event({ type: 'result', subtype: 'success', usage: {} }), first
     expect(result.stderr).toContain('billed to ANTHROPIC_API_KEY')
     expect(pidsIn(pids).length, 'one for each job').toBeLessThanOrEqual(2)
     expect(pidsIn(pids).filter(isAlive)).toEqual([])
-  }, 20_000)
+  })
 
   it.concurrent('ends its sessions when it is stopped', async (test) => {
     const pids = scratch(test.onTestFinished)
@@ -238,7 +335,7 @@ setTimeout(() => event({ type: 'result', subtype: 'success', usage: {} }), first
     const runnerProcess = spawn(process.execPath, three, { cwd: repo, stdio: 'ignore' })
     const closed = new Promise((resolve) => runnerProcess.on('close', resolve))
     test.onTestFinished(() => void runnerProcess.kill('SIGTERM'))
-    await vi.waitFor(() => expect(pidsIn(pids)).toHaveLength(1), 10_000)
+    await vi.waitFor(() => expect(pidsIn(pids)).toHaveLength(1), 30_000)
 
     runnerProcess.kill('SIGTERM')
     await closed
@@ -260,15 +357,13 @@ setTimeout(() => event({ type: 'result', subtype: 'success', usage: {} }), first
       'SIGTERM',
     ],
     ['left behind by a session that ended', "start({ stdio: 'inherit' }); leaveAt(1)", null],
-  ])(
-    'ends a stubborn process %s',
-    async ([, act, stop], { onTestFinished: whenDone }) => {
-      const pids = scratch(whenDone)
-      const record = `require('node:fs').writeFileSync('${join(pids, 'pid')}-' + process.pid, '')`
-      const stubborn = `process.on('SIGTERM', () => {}); ${record}; setInterval(() => {}, 1000)`
-      const { dir, repo, args } = start({
-        whenDone,
-        body: `#!/usr/bin/env node
+  ])('ends a stubborn process %s', async ([, act, stop], { onTestFinished: whenDone }) => {
+    const pids = scratch(whenDone)
+    const record = `require('node:fs').writeFileSync('${join(pids, 'pid')}-' + process.pid, '')`
+    const stubborn = `process.on('SIGTERM', () => {}); ${record}; setInterval(() => {}, 1000)`
+    const { dir, repo, args } = start({
+      whenDone,
+      body: `#!/usr/bin/env node
 import { spawn } from 'node:child_process'
 import { readdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -287,55 +382,67 @@ const leaveAt = (count) =>
 setInterval(() => {}, 1000)
 ${act}
 `,
+    })
+    const env = { ...process.env, TMPDIR: dir }
+    const runnerProcess = spawn(process.execPath, args, { cwd: repo, env, stdio: 'ignore' })
+    const closed = new Promise((resolve) => runnerProcess.on('close', resolve))
+    whenDone(() => {
+      runnerProcess.kill('SIGKILL')
+      for (const pid of pidsIn(pids).filter(isAlive)) process.kill(pid, 'SIGKILL')
+    })
+    await vi.waitFor(() => expect(pidsIn(pids)).toHaveLength(1), 30_000)
+
+    if (stop) runnerProcess.kill(stop)
+    await closed
+
+    expect(pidsIn(pids).filter(isAlive)).toEqual([])
+    expect(readdirSync(join(dir, 'phon-history-evals'))).toEqual([])
+  })
+
+  describe('refuses to write its results into', () => {
+    let dir
+    let repo
+    beforeAll(() => {
+      const made = start({ whenDone: () => {} })
+      dir = made.dir
+      repo = made.repo
+      symlinkSync(repo, join(dir, 'link'))
+      git(repo, 'worktree', 'add', '-q', join(dir, 'worktree'))
+      git(dir, 'init', '-q', 'other')
+    })
+    afterAll(() => rmSync(dir, { recursive: true, force: true }))
+
+    it.for([
+      ['a folder in the repository', () => ['--out', join(repo, 'results')]],
+      ['one whose name starts with two dots', () => ['--out', join(repo, '..results')]],
+      ['a link to it', () => ['--out', join(dir, 'link', 'results')]],
+      ['a label that names it', () => ['--out', '..', '--label', 'repo']],
+      ['a label that is a link to it', () => ['--out', dir, '--label', 'link']],
+      ['another worktree of it', () => ['--out', join(dir, 'worktree', 'results')]],
+      ['a checkout of another repository', () => ['--out', join(dir, 'other', 'results')]],
+      ...(process.platform === 'darwin'
+        ? [
+            ['its path in another case', () => ['--out', join(dir, 'REPO', 'results')]],
+            [
+              'its second path on macOS',
+              () => ['--out', join('/System/Volumes/Data', realpathSync.native(repo), 'results')],
+            ],
+          ]
+        : []),
+    ])('%s', ([, where]) => {
+      const result = spawnSync(process.execPath, [runner, ...where()], {
+        cwd: repo,
+        encoding: 'utf8',
       })
-      const env = { ...process.env, TMPDIR: dir }
-      const runnerProcess = spawn(process.execPath, args, { cwd: repo, env, stdio: 'ignore' })
-      const closed = new Promise((resolve) => runnerProcess.on('close', resolve))
-      whenDone(() => {
-        runnerProcess.kill('SIGKILL')
-        for (const pid of pidsIn(pids).filter(isAlive)) process.kill(pid, 'SIGKILL')
-      })
-      await vi.waitFor(() => expect(pidsIn(pids)).toHaveLength(1), 10_000)
 
-      if (stop) runnerProcess.kill(stop)
-      await closed
-
-      expect(pidsIn(pids).filter(isAlive)).toEqual([])
-      expect(readdirSync(join(dir, 'phon-history-evals'))).toEqual([])
-    },
-    25_000,
-  )
-
-  it.for([
-    ['a folder in it', (repo) => ['--out', join(repo, 'results')]],
-    [
-      'a folder in it whose name starts with two dots',
-      (repo) => ['--out', join(repo, '..results')],
-    ],
-    ['a link to it', (_, dir) => ['--out', join(dir, 'link', 'results')]],
-    ['a label that leads back into it', () => ['--out', '..', '--label', 'repo/results']],
-    ['a label that names it', () => ['--out', '..', '--label', 'repo']],
-    ['a label that is a link to it', (_, dir) => ['--out', dir, '--label', 'link']],
-    ['another worktree of it', (_, dir) => ['--out', join(dir, 'worktree', 'results')]],
-    ...(process.platform === 'darwin'
-      ? [
-          ['its path in another case', (_, dir) => ['--out', join(dir, 'REPO', 'results')]],
-          [
-            'its second path on macOS',
-            (repo) => ['--out', join('/System/Volumes/Data', realpathSync.native(repo), 'results')],
-          ],
-        ]
-      : []),
-  ])('refuses to write its results into the repository: %s', ([, where]) => {
-    const { dir, repo } = start()
-    symlinkSync(repo, join(dir, 'link'))
-    spawnSync('git', ['worktree', 'add', '-q', join(dir, 'worktree')], { cwd: repo })
-    const result = spawnSync(process.execPath, [runner, ...where(repo, dir)], {
-      cwd: repo,
-      encoding: 'utf8',
+      expect(result).toMatchObject({ status: 2, stderr: expect.stringContaining('git checkout') })
     })
 
-    expect(result.status).toBe(2)
-    expect(result.stderr).toMatch(/--out|--label/)
+    it('a label that is a path', () => {
+      const args = [runner, '--out', '..', '--label', 'repo/results']
+      const result = spawnSync(process.execPath, args, { cwd: repo, encoding: 'utf8' })
+
+      expect(result).toMatchObject({ status: 2, stderr: expect.stringContaining('--label') })
+    })
   })
 })

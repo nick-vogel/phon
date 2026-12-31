@@ -8,8 +8,9 @@ export default defineConfig({
   test: {
     include: ['scripts/**/*.test.mjs', 'evals/**/*.test.mjs'],
     isolate: false,
-    // Many of these tests start git and Node over and over. The longest takes 1 s on a quiet
-    // machine, and took 30 s at a load of 145 on 14 cores (2026-12-29).
+    // Many of these tests start git and Node over and over. The longest of `scripts/` takes 1 s on a
+    // quiet machine, and took 30 s at a load of 145 on 14 cores (2026-12-29). Those of the evals'
+    // runner wait for processes to end, 5 s at a load of about 10 (2026-12-31).
     testTimeout: 60_000,
     maxWorkers: process.env.CI ? 4 : 2,
   },
