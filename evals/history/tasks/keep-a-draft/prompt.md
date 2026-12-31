@@ -1,0 +1,1 @@
+When someone types a message in a channel, goes back to the channel list and opens the channel again, what they typed is gone. Keep it: each channel's composer should still hold the unsent text when they come back, until they send it or clear it. It only has to last while the app is running. Write tests for it. Leave the change uncommitted.

@@ -1,0 +1,1 @@
+Messages sent from a church basement keep showing as not sent and then turning up. Give a sent message 25 seconds to be answered before the app shows it as not sent, up from 15. Leave the change uncommitted.
