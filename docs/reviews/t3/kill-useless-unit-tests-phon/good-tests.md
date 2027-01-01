@@ -1,12 +1,12 @@
 # Good tests
 
-Each test here went red when something broke, in local agent sessions from 2026-12-02 to 2027-01-01. Small models read 480 failed test runs from 154 sessions, each with the steps around it, and said why it failed. So the labels are an estimate, and a test that is not listed is not a bad one: a cut-off output or a run outside those sessions does not show here.
+Each test here went red when something broke, in local agent sessions from 2026-12-02 to 2027-01-01. Small models read 480 failed test runs from 154 agent transcripts, each with the steps around it, and said why it failed. Each test that failed in a run has that run's label. So the labels are an estimate, and a test that is not listed is not a bad one: a cut-off output or a run outside those sessions does not show here.
 
 - **mistake**: it caught a change that nobody meant to break anything.
 - **bug**: it was red against a real bug or a missing behaviour before the fix, so it holds that fix.
 - **break**: it went red when a review broke the product code on purpose.
 
-One test caught real mistakes, three times locally and once in CI on 2027-01-01: `scripts/lib/repo-root.test.mjs`, "calls it before the first spawn, not after". The name match took the first 110 characters, so two tests with one beginning can share a label.
+One test caught real mistakes, three times locally, and CI saw one of the three too, on 2027-01-01: `scripts/lib/repo-root.test.mjs`, "calls it before the first spawn, not after". The name match took a name's end or its first 100 characters, so two tests with one beginning can share a label. Rows that this branch cut are left out.
 
 ## `apps/app/test/app-icon.test.ts`
 
@@ -451,7 +451,6 @@ One test caught real mistakes, three times locally and once in CI on 2027-01-01:
 - a device registered by two churches at once, with a failure or cancellation at any call B and C register, B fail-before at its call 2: B knows, B register, C knows, C register, C claim (break)
 - a device registered by two churches at once, with a failure or cancellation at any call B and C register, B fail-before at its call 3: B knows, B register, B claim, C knows, C register, C claim (break)
 - a device registered by two churches at once, with a failure or cancellation at any call B and C register, B fail-before at its call 3: B knows, B register, C knows, C register, C claim, B claim (break)
-- a device registered by two churches at once, with a failure or cancellation at any call B and C register, B fail-after at its call 1: B knows, C knows, C register, C claim (break)
 - a device registered by two churches at once, with a failure or cancellation at any call B and C register, B fail-after at its call 2: B knows, B register, C knows, C register, C claim (break)
 - a device registered by two churches at once, with a failure or cancellation at any call B and C register, B fail-after at its call 3: B knows, B register, B claim, C knows, C register, C claim (break)
 - a device registered by two churches at once, with a failure or cancellation at any call B and C register, B fail-after at its call 3: B knows, B register, C knows, C register, C claim, B claim (break)
@@ -462,8 +461,6 @@ One test caught real mistakes, three times locally and once in CI on 2027-01-01:
 - a device registered by two churches at once, with a failure or cancellation at any call B and C refused, no fault: B knows, B register, C knows, C register (break)
 - a device registered by two churches at once, with a failure or cancellation at any call B and C refused, B fail-before at its call 1: B knows, C knows, C register (break)
 - a device registered by two churches at once, with a failure or cancellation at any call B and C refused, B fail-before at its call 2: B knows, B register, C knows, C register (break)
-- a device registered by two churches at once, with a failure or cancellation at any call B and C refused, B fail-after at its call 1: B knows, C knows, C register (break)
-- a device registered by two churches at once, with a failure or cancellation at any call B and C refused, B fail-after at its call 2: B knows, B register, C knows, C register (break)
 - a device registered by two churches at once, with a failure or cancellation at any call B and C refused, B cancel-after at its call 1: B knows, C knows, C register (break)
 - a device registered by two churches at once, with a failure or cancellation at any call B and C refused, B cancel-after at its call 2: B knows, B register, C knows, C register (break)
 
