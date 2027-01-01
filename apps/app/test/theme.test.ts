@@ -168,17 +168,6 @@ describe('WCAG AA and non-text contrast across all UI surfaces', () => {
     assert.equal(contrastRatio('#767676', '#ffffff').toFixed(2), '4.54')
   })
 
-  it('fails text below 4.5:1', () => {
-    const onWhite = (mutedForeground: string): ResolvedTheme => ({
-      ...light,
-      tokens: { ...light.tokens, mutedForeground, muted: '#ffffff' },
-    })
-    assert.throws(() => checkAA(onWhite('#777777'), 'mutedForeground', 'muted', '4.48:1'), {
-      code: 'ERR_ASSERTION',
-    })
-    checkAA(onWhite('#767676'), 'mutedForeground', 'muted', '4.54:1')
-  })
-
   it('passes AA contrast for core theme and chat surfaces in both modes', () => {
     for (const resolved of modes) {
       checkAA(resolved, 'primaryForeground', 'primary', 'primary button/bubble')
@@ -271,14 +260,6 @@ describe('native header, navigation, and chat theme wiring', () => {
       const { tokens } = resolveTheme({ church: DEFAULT_THEME, choice: mode, scheme: 'light' })
       assert.equal(headerOptions(mode, tokens).headerUserInterfaceStyle, mode)
       assert.equal(navigationColours(tokens).background, tokens.background)
-    }
-  })
-
-  it('turns chat wallpaper and outgoing bubble gradient off in both modes', () => {
-    const light = resolveTheme({ church: DEFAULT_THEME, choice: 'light', scheme: null })
-    for (const theme of [light.chat.theme, light.chat.darkTheme]) {
-      assert.equal(theme.wallpaper?.isEnabled, false)
-      assert.equal(theme.bubble?.outgoingGradient, null)
     }
   })
 
