@@ -68,14 +68,34 @@ function missingFromGate(workflow) {
   )
 }
 
-/** What of the packages' tests `ci.yml` leaves out: a part, or a shard of a sharded one. */
+/**
+ * What of the tests `ci.yml` leaves out: a command, or a shard of a sharded one. It also names a matrix
+ * in any other form than one list of shards, a step that can be skipped or can fail unseen, and a job
+ * whose result the required check does not read.
+ */
 function missingFromCi(workflow) {
   const commands = commandsIn(workflow).map((command) => command.replace(SHARD, ''))
-  const shards = [...workflow.matchAll(/^ +shard: \[(.*)\]$/gm)].flatMap(([, list]) => {
-    const named = list.split(', ')
-    return named.map((_, i) => `${i + 1}/${named.length}`).filter((one) => !named.includes(one))
-  })
-  return [...PARTS.filter((part) => !commands.includes(part)), ...shards]
+  const shards = workflow
+    .split(/^ +matrix:/m)
+    .slice(1)
+    .flatMap((matrix) => {
+      const named = matrix.match(/^\n {8}shard: \[([\d/, ]+)\]\n {4}\w/)?.[1].split(', ')
+      if (named === undefined) return ['a matrix of shards alone']
+      return named.map((_, i) => `${i + 1}/${named.length}`).filter((one) => !named.includes(one))
+    })
+  const unseen = workflow.match(/^ {6,}(- )?(if|continue-on-error):.*$/gm) ?? []
+  const jobs = [...workflow.slice(workflow.search(/^jobs:/m)).matchAll(/^ {2}([\w-]+):/gm)]
+  const unread = jobs
+    .map(([, job]) => job)
+    .filter(
+      (job) => !NO_CHECKS.includes(job) && !workflow.includes(`"\${{ needs.${job}.result }}"`),
+    )
+  return [
+    ...[...PARTS, CHECKS.scripts.join(' ')].filter((command) => !commands.includes(command)),
+    ...shards,
+    ...unseen.map((line) => line.trim()),
+    ...unread,
+  ]
 }
 
 describe('the checks of the gate', () => {
@@ -92,6 +112,17 @@ describe('the checks of the gate', () => {
     ['a sharded part', /^.*test:worker.*$/m, '', 'pnpm --filter @phon/server test:worker'],
     ['a shard', '[1/2, 2/2]', '[1/2, 1/2]', '2/2'],
     ['the last shard', '[1/2, 2/2]', '[1/3, 2/3]', '1/2'],
+    ['a shard, before a comment', '[1/2, 2/2]', '[1/2] # one', 'a matrix of shards alone'],
+    ['a shard, in a block list', '[1/2, 2/2]', '\n          - 1/2', 'a matrix of shards alone'],
+    [
+      'an excluded shard',
+      '[1/2, 2/2]',
+      '[1/2, 2/2]\n        exclude:\n          - shard: 2/2',
+      'a matrix of shards alone',
+    ],
+    ['the script tests', '      - run: pnpm test:scripts\n', '', 'pnpm test:scripts'],
+    ['a skipped step', /(?=^ +- run: pnpm typecheck$)/m, '      - if: false\n  ', '- if: false'],
+    ['a job that nothing waits for', / "\S+ needs\.test-app\.result \}\}"/, '', 'test-app'],
   ])('miss %s of the tests that CI leaves out', (_, from, to, missing) => {
     expect(ci).toMatch(from)
     expect(missingFromCi(ci.replace(from, to))).toContain(missing)

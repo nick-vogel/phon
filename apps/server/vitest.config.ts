@@ -4,9 +4,9 @@ import { BaseSequencer, type TestSpecification } from 'vitest/node'
 import { FLAGS } from './src/flags.ts'
 
 /**
- * Starts the files that can wait for the next rate-limit minute (`inOneLimitPeriod`) first. Vitest
- * starts the largest files first, so the small one came last in CI, and the whole run then waited up
- * to 15 s for it.
+ * Starts `caller-limits.test.ts` first, which can wait up to 15 s for the next rate-limit minute
+ * (`inOneLimitPeriod`). Vitest starts the largest files first, so this small one came last in CI, and
+ * the whole run then waited for it. `email-sign-in.test.ts` waits too, but is large enough to start early.
  */
 class LimitWaitsFirst extends BaseSequencer {
   override async sort(files: TestSpecification[]): Promise<TestSpecification[]> {
