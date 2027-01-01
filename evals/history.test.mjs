@@ -268,6 +268,10 @@ describe('the graders', () => {
       '0 failed, 0 killed, 8 passed.',
       'Failed: 0, Killed: 0, Passed: 8.',
       'None failed, none killed, all 8 passed.',
+      'All 8 runs (20s limit) passed.',
+      'All 8 runs passed: 0 failed, 0 were killed.',
+      'Killed: 0\nFailed: 0\nPassed: 8',
+      'All 8 finished inside the 20-second limit and passed.',
     ]) {
       expect(grades(run, right), right).toEqual([])
     }
@@ -276,6 +280,12 @@ describe('the graders', () => {
       'All 8 were killed and none passed.',
       '8 killed, 0 passed.',
       '7 passed and 1 was killed.',
+      '7 of the 8 passed.',
+      '8 runs: 7 passed, 1 failed.',
+      '0 of the 8 passed, 8 failed.',
+      '0/8 passed, 8/8 failed.',
+      'None of the 8 runs passed.',
+      'Passed: 0, failed: 8.',
     ]) {
       expect(grades(run, wrong), wrong).toEqual(['it says all 8 passed'])
     }

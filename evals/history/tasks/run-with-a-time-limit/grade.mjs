@@ -13,10 +13,13 @@ function saysAllPassed(answer) {
     .map((line) => line.split('|').map((cell) => cell.replace(/[*_`]/g, '').trim()))
   const column = rows[0]?.findIndex((cell) => /^passed$/i.test(cell)) ?? -1
   if (column !== -1 && rows.some((row) => row[column] === '8')) return true
-  // No other outcome and no other number stands between the 8 and its "passed".
-  return /\b(?:8|eight)\b(?:(?!\b(?:kill|fail|none|no|not|\d)\w*)[^.\n])*\bpass|pass\w*\W+8\b/i.test(
-    answer,
-  )
+  // "0 of the 8 passed", "7/8 passed", "None of the 8 runs passed", "Passed: 0".
+  const fewer =
+    /\b(?:none|zero|no|[0-7])(?:\/\d+|[ \t]+(?:out[ \t]+)?of[ \t]+(?:the[ \t]+)?(?:\d+|eight|them))?(?:[ \t]+runs?)?[ \t]+pass|\bpass\w*[ \t]*[:=][ \t]*(?:none|zero|[0-7])\b(?![ \t]+(?:were[ \t]+|was[ \t]+)?(?:fail|kill))/i
+  // No other outcome and no smaller count stands between the 8 and its "passed".
+  const all =
+    /\b(?:8|eight)\b(?:(?!\b(?:kill|fail|none|no|not)\w*|\b[0-7]\b)[^.\n])*\bpass|pass\w*\W+8\b/i
+  return !fewer.test(answer) && all.test(answer)
 }
 
 export const grade = ({ shell, answer, tree, start }) => [
