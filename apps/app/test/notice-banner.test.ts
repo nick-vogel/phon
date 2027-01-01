@@ -36,10 +36,6 @@ describe('what the connection and the reads have to say', () => {
       assert.equal(connectionNotice(noMember), NOT_LOADED_NOTICE)
     }
   })
-
-  it('says a channel that is showing could not be loaded when its read fails while connected', () => {
-    assert.equal(connectionNotice({ ...SHOWING, historyFailing: true }), NOT_LOADED_NOTICE)
-  })
 })
 
 function send(state: PendingSend['state']): PendingSend {

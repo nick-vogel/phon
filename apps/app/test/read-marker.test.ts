@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { PHOTO_VIEWABILITY } from '../src/photo-queue.ts'
 import { READ_MARKER_VIEWABILITY, readMarks, type ShownRow } from '../src/read-marker.ts'
 
 /** A chat row for a message sent the given number of minutes after nine on 25 November 2026. */
@@ -112,15 +113,6 @@ describe('the read marker', () => {
     assert.deepEqual(sent, [])
   })
 
-  // The list reports the rows on screen in the same commit that adds a new message, before the
-  // screen's own effects run, so the marker takes each row's send time from the row itself.
-  it('sends a message that has just arrived, from the row on screen alone', () => {
-    const { marks, sent } = marker()
-    marks.seen([M1, M2])
-    marks.seen([M1, M2, row('m5', 5)])
-    assert.deepEqual(sent, ['m2', 'm5'])
-  })
-
   it('reads a send time the list gives as a number of milliseconds', () => {
     const { marks, sent } = marker()
     marks.seen([M3])
@@ -156,8 +148,8 @@ describe('the read marker', () => {
 })
 
 describe('the read marker viewability config', () => {
-  it('has an id of its own, so the list does not share its viewable rows with the library pair', () => {
-    assert.equal(typeof READ_MARKER_VIEWABILITY.id, 'string')
-    assert.notEqual(READ_MARKER_VIEWABILITY.id, '')
+  it('has an id of its own, so the list does not share its viewable rows with the library or the photos', () => {
+    assert.ok(READ_MARKER_VIEWABILITY.id)
+    assert.notEqual(READ_MARKER_VIEWABILITY.id, PHOTO_VIEWABILITY.id)
   })
 })

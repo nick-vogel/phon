@@ -73,8 +73,15 @@ const oneEnds = (how: 'arrive' | 'fail') =>
     mockRunning.delete(id)
   })
 
+/** Every download that runs ends at once, and so do the ones asked for in their place. */
 const allArrive = async () => {
-  while (mockRunning.size > 0) await oneEnds('arrive')
+  while (mockRunning.size > 0) {
+    await act(async () => {
+      const running = [...mockRunning.values()]
+      mockRunning.clear()
+      for (const { arrive } of running) arrive()
+    })
+  }
 }
 
 async function openChannel(query = '', messages = MESSAGES) {
