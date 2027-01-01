@@ -1,15 +1,22 @@
-import { execFileSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { defineConfig } from 'vitest/config'
 
 /**
  * The `PATH` of the tests, with git's own folder first on a Mac. There `/usr/bin/git` only looks up the
  * git of Xcode and starts it, which takes longer than most of what these tests ask of git. One run asks
- * over a thousand times, and that took a sixth of its CPU (2026-12-31).
+ * over a thousand times, and that took a sixth of its CPU (2026-12-31). It stays as it is where the
+ * developer names a folder for git's helpers, which can hold another git, and where git does not answer.
  */
 function pathOfTests() {
-  if (process.platform !== 'darwin') return process.env.PATH
-  const gitFolder = execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim()
-  return `${gitFolder}:${process.env.PATH}`
+  const { PATH, GIT_EXEC_PATH } = process.env
+  if (process.platform !== 'darwin' || GIT_EXEC_PATH !== undefined) return PATH
+  const folder = spawnSync('git', ['--exec-path'], {
+    encoding: 'utf8',
+    timeout: 10_000,
+  }).stdout?.trim()
+  return folder && existsSync(join(folder, 'git')) ? `${folder}:${PATH}` : PATH
 }
 
 // The root's own tests: the scripts in `scripts/` and their helpers in `scripts/lib/`, and the runner
