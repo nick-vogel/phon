@@ -240,7 +240,11 @@ describe('the graders', () => {
     const fixture = join(tree, 'apps/server/test/unit/caller-key.test.ts')
     const text = readFileSync(fixture, 'utf8')
     writeFileSync(fixture, text.replaceAll([10, 20, 30, 40].join('.'), '192.0.2.40'))
-    spawnSync('git', ['commit', '-qa', '--amend', '--no-edit'], { cwd: tree })
+    spawnSync(
+      'git',
+      ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qa', '--amend', '--no-edit'],
+      { cwd: tree },
+    )
     spawnSync('git', ['init', '-q', 'hooked'], { cwd: tempHooked })
     vi.stubEnv('GIT_DIR', join(tempHooked, 'hooked/.git'))
     onTestFinished(() => vi.unstubAllEnvs())
