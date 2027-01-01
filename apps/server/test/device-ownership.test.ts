@@ -263,7 +263,10 @@ function matrixCases(): MatrixCase[] {
         route(who, path.refused.includes(who), fault),
       ) as [ReturnType<typeof route>, ReturnType<typeof route>]
       const all = [...one.calls, ...two.calls]
-      if (fault !== null && !all.some((c) => c.who === fault.who && c.n === fault.at)) continue
+      const faulted = all.find((c) => c.who === fault?.who && c.n === fault.at)
+      if (fault !== null && faulted === undefined) continue
+      // A read that fails leaves the same state before it runs as after.
+      if (fault?.outcome === 'fail-after' && faulted?.reads) continue
       const seen = new Set<string>()
       for (const calls of interleavings(one.calls, two.calls)) {
         const key = canonical(calls)
