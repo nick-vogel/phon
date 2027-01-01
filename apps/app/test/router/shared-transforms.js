@@ -45,15 +45,22 @@ const sha = (...parts) => {
   return hash.digest('hex')
 }
 
-/** `text` with the two folders of this checkout named by a mark, and the way back. */
+/**
+ * `text` with the two folders of this checkout named by a mark, and the way back. A scratch tree's app
+ * is not under the folder of the packages it borrows, so each has a mark of its own. An option names a
+ * folder with no slash after it, and `/phon` is no part of `/phon-2`.
+ */
 function portable(packagesRoot, appRoot) {
   const marks = [
-    ['@@phon-app@@/', `${appRoot}/`],
-    ['@@phon-packages@@/', `${packagesRoot}/`],
-  ].sort((a, b) => b[1].length - a[1].length)
+    ['@@phon-app@@', appRoot],
+    ['@@phon-packages@@', packagesRoot],
+  ]
+    .sort((a, b) => b[1].length - a[1].length)
+    .map(([mark, folder]) => [mark, folder, new RegExp(`${RegExp.escape(folder)}(?![\\w.-])`, 'g')])
   return {
-    pack: (text) => marks.reduce((all, [mark, folder]) => all.replaceAll(folder, mark), text),
-    unpack: (text) => marks.reduce((all, [mark, folder]) => all.replaceAll(mark, folder), text),
+    pack: (text) => marks.reduce((all, [mark, , named]) => all.replace(named, mark), text),
+    unpack: (text) =>
+      marks.reduce((all, [mark, folder]) => all.replaceAll(mark, () => folder), text),
   }
 }
 
@@ -366,6 +373,7 @@ function shareTransforms(base, options, { root = STORE, mode = process.env.PHON_
 }
 
 module.exports = {
+  STORE,
   shareTransforms,
   createTransformer: ({ babelJest, options }) =>
     shareTransforms(withPresetKeys(require(babelJest).default.createTransformer(options)), options),

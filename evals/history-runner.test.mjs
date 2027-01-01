@@ -15,7 +15,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { envWithoutGitDiscovery } from '../scripts/lib/repo-root.mjs'
-import { endWorkIn } from './history/lib/run.mjs'
+import { endWorkIn, runSession } from './history/lib/run.mjs'
 import { readTranscript } from './history/lib/transcript.mjs'
 
 /** Runs git in that folder, also where a git hook started the test. */
@@ -31,6 +31,136 @@ function scratch(whenDone = onTestFinished) {
   return dir
 }
 
+const pidsIn = (dir) =>
+  readdirSync(dir)
+    .filter((name) => name.startsWith('pid-'))
+    .map((name) => Number(name.slice(4)))
+const isAlive = (pid) => spawnSync('kill', ['-0', String(pid)]).status === 0
+
+describe('the look for what a session left', () => {
+  /** A process of a session of `root` that works elsewhere, which only its environment gives away. */
+  async function leftBy(root) {
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+      cwd: '/',
+      env: { ...process.env, SESSION_FOLDER: join(root, 'run-1') },
+      stdio: 'ignore',
+    })
+    onTestFinished(() => void child.kill('SIGKILL'))
+    await new Promise((resolve) => child.on('spawn', resolve))
+    return new Promise((resolve) => child.on('exit', (_, signal) => resolve(signal)))
+  }
+
+  /** Puts a program first on the `PATH` that runs `script` in its place. */
+  function putInPlaceOf(name, root, script) {
+    const folder = join(root, 'bin')
+    mkdirSync(folder)
+    writeFileSync(join(folder, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 })
+    vi.stubEnv('PATH', `${folder}:${process.env.PATH}`)
+    onTestFinished(() => {
+      vi.unstubAllEnvs()
+      vi.restoreAllMocks()
+    })
+  }
+
+  /** Runs `script` in place of the `ps` that lists ages. */
+  const listAgesWith = (root, script) =>
+    putInPlaceOf('ps', root, `case "$*" in *etime*) ;; *) exec /bin/ps "$@" ;; esac\n${script}`)
+
+  it('finds it also when the Mac sleeps for a day while it lists the processes', async () => {
+    const root = realpathSync.native(scratch())
+    const slept = join(root, 'slept')
+    listAgesWith(
+      root,
+      `touch '${slept}'; /bin/ps "$@" | sed -E 's/ ([0-9]+:[0-9]+)$/ 01-00:\\1/; s/ ([0-9]+:[0-9]+:[0-9]+)$/ 01-\\1/'`,
+    )
+    const now = Date.now
+    vi.spyOn(Date, 'now').mockImplementation(() => now() + (existsSync(slept) ? 86_400_000 : 0))
+    const ended = leftBy(root)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    await endWorkIn([root])
+
+    expect(await Promise.race([ended, 'still runs'])).toBe('SIGKILL')
+  })
+
+  it('looks again when the processes could not be listed', async () => {
+    const root = realpathSync.native(scratch())
+    const failed = join(root, 'failed')
+    listAgesWith(root, `[ -e '${failed}' ] && exec /bin/ps "$@"; touch '${failed}'; exit 1`)
+    const ended = leftBy(root)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    await endWorkIn([root])
+
+    expect(await Promise.race([ended, 'still runs'])).toBe('SIGKILL')
+  })
+
+  // Linux reads /proc for each process, and has no such gap between two programs.
+  it.runIf(process.platform === 'darwin')(
+    'finds what a program started and left behind in the middle of a look',
+    async () => {
+      const root = realpathSync.native(scratch())
+      const tree = join(root, 'tree')
+      mkdirSync(tree)
+      const [go, pids] = [join(root, 'go'), join(root, 'pids')]
+      mkdirSync(pids)
+      const left = `require('node:fs').writeFileSync('${pids}/pid-' + process.pid, ''); setInterval(() => {}, 1000)`
+      const launcher = `setInterval(() => {
+        if (!require('node:fs').existsSync('${go}')) return
+        require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(left)}], { stdio: 'ignore', detached: true }).unref()
+        process.exit()
+      }, 20)`
+      // The list of processes is made by now, and holds the launcher alone.
+      putInPlaceOf(
+        'lsof',
+        root,
+        `touch '${go}'; until ls '${pids}' | grep -q pid; do sleep 0.02; done; exec /usr/sbin/lsof "$@"`,
+      )
+      const started = spawn(process.execPath, ['-e', launcher], { cwd: tree, stdio: 'ignore' })
+      onTestFinished(() => {
+        started.kill('SIGKILL')
+        for (const pid of pidsIn(pids).filter(isAlive)) process.kill(pid, 'SIGKILL')
+      })
+      await new Promise((resolve) => started.on('spawn', resolve))
+      await endWorkIn([tree])
+
+      expect(pidsIn(pids)).toHaveLength(1)
+      await vi.waitFor(() => expect(pidsIn(pids).filter(isAlive)).toEqual([]))
+    },
+  )
+
+  it('says so when they never can be, and still ends what it can find', async () => {
+    const root = realpathSync.native(scratch())
+    // One folder for each way to end a process, so that neither does the work of the other.
+    const [own, elsewhere] = [join(root, 'own'), join(root, 'elsewhere')]
+    for (const folder of [own, elsewhere]) mkdirSync(folder)
+    listAgesWith(root, 'exit 1')
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const stubborn = `process.on('SIGTERM', () => {}); require('node:fs').writeFileSync('${own}/pid-' + process.pid, ''); setInterval(() => {}, 1000)`
+    const began = `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(stubborn)}], { stdio: 'inherit' })
+      console.log('42')
+      setInterval(() => require('node:fs').readdirSync('${own}').length && process.exit(), 20)`
+    onTestFinished(() => {
+      for (const pid of pidsIn(own).filter(isAlive)) process.kill(pid, 'SIGKILL')
+    })
+    const left = leftBy(elsewhere)
+    const [session] = await Promise.all([
+      runSession({
+        command: process.execPath,
+        args: ['-e', began],
+        cwd: own,
+        prompt: '',
+        minutes: 1,
+      }),
+      expect(endWorkIn([elsewhere])).rejects.toThrow('cannot list the processes'),
+    ])
+
+    expect(session).toMatchObject({ stream: '42\n', timedOut: false })
+    expect(said).toHaveBeenCalledWith(expect.stringContaining('cannot list the processes'))
+    expect(pidsIn(own)).toHaveLength(1)
+    await vi.waitFor(() => expect(pidsIn(own).filter(isAlive)).toEqual([]))
+    expect(await Promise.race([left, 'still runs'])).toBe('SIGKILL')
+  })
+})
+
 describe('the runner', () => {
   // The stand-in for `claude`: it writes the tree it was given, then a stream.
   const agent = `#!/usr/bin/env node
@@ -43,6 +173,7 @@ const seen = {
   rules: readFileSync('AGENTS.md', 'utf8'),
   evals: existsSync('evals'),
   reviews: readdirSync('docs/reviews'),
+  scripts: readdirSync('scripts/lib'),
   commits: git('log', '--format=%s').split('\\n'),
   remotes: git('remote'),
   main: git('rev-parse', 'origin/main') === git('rev-parse', 'HEAD'),
@@ -68,6 +199,10 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', result: JSON.st
     git(repo, 'init', '-q')
     writeFileSync(join(repo, 'AGENTS.md'), 'committed')
     writeFileSync(join(repo, 'evals/answer.md'), 'the answer')
+    mkdirSync(join(repo, 'scripts/lib'), { recursive: true })
+    for (const name of ['gate', 'with-env']) {
+      writeFileSync(join(repo, `scripts/lib/${name}.test.mjs`), '')
+    }
     for (const [name, text] of [
       ['other/brief.md', 'a review of a screen'],
       ['this/brief.md', 'the grader wants done.txt'],
@@ -131,12 +266,6 @@ writeFileSync('${pidFile}-' + process.pid, '')
 setInterval(() => {}, 1000)
 `
 
-  const pidsIn = (dir) =>
-    readdirSync(dir)
-      .filter((name) => name.startsWith('pid-'))
-      .map((name) => Number(name.slice(4)))
-  const isAlive = (pid) => spawnSync('kill', ['-0', String(pid)]).status === 0
-
   it.concurrent('gives the session the edited tree, with no history, remote or evals, and writes a row', async (test) => {
     const { dir, result, status } = await run(test.onTestFinished)
     const row = JSON.parse(readFileSync(join(dir, 'out/run/rows.jsonl'), 'utf8'))
@@ -149,6 +278,8 @@ setInterval(() => {}, 1000)
       rules: 'edited, not committed',
       evals: false,
       reviews: ['other'],
+      // The sandbox can refuse what the other one does, and the gate would fail on it.
+      scripts: ['gate.test.mjs'],
       commits: ['The tree the session starts from'],
       remotes: '',
       main: true,

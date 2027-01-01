@@ -9,6 +9,7 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   realpathSync,
@@ -79,6 +80,15 @@ function reviewsOfTheEvals(repo, tree) {
   return new Set(folders.map((folder, at) => (folder === 'docs/reviews' ? files[at] : folder)))
 }
 
+/**
+ * Tests that make and delete an `.env` file. Where the user's own settings deny reading one, the sandbox
+ * refuses that too. `pnpm gate` then fails in every session, and the session looks for a fault that its
+ * own change does not have.
+ */
+const refusedInSandbox = ['scratch-tree', 'with-env', 'with-env-cli'].map(
+  (name) => `scripts/lib/${name}.test.mjs`,
+)
+
 /** Writes the arm's files to `<scratch>/template`, installs its packages, and commits it. */
 export function buildTemplate({ repo, arm, scratch }) {
   const template = join(scratch, 'template')
@@ -90,7 +100,7 @@ export function buildTemplate({ repo, arm, scratch }) {
   sh('git', ['archive', '--format=tar', `--output=${archive}`, tree], { cwd: repo })
   sh('tar', ['-xf', archive, '-C', template])
   rmSync(archive)
-  for (const path of ['evals', ...reviewsOfTheEvals(repo, tree)]) {
+  for (const path of ['evals', ...refusedInSandbox, ...reviewsOfTheEvals(repo, tree)]) {
     rmSync(join(template, path), { recursive: true, force: true })
   }
   sh('git', ['init', '-q', '-b', 'main'], { cwd: template })
@@ -167,10 +177,14 @@ export function sessionSettings({
       filesystem: {
         denyRead: paths,
         // The home folder is closed as a whole. `pnpm` runs from there, and the user's own
-        // instructions send an agent to the docs beside them.
-        allowRead: ['Library/pnpm', 'Library/Preferences/pnpm', '.claude/docs'].map((path) =>
-          join(home, path),
-        ),
+        // instructions send an agent to the docs beside them. The router tests take the compiled
+        // packages from a store there, or compile them all again in each session.
+        allowRead: [
+          'Library/pnpm',
+          'Library/Preferences/pnpm',
+          'Library/Caches/phon/jest-packages',
+          '.claude/docs',
+        ].map((path) => join(home, path)),
       },
     },
     permissions: {
@@ -225,18 +239,48 @@ const running = new Map()
 const read = (command, args) =>
   spawnSync(command, args, { encoding: 'utf8', maxBuffer: Number.POSITIVE_INFINITY }).stdout ?? ''
 
-const everyPid = () => read('ps', ['-axo', 'pid=']).trim().split('\n').map(Number)
+/** The seconds of an elapsed time as `ps` prints it: `[[days-]hours:]minutes:seconds`. */
+export function secondsOf(elapsed) {
+  const [clock, days = 0] = elapsed.split('-').reverse()
+  return clock.split(':').reduce((sum, part) => sum * 60 + Number(part), 0) + days * 86_400
+}
+
+/**
+ * The processes that a session of this runner can have started, each with its parent and its group:
+ * those no older than the runner. Or `null` when `ps` cannot say. To ask `lsof` for the folder of
+ * every process took 129 ms on a Mac with 800 of them, and 36 ms for 8 (2026-12-31).
+ */
+function youngProcesses() {
+  const { status, stdout } = spawnSync('ps', ['-axo', 'pid=,ppid=,pgid=,etime='], {
+    encoding: 'utf8',
+    maxBuffer: Number.POSITIVE_INFINITY,
+  })
+  if (status !== 0 || !stdout.trim()) return null
+  // By the wall clock, as in `ps`: `process.uptime()` stands still while a Mac sleeps. And after the
+  // list, since it can sleep in between. The minute is for a clock that was set back since the start.
+  const oldest = (Date.now() - performance.timeOrigin) / 1000 + 60
+  return stdout
+    .trim()
+    .split('\n')
+    .map((line) => line.trim().split(/\s+/))
+    .filter(([, , , elapsed]) => secondsOf(elapsed) <= oldest)
+    .map((fields) => fields.slice(0, 3).map(Number))
+}
+
+const notListed = 'cannot list the processes, so what a session started can still run'
 
 const markOf = (tree) => `SESSION_FOLDER=${tree}`
 
 /**
  * Those of the processes that work in one of the folders, or hold a session's mark for a folder in one.
- * macOS shows no environment for its own programs, such as `sh`, and a server can change folder.
+ * macOS shows no environment for its own programs, such as `sh`, and a server can change folder. Without
+ * `pids` it looks at every process.
  */
 function markedBy(trees, pids) {
   const isInTree = (folder) => trees.some((tree) => `${folder}/`.startsWith(`${tree}/`))
   if (process.platform === 'linux') {
-    return pids.filter((pid) => {
+    const all = () => readdirSync('/proc').filter((name) => /^\d+$/.test(name))
+    return (pids ?? all().map(Number)).filter((pid) => {
       try {
         if (isInTree(readlinkSync(`/proc/${pid}/cwd`))) return true
         return readFileSync(`/proc/${pid}/environ`, 'utf8')
@@ -248,8 +292,12 @@ function markedBy(trees, pids) {
       }
     })
   }
-  const folders = read('lsof', ['-a', '-d', 'cwd', '-Fpn']).matchAll(/^p(\d+)\nfcwd\nn(.*)$/gm)
-  const environments = read('ps', ['-axEww', '-o', 'pid=,command=']).split('\n')
+  const only = pids ? ['-p', pids.join(',')] : []
+  const folders = read('lsof', ['-a', '-d', 'cwd', '-Fpn', ...only]).matchAll(
+    /^p(\d+)\nfcwd\nn(.*)$/gm,
+  )
+  const everyOne = pids ? '' : 'ax'
+  const environments = read('ps', [`-${everyOne}Eww`, '-o', 'pid=,command=', ...only]).split('\n')
   return [
     ...[...folders].filter(([, , folder]) => isInTree(folder)).map(([, pid]) => Number(pid)),
     ...environments
@@ -265,13 +313,11 @@ function markedBy(trees, pids) {
 /**
  * The process groups of a session as they stand. It leads its own, and a command it runs can lead
  * another. What it started goes by its parent, or by the session's mark once that parent has ended,
- * as with `server &`, which outlives its shell.
+ * as with `server &`, which outlives its shell. Or `null` when the processes cannot be listed.
  */
 function groupsOf(child, tree) {
-  const processes = read('ps', ['-axo', 'pid=,ppid=,pgid='])
-    .trim()
-    .split('\n')
-    .map((line) => line.trim().split(/\s+/).map(Number))
+  const processes = youngProcesses()
+  if (!processes) return null
   const marked = markedBy(
     [tree],
     processes.map(([pid]) => pid),
@@ -311,18 +357,24 @@ function end(child, tree) {
 async function endGroups(child, tree) {
   const began = Date.now()
   const asked = new Set()
+  /** The looks in a row that got no list. After ten of them, a second, the rest would not either. */
+  let unlisted = 0
   // Looks again each time, since a session can start a command while it ends. Ten seconds in all:
   // nothing ends a process that is stuck in the kernel.
   for (let waited = 0; waited < 10_000; waited = Date.now() - began) {
     // Before the look: whatever these started last is there to find once they are gone.
     const left = [...asked].filter((group) => signal(group, waited < 2000 ? 0 : 'SIGKILL'))
-    const found = [...groupsOf(child, tree)].filter(
+    const groups = groupsOf(child, tree)
+    unlisted = groups ? 0 : unlisted + 1
+    // The session's own group is known without a list.
+    const found = [...(groups ?? [child.pid])].filter(
       (group) => !asked.has(group) && signal(group, 'SIGTERM'),
     )
     for (const group of found) asked.add(group)
-    if (left.length + found.length === 0) break
+    if (left.length + found.length === 0 && (groups || unlisted >= 10)) break
     await sleep(100)
   }
+  if (unlisted > 0) console.error(`evals: ${notListed}`)
   // What the session wrote last can still be on its way. A process that got away can hold these open
   // for good, and `close` waits for them.
   const late = Date.now() + 5000
@@ -423,9 +475,15 @@ export async function runSession({ command = 'claude', args, cwd, env, prompt, m
  */
 export async function endWorkIn(folders) {
   const trees = folders.map((folder) => realpathSync.native(folder))
+  let processes
+  let empty = 0
   for (let look = 0; look < 20; look += 1) {
-    const found = markedBy(trees, everyPid()).filter((pid) => pid !== process.pid)
-    if (found.length === 0) return
+    processes = youngProcesses()
+    const pids = processes?.map(([pid]) => pid)
+    const found = markedBy(trees, pids).filter((pid) => pid !== process.pid)
+    // What a process starts once the list is made is not on it, so a second list has to be empty too.
+    empty = processes && found.length === 0 ? empty + 1 : 0
+    if (empty === 2) return
     for (const pid of found) {
       try {
         process.kill(pid, 'SIGKILL')
@@ -433,8 +491,9 @@ export async function endWorkIn(folders) {
         // It ended by itself.
       }
     }
-    await sleep(100)
+    if (empty === 0) await sleep(100)
   }
+  if (!processes) throw new Error(notListed)
 }
 
 /** Where the runs' trees go: outside every repository, so git never finds one above them. */
