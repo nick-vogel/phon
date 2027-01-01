@@ -69,17 +69,24 @@ const babel = {
   },
 }
 
-type Run = { source?: string; file?: string; mode?: string; options?: object; jest?: object }
+type Run = {
+  source?: string
+  file?: string
+  mode?: string
+  options?: object
+  jest?: object
+  packages?: string
+}
 
-/** One Jest process of `root`, with a file to ask it for. */
+/** One Jest process of `root`, with a file to ask it for, which can be a package that `root` borrows. */
 function jestOf(root: string, how: Run = {}) {
-  const { source = SOURCE, file = PACKAGE, options, jest } = how
+  const { source = SOURCE, file = PACKAGE, options, jest, packages = root } = how
   const appRoot = join(root, 'apps/app')
   // Without a mode of its own, a run has the ordinary one, whatever the developer's shell holds.
   const mode = 'mode' in how ? how.mode : 'share'
   const transformer = shareTransforms(babel, options ?? { root: appRoot }, { root: store, mode })
   const config = { rootDir: appRoot, cwd: appRoot, cache: true }
-  const ask = [source, join(root, file), { config, instrument: false, ...jest }]
+  const ask = [source, join(packages, file), { config, instrument: false, ...jest }]
   return { transformer, ask }
 }
 
@@ -117,6 +124,42 @@ describe('the store of compiled packages the checkouts share', () => {
     const shared = run(two)
     assert.equal(shared.compiled, false)
     assert.deepEqual(shared.result, babel.process(SOURCE, join(two, PACKAGE)))
+  })
+
+  // `scripts/scratch-tree.mjs` links a tree to the packages of a checkout, and Jest sees their real path.
+  it('shares with the scratch trees of a checkout, whose app is not beside its packages', () => {
+    const one = checkout('one')
+    const options = (root: string) => ({
+      root: join(root, 'apps/app'),
+      babelrcRoots: [join(root, 'apps/app')],
+    })
+    // Babel can name the app's folder in its output too, with no slash after it.
+    const { process: compile } = babel
+    babel.process = (source, filename) => compile(`${source} // in "${app}"`, filename)
+    let app = join(one, 'apps/app')
+    try {
+      run(one, { options: options(one) })
+      for (const name of ['tree', 'tree-2']) {
+        const tree = checkout(name)
+        app = join(tree, 'apps/app')
+        const shared = run(tree, { options: options(tree), packages: one })
+        assert.equal(shared.compiled, false)
+        assert.deepEqual(shared.result, babel.process(SOURCE, join(one, PACKAGE)))
+      }
+    } finally {
+      babel.process = compile
+    }
+  })
+
+  it('leaves the path of a folder whose name only starts like the checkout as it is', () => {
+    const one = checkout('one')
+    const source = `require('${one}-2/index.js')`
+    run(one, { source })
+    const two = checkout('two')
+    assert.deepEqual(run(two, { source }), {
+      result: babel.process(source, join(two, PACKAGE)),
+      compiled: false,
+    })
   })
 
   it('never shares a file of the app itself', () => {
