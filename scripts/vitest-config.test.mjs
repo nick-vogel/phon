@@ -1,14 +1,15 @@
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { REPO_ROOT } from './lib/repo-root.mjs'
+import { runFromRepoRoot } from './lib/repo-root.mjs'
+
+const root = runFromRepoRoot()
 
 /** The `PATH` that the script tests get where a developer runs them with this environment. */
 function pathOfTests(env) {
-  const config = JSON.stringify(join(REPO_ROOT, 'vitest.config.mjs'))
+  const config = JSON.stringify(join(root, 'vitest.config.mjs'))
   const code = `const { default: config } = await import(${config}); console.log(config.test.env.PATH)`
   const result = spawnSync(process.execPath, ['--input-type=module', '-e', code], {
-    cwd: REPO_ROOT,
     env,
     encoding: 'utf8',
   })
