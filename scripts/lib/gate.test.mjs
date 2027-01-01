@@ -1,5 +1,5 @@
-import { spawn } from 'node:child_process'
-import { cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { connect, createServer } from 'node:net'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -244,14 +244,49 @@ describe('the checks that a change can turn red', () => {
 })
 
 describe('the command', () => {
-  it('ends, and frees its turn, when the checks cannot start', async () => {
-    // A copy, on any free port: this suite also runs inside a gate, which holds the real one.
+  // A copy, on any free port: this suite also runs inside a gate, which holds the real one.
+  beforeEach(() => {
     cpSync(join(REPO_ROOT, 'scripts/lib'), join(dir, 'scripts/lib'), { recursive: true })
     const gate = readFileSync(join(REPO_ROOT, 'scripts/gate.mjs'), 'utf8')
     const onAnyPort = gate.replace(/(?<=const TURN_PORT = )\d+/, '0')
     expect(onAnyPort).not.toBe(gate)
     writeFileSync(join(dir, 'scripts/gate.mjs'), onAnyPort)
+  })
 
+  it('leaves out the suite that a change cannot reach and says so, and runs it with `--all`', () => {
+    const git = (...args) => gitIn(dir, ...args)
+    mkdirSync(join(dir, 'bin'))
+    writeFileSync(join(dir, 'bin/pnpm'), '#!/bin/sh\necho "$*" >> "$RAN"\n', { mode: 0o755 })
+    writeFileSync(join(dir, '.gitignore'), 'phon-gate-*\n')
+    git('init', '-q', '-b', 'main')
+    git('config', 'user.name', 'Maintainer')
+    git('config', 'user.email', 'maintainer@users.noreply.github.com')
+    git('add', '.')
+    git('commit', '-qm', 'Start')
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+    mkdirSync(join(dir, 'apps/app'), { recursive: true })
+    writeFileSync(join(dir, 'apps/app/store.ts'), '')
+    const gate = (...args) => {
+      const ran = join(dir, '.git', `ran${args.join('')}`)
+      const { stdout, status } = spawnSync('node', [join(dir, 'scripts/gate.mjs'), ...args], {
+        env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, RAN: ran },
+        encoding: 'utf8',
+        timeout: 20_000,
+      })
+      expect(status).toBe(0)
+      const commands = readFileSync(ran, 'utf8')
+      return {
+        app: commands.includes('@phon/app'),
+        server: commands.includes('@phon/server'),
+        said: /^left out.*server/m.test(stdout),
+      }
+    }
+
+    expect(gate()).toEqual({ app: true, server: false, said: true })
+    expect(gate('--all')).toEqual({ app: true, server: true, said: false })
+  })
+
+  it('ends, and frees its turn, when the checks cannot start', async () => {
     const child = spawn('node', [join(dir, 'scripts/gate.mjs')], {
       env: { ...process.env, TMPDIR: join(dir, 'missing') },
       timeout: 20_000,
