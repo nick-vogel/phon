@@ -15,7 +15,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { envWithoutGitDiscovery } from '../scripts/lib/repo-root.mjs'
-import { endWorkIn } from './history/lib/run.mjs'
+import { endWorkIn, runSession } from './history/lib/run.mjs'
 import { readTranscript } from './history/lib/transcript.mjs'
 
 /** Runs git in that folder, also where a git hook started the test. */
@@ -30,6 +30,82 @@ function scratch(whenDone = onTestFinished) {
   whenDone(() => rmSync(dir, { recursive: true, force: true }))
   return dir
 }
+
+describe('the look for what a session left', () => {
+  /** A process of a session of `root` that works elsewhere, which only its environment gives away. */
+  async function leftBy(root) {
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+      cwd: '/',
+      env: { ...process.env, SESSION_FOLDER: join(root, 'run-1') },
+      stdio: 'ignore',
+    })
+    onTestFinished(() => void child.kill('SIGKILL'))
+    await new Promise((resolve) => child.on('spawn', resolve))
+    return new Promise((resolve) => child.on('exit', (_, signal) => resolve(signal)))
+  }
+
+  /** Puts a `ps` first on the `PATH` that runs `script` in place of the one that lists ages. */
+  function listAgesWith(root, script) {
+    const folder = join(root, 'bin')
+    mkdirSync(folder)
+    const text = `#!/bin/sh\ncase "$*" in *etime*) ;; *) exec /bin/ps "$@" ;; esac\n${script}\n`
+    writeFileSync(join(folder, 'ps'), text, { mode: 0o755 })
+    vi.stubEnv('PATH', `${folder}:${process.env.PATH}`)
+    onTestFinished(() => {
+      vi.unstubAllEnvs()
+      vi.restoreAllMocks()
+    })
+  }
+
+  it('finds it also when the Mac sleeps for a day while it lists the processes', async () => {
+    const root = realpathSync.native(scratch())
+    const slept = join(root, 'slept')
+    listAgesWith(
+      root,
+      `touch '${slept}'; /bin/ps "$@" | sed -E 's/ ([0-9]+:[0-9]+)$/ 01-00:\\1/; s/ ([0-9]+:[0-9]+:[0-9]+)$/ 01-\\1/'`,
+    )
+    const now = Date.now
+    vi.spyOn(Date, 'now').mockImplementation(() => now() + (existsSync(slept) ? 86_400_000 : 0))
+    const ended = leftBy(root)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    await endWorkIn([root])
+
+    expect(await Promise.race([ended, 'still runs'])).toBe('SIGKILL')
+  })
+
+  it('looks again when the processes could not be listed', async () => {
+    const root = realpathSync.native(scratch())
+    const failed = join(root, 'failed')
+    listAgesWith(root, `[ -e '${failed}' ] && exec /bin/ps "$@"; touch '${failed}'; exit 1`)
+    const ended = leftBy(root)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    await endWorkIn([root])
+
+    expect(await Promise.race([ended, 'still runs'])).toBe('SIGKILL')
+  })
+
+  it('says so when they never can be, and a session still ends by itself', async () => {
+    const root = realpathSync.native(scratch())
+    listAgesWith(root, 'exit 1')
+    await expect(endWorkIn([root])).rejects.toThrow('cannot list the processes')
+
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const stubborn = "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"
+    const began = `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(stubborn)}], { stdio: 'inherit' }); console.log('42'); setTimeout(() => process.exit(), 200)`
+    const session = await runSession({
+      command: process.execPath,
+      args: ['-e', began],
+      cwd: root,
+      prompt: '',
+      minutes: 1,
+    })
+
+    expect(session).toMatchObject({ stream: '42\n', timedOut: false })
+    expect(said).toHaveBeenCalledWith(expect.stringContaining('cannot list the processes'))
+    const inFolder = spawnSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8' }).stdout
+    expect(inFolder).not.toContain(`-e ${stubborn}`)
+  })
+})
 
 describe('the runner', () => {
   // The stand-in for `claude`: it writes the tree it was given, then a stream.

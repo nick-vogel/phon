@@ -233,19 +233,27 @@ export function secondsOf(elapsed) {
 
 /**
  * The processes that a session of this runner can have started, each with its parent and its group:
- * those no older than the runner. To ask for the folder of every process on a Mac takes ten times as
- * long. Both ages go by the wall clock, since `process.uptime()` stands still while a Mac sleeps. The
- * minute is for a clock that was set back after the runner started.
+ * those no older than the runner. Or `null` when `ps` cannot say. To ask `lsof` for the folder of
+ * every process took 129 ms on a Mac with 800 of them, and 36 ms for 8 (2026-12-31).
  */
 function youngProcesses() {
+  const { status, stdout } = spawnSync('ps', ['-axo', 'pid=,ppid=,pgid=,etime='], {
+    encoding: 'utf8',
+    maxBuffer: Number.POSITIVE_INFINITY,
+  })
+  if (status !== 0 || !stdout.trim()) return null
+  // By the wall clock, as in `ps`: `process.uptime()` stands still while a Mac sleeps. And after the
+  // list, since it can sleep in between. The minute is for a clock that was set back since the start.
   const oldest = (Date.now() - performance.timeOrigin) / 1000 + 60
-  return read('ps', ['-axo', 'pid=,ppid=,pgid=,etime='])
+  return stdout
     .trim()
     .split('\n')
     .map((line) => line.trim().split(/\s+/))
     .filter(([, , , elapsed]) => secondsOf(elapsed) <= oldest)
     .map((fields) => fields.slice(0, 3).map(Number))
 }
+
+const notListed = 'cannot list the processes, so what a session started can still run'
 
 const markOf = (tree) => `SESSION_FOLDER=${tree}`
 
@@ -288,10 +296,11 @@ function markedBy(trees, pids) {
 /**
  * The process groups of a session as they stand. It leads its own, and a command it runs can lead
  * another. What it started goes by its parent, or by the session's mark once that parent has ended,
- * as with `server &`, which outlives its shell.
+ * as with `server &`, which outlives its shell. Or `null` when the processes cannot be listed.
  */
 function groupsOf(child, tree) {
   const processes = youngProcesses()
+  if (!processes) return null
   const marked = markedBy(
     [tree],
     processes.map(([pid]) => pid),
@@ -331,18 +340,24 @@ function end(child, tree) {
 async function endGroups(child, tree) {
   const began = Date.now()
   const asked = new Set()
+  /** The looks in a row that got no list. After ten of them, a second, the rest would not either. */
+  let unlisted = 0
   // Looks again each time, since a session can start a command while it ends. Ten seconds in all:
   // nothing ends a process that is stuck in the kernel.
   for (let waited = 0; waited < 10_000; waited = Date.now() - began) {
     // Before the look: whatever these started last is there to find once they are gone.
     const left = [...asked].filter((group) => signal(group, waited < 2000 ? 0 : 'SIGKILL'))
-    const found = [...groupsOf(child, tree)].filter(
+    const groups = groupsOf(child, tree)
+    unlisted = groups ? 0 : unlisted + 1
+    // The session's own group is known without a list.
+    const found = [...(groups ?? [child.pid])].filter(
       (group) => !asked.has(group) && signal(group, 'SIGTERM'),
     )
     for (const group of found) asked.add(group)
-    if (left.length + found.length === 0) break
+    if (left.length + found.length === 0 && (groups || unlisted >= 10)) break
     await sleep(100)
   }
+  if (unlisted > 0) console.error(`evals: ${notListed}`)
   // What the session wrote last can still be on its way. A process that got away can hold these open
   // for good, and `close` waits for them.
   const late = Date.now() + 5000
@@ -443,10 +458,12 @@ export async function runSession({ command = 'claude', args, cwd, env, prompt, m
  */
 export async function endWorkIn(folders) {
   const trees = folders.map((folder) => realpathSync.native(folder))
+  let processes
   for (let look = 0; look < 20; look += 1) {
-    const pids = youngProcesses().map(([pid]) => pid)
+    processes = youngProcesses()
+    const pids = processes?.map(([pid]) => pid) ?? []
     const found = markedBy(trees, pids).filter((pid) => pid !== process.pid)
-    if (found.length === 0) return
+    if (processes && found.length === 0) return
     for (const pid of found) {
       try {
         process.kill(pid, 'SIGKILL')
@@ -456,6 +473,7 @@ export async function endWorkIn(folders) {
     }
     await sleep(100)
   }
+  if (!processes) throw new Error(notListed)
 }
 
 /** Where the runs' trees go: outside every repository, so git never finds one above them. */
