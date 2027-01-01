@@ -4,8 +4,9 @@ import { connect, createServer } from 'node:net'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { CHECKS, runChecks, stopAll, takeTurn } from './gate.mjs'
+import { CHECKS, changedPaths, checksFor, runChecks, stopAll, takeTurn } from './gate.mjs'
 import { REPO_ROOT } from './repo-root.mjs'
+import { gitIn } from './scratch-repo.mjs'
 import { useTempDirs } from './temp-dirs.mjs'
 
 const tempDir = useTempDirs()
@@ -165,6 +166,80 @@ describe('the checks of the gate', () => {
     expect(await done).toEqual(['parent'])
     const grandchild = Number(readFileSync(pidFile, 'utf8'))
     await until(() => expect(() => process.kill(grandchild, 0)).toThrow())
+  })
+})
+
+describe('the checks that a change can turn red', () => {
+  const ran = (...changed) => Object.keys(checksFor(changed).checks)
+  const EVERY = Object.keys(CHECKS)
+  const without = (...names) => EVERY.filter((name) => !names.includes(name))
+
+  it.each([
+    ['the app alone', ['apps/app/src/store.ts', 'docs/reviews/a.md'], without('server')],
+    ['the server, whose code an app test reads', ['apps/server/src/worker.ts'], EVERY],
+    ['the types that both share', ['packages/api-types/src/index.ts'], EVERY],
+    ['a script', ['scripts/gate.mjs'], without('server', 'app')],
+    ['documents', ['docs/merge-rules.md', 'README.md'], without('server', 'app')],
+    ['the app and a file at the root', ['apps/app/src/store.ts', 'pnpm-lock.yaml'], EVERY],
+    ['a file whose name only starts like one that is named', ['README.md.ts'], EVERY],
+  ])('for %s', (_, changed, expected) => {
+    expect(ran(...changed)).toEqual(expected)
+  })
+
+  it('are all of them, and whole, when git cannot tell what changed', () => {
+    expect(checksFor(null)).toEqual({ checks: CHECKS, skipped: [] })
+  })
+
+  it('leave out script tests by name for a change in a package, so that a new one runs', () => {
+    const { checks, skipped } = checksFor(['apps/app/src/store.ts'])
+    const [command, script, ...left] = checks.scripts
+    expect([command, script]).toEqual(CHECKS.scripts)
+    expect(left.length).toBeGreaterThan(0)
+    for (const option of left) {
+      expect(existsSync(join(REPO_ROOT, option.replace('--exclude=', ''))), option).toBe(true)
+    }
+    expect(skipped).toEqual(['server', `${left.length} files of scripts`])
+    for (const path of ['scripts/gate.mjs', 'evals/history/run.mjs', 'vitest.config.mjs']) {
+      expect(checksFor(['apps/app/src/store.ts', path]).checks.scripts).toEqual(CHECKS.scripts)
+    }
+  })
+
+  it('say what was left out, and how to run it', async () => {
+    await runChecks({ good: node('') }, { print, skipped: ['server'] })
+    expect(printed.at(-2)).toMatch(/server\. --all/)
+    expect(printed.at(-1)).toMatch(/all 1 checks passed/)
+  })
+
+  it('see each kind of change since the branch left `origin/main`, and none that main made', () => {
+    const git = (...args) => gitIn(dir, ...args)
+    const write = (name, text) => writeFileSync(join(dir, name), text)
+    git('init', '-q', '-b', 'main')
+    git('config', 'user.name', 'Maintainer')
+    git('config', 'user.email', 'maintainer@users.noreply.github.com')
+    expect(changedPaths(dir), 'with no origin/main').toBeNull()
+    for (const name of ['kept', 'edited', 'staged', 'deleted', 'renamed']) write(name, `${name}\n`)
+    git('add', '.')
+    git('commit', '-qm', 'Start')
+    git('switch', '-qc', 'work')
+    write('committed', '')
+    git('add', '.')
+    git('commit', '-qm', 'Work')
+    git('switch', '-q', 'main')
+    write('by-main', '')
+    git('add', '.')
+    git('commit', '-qm', 'Main')
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+    git('switch', '-q', 'work')
+    git('mv', 'renamed', 'new name é')
+    write('staged', 'again\n')
+    git('add', 'staged')
+    git('rm', '-q', 'deleted')
+    write('edited', 'again\n')
+    write('untracked', '')
+
+    expect(changedPaths(dir).toSorted()).toEqual(
+      ['committed', 'deleted', 'edited', 'new name é', 'renamed', 'staged', 'untracked'].toSorted(),
+    )
   })
 })
 

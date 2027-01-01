@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { createWriteStream, mkdtempSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -15,6 +15,72 @@ export const CHECKS = {
   scripts: ['pnpm', 'test:scripts'],
   server: ['pnpm', '--filter', '@phon/server', 'test'],
   app: ['pnpm', '--filter', '@phon/app', 'test'],
+}
+
+/**
+ * What each suite never reads, by folder or file. A change to nothing else cannot turn it red, and it
+ * passed on `origin/main`, since a pull request merges only after CI ran every suite on the same tree.
+ * A path that is not named here runs every suite. The app's tests do read the server's code.
+ */
+const ABOUT_AGENTS = ['docs/', '.claude/', 'AGENTS.md', 'CLAUDE.md', 'README.md']
+const NEVER_READS = {
+  server: ['apps/app/', 'evals/', 'scripts/', ...ABOUT_AGENTS],
+  app: ['evals/', 'scripts/', ...ABOUT_AGENTS],
+}
+
+/** The script tests that only work in repositories they make, and take most of that suite's time. */
+const IN_SCRATCH_REPOS = [
+  'evals/history-runner.test.mjs',
+  'scripts/check-private-terms.test.mjs',
+  'scripts/check-rollback-target.test.mjs',
+  'scripts/lib/scratch-tree.test.mjs',
+]
+
+/** The paths that differ from where this branch left `origin/main`, or `null` when git cannot say. */
+export function changedPaths(cwd) {
+  const git = (...args) =>
+    execFileSync('git', args, {
+      cwd,
+      encoding: 'utf8',
+      env: envWithoutGitDiscovery(),
+      maxBuffer: 1024 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+  const paths = (...args) =>
+    git(...args, '-z')
+      .split('\0')
+      .filter(Boolean)
+  try {
+    const base = git('merge-base', 'origin/main', 'HEAD').trim()
+    return [
+      // Both names of a renamed file.
+      ...paths('diff', '--name-only', '--no-renames', base),
+      ...paths('ls-files', '--others', '--exclude-standard', '--full-name'),
+    ]
+  } catch {
+    return null
+  }
+}
+
+/** The checks that these changed paths can turn red, and a line for each part that is left out. */
+export function checksFor(changed) {
+  if (changed === null) return { checks: CHECKS, skipped: [] }
+  const only = (places) =>
+    changed.every((path) =>
+      places.some((place) => (place.endsWith('/') ? path.startsWith(place) : path === place)),
+    )
+  const checks = { ...CHECKS }
+  const skipped = []
+  for (const [name, places] of Object.entries(NEVER_READS)) {
+    if (!only(places)) continue
+    delete checks[name]
+    skipped.push(name)
+  }
+  if (only(['apps/', 'packages/', 'docs/'])) {
+    checks.scripts = [...CHECKS.scripts, ...IN_SCRATCH_REPOS.map((file) => `--exclude=${file}`)]
+    skipped.push(`${IN_SCRATCH_REPOS.length} files of scripts`)
+  }
+  return { checks, skipped }
 }
 
 /** The lines of a failed check that are printed. Its whole output stays in a file. */
@@ -89,10 +155,10 @@ async function run([command, ...args], file, running) {
 
 /**
  * Runs every check at the same time, and prints a line for each as it ends and the output of those
- * that failed. `checks` maps a name to its command. Answers the names of the checks that failed. When
+ * that failed. `checks` maps a name to its command, and `skipped` names what was left out. Answers the names of the checks that failed. When
  * it throws, `running` holds the checks that still run.
  */
-export async function runChecks(checks, { print, running = new Set() }) {
+export async function runChecks(checks, { print, running = new Set(), skipped = [] }) {
   const start = performance.now()
   const logs = mkdtempSync(join(tmpdir(), 'phon-gate-'))
   const width = Math.max(...Object.keys(checks).map((name) => name.length))
@@ -112,6 +178,9 @@ export async function runChecks(checks, { print, running = new Set() }) {
   }
   // Last, so that it shows when a caller keeps only the end of the output.
   const names = failed.map(({ name }) => name)
+  if (skipped.length > 0) {
+    print(`left out, since no change can reach them: ${skipped.join(', ')}. --all runs them too.`)
+  }
   print(
     failed.length === 0
       ? `gate: all ${results.length} checks passed in ${seconds(start)}`

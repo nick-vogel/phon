@@ -36,8 +36,9 @@ without making a laptop chug.
    `vitest.config.mjs` (which overrides to 4 in CI via `process.env.CI`) and in `apps/app/jest.config.js`, and
    `--test-concurrency=2` in `apps/app/package.json`, so concurrent local worktrees do not starve a laptop: without the
    flag `node --test` starts a process for every core but one. Run `pnpm test:scripts` locally whenever changing
-   `scripts/` or `evals/`. Before a commit run `pnpm gate`, not a script of your own: it runs every check at once, and waits while
-   another worktree's gate runs, so give the command a time limit of 10 minutes.
+   `scripts/` or `evals/`. Before a commit run `pnpm gate`, not a script of your own: it runs the checks at once, leaves
+   out the suites your change cannot reach (`--all` runs them too, and so does CI), and waits while another worktree's
+   gate runs, so give the command a time limit of 10 minutes.
 6. **Turn a simulator or emulator off when the check on it ends.** An idle booted iPhone simulator held 10.7 GB of
    memory on 2026-12-27, for as long as it stayed booted. Closing the Device panel leaves it running.
 7. **Break or compare code in a scratch tree, never in a copy of the checkout.** `node scripts/scratch-tree.mjs`
