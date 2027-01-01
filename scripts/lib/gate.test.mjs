@@ -51,12 +51,29 @@ function commandsIn(workflow) {
 /** An install and nothing else: options, each with at most one quoted value. */
 const INSTALL = /^pnpm install(?: --[\w-]+(?: '[^']*')?)*$/
 
-/** What `ci.yml` runs and the gate does not, installs aside. */
+/** The two halves of the app's `test`, which CI runs in steps of their own. */
+const APP_HALVES = JSON.parse(readFileSync(join(REPO_ROOT, 'apps/app/package.json'), 'utf8'))
+  .scripts.test.split(' && ')
+  .map((half) => half.replace(/^pnpm /, 'pnpm --filter @phon/app '))
+
+/** What `ci.yml` runs and the gate does not, installs aside. A shard runs a part of its command. */
 function missingFromGate(workflow) {
-  const inGate = Object.values(CHECKS).map((command) => command.join(' '))
+  const inGate = [...Object.values(CHECKS).map((command) => command.join(' ')), ...APP_HALVES]
   return commandsIn(workflow).filter(
-    (command) => !INSTALL.test(command) && !inGate.includes(command),
+    (command) => !INSTALL.test(command) && !inGate.includes(command.replace(SHARD, '')),
   )
+}
+
+const SHARD = / --shard=\$\{\{ matrix\.shard \}\}$/
+
+/** What of the app's tests `ci.yml` leaves out: a half, or a shard of the sharded one. */
+function missingFromCi(workflow) {
+  const commands = commandsIn(workflow).map((command) => command.replace(SHARD, ''))
+  const shards = workflow.match(/^ +shard: \[(.*)\]$/m)?.[1].split(', ') ?? []
+  return [
+    ...APP_HALVES.filter((half) => !commands.includes(half)),
+    ...shards.map((_, i) => `${i + 1}/${shards.length}`).filter((shard) => !shards.includes(shard)),
+  ]
 }
 
 describe('the checks of the gate', () => {
@@ -64,8 +81,19 @@ describe('the checks of the gate', () => {
 
   it('are all the checks CI runs', () => {
     expect(commandsIn(ci)).toContain('pnpm lint')
-    expect(commandsIn(ci)).toContain('pnpm --filter @phon/app test')
+    expect(commandsIn(ci)).toContain('pnpm --filter @phon/server test')
     expect(missingFromGate(ci)).toEqual([])
+    expect(missingFromCi(ci)).toEqual([])
+  })
+
+  it.each([
+    ['a half', /^.*test:unit$/m, '        run: pnpm lint', 'pnpm --filter @phon/app test:unit'],
+    ['the sharded half', /^.*test:router.*$/m, '', 'pnpm --filter @phon/app test:router'],
+    ['a shard', '[1/2, 2/2]', '[1/2, 1/2]', '2/2'],
+    ['the last shards', '[1/2, 2/2]', '[1/3, 2/3]', '1/2'],
+  ])('miss %s of the app tests that CI leaves out', (_, from, to, missing) => {
+    expect(ci).toMatch(from)
+    expect(missingFromCi(ci.replace(from, to))).toContain(missing)
   })
 
   it.each([
