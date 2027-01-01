@@ -1,0 +1,106 @@
+diff --git a/scripts/lib/gate.mjs b/scripts/lib/gate.mjs
+index dba1008..784db86 100644
+--- a/scripts/lib/gate.mjs
++++ b/scripts/lib/gate.mjs
+@@ -51,11 +51,15 @@ export function changedPaths(cwd) {
+       .split('\0')
+       .filter(Boolean)
+   try {
+-    const base = git('merge-base', 'origin/main', 'HEAD').trim()
++    const notHere = git('rev-list', '--first-parent', 'origin/main', '^HEAD').trim()
++    const base = notHere === '' ? 'origin/main' : `${notHere.split('\n').at(-1)}^`
+     return [
+       // Both names of a renamed file.
+-      ...paths('diff', '--name-only', '--no-renames', base),
+-      ...paths('ls-files', '--others', '--exclude-standard', '--full-name'),
++      ...new Set([
++        ...paths('diff', '--name-only', '--no-renames', base),
++        ...paths('diff', '--cached', '--name-only', '--no-renames', base),
++        ...paths('ls-files', '--others', '--exclude-standard', '--full-name'),
++      ]),
+     ]
+   } catch {
+     return null
+@@ -78,7 +82,7 @@ export function checksFor(changed) {
+   }
+   if (only(['apps/', 'packages/', 'docs/'])) {
+     checks.scripts = [...CHECKS.scripts, ...IN_SCRATCH_REPOS.map((file) => `--exclude=${file}`)]
+-    skipped.push(`${IN_SCRATCH_REPOS.length} files of scripts`)
++    skipped.push(...IN_SCRATCH_REPOS)
+   }
+   return { checks, skipped }
+ }
+diff --git a/scripts/lib/gate.test.mjs b/scripts/lib/gate.test.mjs
+index f092ab3..f96ab47 100644
+--- a/scripts/lib/gate.test.mjs
++++ b/scripts/lib/gate.test.mjs
+@@ -198,7 +198,7 @@ describe('the checks that a change can turn red', () => {
+     for (const option of left) {
+       expect(existsSync(join(REPO_ROOT, option.replace('--exclude=', ''))), option).toBe(true)
+     }
+-    expect(skipped).toEqual(['server', `${left.length} files of scripts`])
++    expect(skipped).toEqual(['server', ...left.map((option) => option.replace('--exclude=', ''))])
+     for (const path of ['scripts/gate.mjs', 'evals/history/run.mjs', 'vitest.config.mjs']) {
+       expect(checksFor(['apps/app/src/store.ts', path]).checks.scripts).toEqual(CHECKS.scripts)
+     }
+@@ -217,7 +217,9 @@ describe('the checks that a change can turn red', () => {
+     git('config', 'user.name', 'Maintainer')
+     git('config', 'user.email', 'maintainer@users.noreply.github.com')
+     expect(changedPaths(dir), 'with no origin/main').toBeNull()
+-    for (const name of ['kept', 'edited', 'staged', 'deleted', 'renamed']) write(name, `${name}\n`)
++    for (const name of ['kept', 'edited', 'staged', 'staged-only', 'deleted', 'renamed']) {
++      write(name, `${name}\n`)
++    }
+     git('add', '.')
+     git('commit', '-qm', 'Start')
+     git('switch', '-qc', 'work')
+@@ -234,13 +236,48 @@ describe('the checks that a change can turn red', () => {
+     write('staged', 'again\n')
+     git('add', 'staged')
+     git('rm', '-q', 'deleted')
++    write('staged-only', 'again\n')
++    git('add', 'staged-only')
++    write('staged-only', 'staged-only\n')
+     write('edited', 'again\n')
+     write('untracked', '')
+ 
+     expect(changedPaths(dir).toSorted()).toEqual(
+-      ['committed', 'deleted', 'edited', 'new name é', 'renamed', 'staged', 'untracked'].toSorted(),
++      [
++        'committed',
++        'deleted',
++        'edited',
++        'new name é',
++        'renamed',
++        'staged',
++        'staged-only',
++        'untracked',
++      ].toSorted(),
+     )
+   })
++
++  it('count from a tree that main held, for a branch that left another branch before its fix', () => {
++    const git = (...args) => gitIn(dir, ...args)
++    const commit = (text) => {
++      writeFileSync(join(dir, 'server'), text)
++      git('add', '.')
++      git('commit', '-qm', text)
++    }
++    git('init', '-q', '-b', 'main')
++    git('config', 'user.name', 'Maintainer')
++    git('config', 'user.email', 'maintainer@users.noreply.github.com')
++    commit('good')
++    git('switch', '-qc', 'work')
++    commit('red')
++    git('branch', 'stacked')
++    commit('fixed')
++    git('switch', '-q', 'main')
++    git('merge', '-q', '--no-ff', '--no-edit', 'work')
++    git('update-ref', 'refs/remotes/origin/main', 'HEAD')
++    expect(changedPaths(dir)).toEqual([])
++    git('switch', '-q', 'stacked')
++    expect(changedPaths(dir)).toEqual(['server'])
++  })
+ })
+ 
+ describe('the command', () => {

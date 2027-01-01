@@ -1,11 +1,12 @@
-import { spawn } from 'node:child_process'
-import { cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { connect, createServer } from 'node:net'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { CHECKS, runChecks, stopAll, takeTurn } from './gate.mjs'
+import { CHECKS, changedPaths, checksFor, runChecks, stopAll, takeTurn } from './gate.mjs'
 import { REPO_ROOT } from './repo-root.mjs'
+import { gitIn } from './scratch-repo.mjs'
 import { useTempDirs } from './temp-dirs.mjs'
 
 const tempDir = useTempDirs()
@@ -168,15 +169,124 @@ describe('the checks of the gate', () => {
   })
 })
 
+describe('the checks that a change can turn red', () => {
+  const ran = (...changed) => Object.keys(checksFor(changed).checks)
+  const EVERY = Object.keys(CHECKS)
+  const without = (...names) => EVERY.filter((name) => !names.includes(name))
+
+  it.each([
+    ['the app alone', ['apps/app/src/store.ts', 'docs/reviews/a.md'], without('server')],
+    ['the server, whose code an app test reads', ['apps/server/src/worker.ts'], EVERY],
+    ['the types that both share', ['packages/api-types/src/index.ts'], EVERY],
+    ['a script', ['scripts/gate.mjs'], without('server', 'app')],
+    ['documents', ['docs/merge-rules.md', 'README.md'], without('server', 'app')],
+    ['the app and a file at the root', ['apps/app/src/store.ts', 'pnpm-lock.yaml'], EVERY],
+    ['a file whose name only starts like one that is named', ['README.md.ts'], EVERY],
+  ])('for %s', (_, changed, expected) => {
+    expect(ran(...changed)).toEqual(expected)
+  })
+
+  it('are all of them, and whole, when git cannot tell what changed', () => {
+    expect(checksFor(null)).toEqual({ checks: CHECKS, skipped: [] })
+  })
+
+  it('leave out script tests by name for a change in a package, so that a new one runs', () => {
+    const { checks, skipped } = checksFor(['apps/app/src/store.ts'])
+    const [command, script, ...left] = checks.scripts
+    expect([command, script]).toEqual(CHECKS.scripts)
+    expect(left.length).toBeGreaterThan(0)
+    for (const option of left) {
+      expect(existsSync(join(REPO_ROOT, option.replace('--exclude=', ''))), option).toBe(true)
+    }
+    expect(skipped).toEqual(['server', `${left.length} files of scripts`])
+    for (const path of ['scripts/gate.mjs', 'evals/history/run.mjs', 'vitest.config.mjs']) {
+      expect(checksFor(['apps/app/src/store.ts', path]).checks.scripts).toEqual(CHECKS.scripts)
+    }
+  })
+
+  it('say what was left out, and how to run it', async () => {
+    await runChecks({ good: node('') }, { print, skipped: ['server'] })
+    expect(printed.at(-2)).toMatch(/server\. --all/)
+    expect(printed.at(-1)).toMatch(/all 1 checks passed/)
+  })
+
+  it('see each kind of change since the branch left `origin/main`, and none that main made', () => {
+    const git = (...args) => gitIn(dir, ...args)
+    const write = (name, text) => writeFileSync(join(dir, name), text)
+    git('init', '-q', '-b', 'main')
+    git('config', 'user.name', 'Maintainer')
+    git('config', 'user.email', 'maintainer@users.noreply.github.com')
+    expect(changedPaths(dir), 'with no origin/main').toBeNull()
+    for (const name of ['kept', 'edited', 'staged', 'deleted', 'renamed']) write(name, `${name}\n`)
+    git('add', '.')
+    git('commit', '-qm', 'Start')
+    git('switch', '-qc', 'work')
+    write('committed', '')
+    git('add', '.')
+    git('commit', '-qm', 'Work')
+    git('switch', '-q', 'main')
+    write('by-main', '')
+    git('add', '.')
+    git('commit', '-qm', 'Main')
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+    git('switch', '-q', 'work')
+    git('mv', 'renamed', 'new name é')
+    write('staged', 'again\n')
+    git('add', 'staged')
+    git('rm', '-q', 'deleted')
+    write('edited', 'again\n')
+    write('untracked', '')
+
+    expect(changedPaths(dir).toSorted()).toEqual(
+      ['committed', 'deleted', 'edited', 'new name é', 'renamed', 'staged', 'untracked'].toSorted(),
+    )
+  })
+})
+
 describe('the command', () => {
-  it('ends, and frees its turn, when the checks cannot start', async () => {
-    // A copy, on any free port: this suite also runs inside a gate, which holds the real one.
+  // A copy, on any free port: this suite also runs inside a gate, which holds the real one.
+  beforeEach(() => {
     cpSync(join(REPO_ROOT, 'scripts/lib'), join(dir, 'scripts/lib'), { recursive: true })
     const gate = readFileSync(join(REPO_ROOT, 'scripts/gate.mjs'), 'utf8')
     const onAnyPort = gate.replace(/(?<=const TURN_PORT = )\d+/, '0')
     expect(onAnyPort).not.toBe(gate)
     writeFileSync(join(dir, 'scripts/gate.mjs'), onAnyPort)
+  })
 
+  it('leaves out the suite that a change cannot reach and says so, and runs it with `--all`', () => {
+    const git = (...args) => gitIn(dir, ...args)
+    mkdirSync(join(dir, 'bin'))
+    writeFileSync(join(dir, 'bin/pnpm'), '#!/bin/sh\necho "$*" >> "$RAN"\n', { mode: 0o755 })
+    writeFileSync(join(dir, '.gitignore'), 'phon-gate-*\n')
+    git('init', '-q', '-b', 'main')
+    git('config', 'user.name', 'Maintainer')
+    git('config', 'user.email', 'maintainer@users.noreply.github.com')
+    git('add', '.')
+    git('commit', '-qm', 'Start')
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+    mkdirSync(join(dir, 'apps/app'), { recursive: true })
+    writeFileSync(join(dir, 'apps/app/store.ts'), '')
+    const gate = (...args) => {
+      const ran = join(dir, '.git', `ran${args.join('')}`)
+      const { stdout, status } = spawnSync('node', [join(dir, 'scripts/gate.mjs'), ...args], {
+        env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, RAN: ran },
+        encoding: 'utf8',
+        timeout: 20_000,
+      })
+      expect(status).toBe(0)
+      const commands = readFileSync(ran, 'utf8')
+      return {
+        app: commands.includes('@phon/app'),
+        server: commands.includes('@phon/server'),
+        said: /^left out.*server/m.test(stdout),
+      }
+    }
+
+    expect(gate()).toEqual({ app: true, server: false, said: true })
+    expect(gate('--all')).toEqual({ app: true, server: true, said: false })
+  })
+
+  it('ends, and frees its turn, when the checks cannot start', async () => {
     const child = spawn('node', [join(dir, 'scripts/gate.mjs')], {
       env: { ...process.env, TMPDIR: join(dir, 'missing') },
       timeout: 20_000,
