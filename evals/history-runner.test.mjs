@@ -87,18 +87,19 @@ describe('the look for what a session left', () => {
   it('says so when they never can be, and a session still ends by itself', async () => {
     const root = realpathSync.native(scratch())
     listAgesWith(root, 'exit 1')
-    await expect(endWorkIn([root])).rejects.toThrow('cannot list the processes')
-
     const said = vi.spyOn(console, 'error').mockImplementation(() => {})
     const stubborn = "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"
     const began = `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(stubborn)}], { stdio: 'inherit' }); console.log('42'); setTimeout(() => process.exit(), 200)`
-    const session = await runSession({
-      command: process.execPath,
-      args: ['-e', began],
-      cwd: root,
-      prompt: '',
-      minutes: 1,
-    })
+    const [session] = await Promise.all([
+      runSession({
+        command: process.execPath,
+        args: ['-e', began],
+        cwd: root,
+        prompt: '',
+        minutes: 1,
+      }),
+      expect(endWorkIn([root])).rejects.toThrow('cannot list the processes'),
+    ])
 
     expect(session).toMatchObject({ stream: '42\n', timedOut: false })
     expect(said).toHaveBeenCalledWith(expect.stringContaining('cannot list the processes'))
