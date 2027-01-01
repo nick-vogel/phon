@@ -250,13 +250,20 @@ test('a device token the push service rotates is registered', async () => {
 })
 
 test('a token that rotates while the first registration is under way is registered after it, and kept', async () => {
-  slowExpoAnswers.add('device-1')
+  let answerFirst = () => {}
+  heldExpoAnswers.set(
+    'device-1',
+    new Promise<void>((resolve) => {
+      answerFirst = resolve
+    }),
+  )
   await saveSession('session-a')
   const push = realPush()
   startSession(push)
   await waitFor(() => expect(requests).toEqual(['Expo token for device-1']))
   await firstTokenAnnounced()
   mockNative.emit('device-2')
+  answerFirst()
   await settle(4)
 
   expect(requests).toEqual([
