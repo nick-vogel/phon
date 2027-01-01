@@ -138,6 +138,7 @@ describe('a scratch tree', { timeout: 30_000 }, () => {
   // pnpm installs through such a link, in the tree and out of it.
   it.each([
     ['packages/types', false],
+    ['packages/types', true],
     ['packages', true],
   ])('refuses a checkout whose %s leads out of it, with install %s', (folder, install) => {
     put('.git/elsewhere/package.json', '{}\n')
