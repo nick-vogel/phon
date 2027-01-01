@@ -279,9 +279,9 @@ Not ready to open PR as-is. **2 MEDIUM merge blockers** (Confirmed Issue 1: uncl
 
 ## Remediation closure
 
-| Finding | What changed | Proof |
-| --- | --- | --- |
-| 1 | The grader knows the checkout by the path it was given and by where that path leads, and counts a folder inside either. | `recheck-5.test.mjs`, and `evals/history.test.mjs` |
-| 2 | What a gate said after the commit stands behind that gate. | the same two files |
+| Finding | What changed                                                                                                            | Proof                                              |
+| ------- | ----------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| 1       | The grader knows the checkout by the path it was given and by where that path leads, and counts a folder inside either. | `recheck-5.test.mjs`, and `evals/history.test.mjs` |
+| 2       | What a gate said after the commit stands behind that gate.                                                              | the same two files                                 |
 
 Findings 3 and 4 (LOW) are left for a follow-up.
