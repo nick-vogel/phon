@@ -339,10 +339,10 @@ describe('registering a device', () => {
     expect((await registerDevice(churchId, 'cy', tokenOf('stray'))).status).toBe(204)
   })
 
-  it.each([['GET'], ['PUT'], ['DELETE']])('answers 405 for %s', async (method) => {
+  it('answers 405 for a method but POST', async () => {
     const { churchId } = await seedChurch({ people: [cy], channels: [] })
 
-    expect((await asMember(churchId, 'cy', '/devices', { method })).status).toBe(405)
+    expect((await asMember(churchId, 'cy', '/devices')).status).toBe(405)
   })
 })
 

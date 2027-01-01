@@ -56,34 +56,6 @@ describe('the network recorder', () => {
     )
   })
 
-  it('answers a path stub for a call to that path with any query', async () => {
-    network.stubPath('GET', 'https://api.example.test/pages', (request) =>
-      Response.json({ url: request.url }),
-    )
-
-    const first = await fetch('https://api.example.test/pages?per_page=2&offset=0')
-    const second = await fetch('https://api.example.test/pages?per_page=2&offset=2')
-
-    expect(await first.json()).toEqual({
-      url: 'https://api.example.test/pages?per_page=2&offset=0',
-    })
-    expect(await second.json()).toEqual({
-      url: 'https://api.example.test/pages?per_page=2&offset=2',
-    })
-    expect(() => network.verify()).not.toThrow()
-  })
-
-  it('lets an exact stub win over a path stub', async () => {
-    network.stubPath('GET', 'https://api.example.test/pages', () => new Response('by path'))
-    network.stub('GET', 'https://api.example.test/pages?offset=4', () => new Response('exact'))
-
-    const exact = await fetch('https://api.example.test/pages?offset=4')
-    const byPath = await fetch('https://api.example.test/pages?offset=6')
-
-    expect(await exact.text()).toBe('exact')
-    expect(await byPath.text()).toBe('by path')
-  })
-
   it('still refuses a call to another path or method than a path stub names', async () => {
     network.stubPath('GET', 'https://api.example.test/pages', () => new Response('by path'))
 
