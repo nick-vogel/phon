@@ -42,7 +42,9 @@ module.exports = {
   // app: 31 to 39 s per first suite, measured with `jest --no-cache` locally and in CI on
   // 2026-12-01. Jest's 5 s default fails it there, and only there.
   testTimeout: 60_000,
-  maxWorkers: 2,
+  // CI's runner has 4 cores and nothing else on them. Two locally leave the laptop to the other
+  // worktrees.
+  maxWorkers: process.env.CI ? 4 : 2,
   moduleNameMapper: {
     // lucide-react-native 1.77's `exports` sends the `react-native` condition to an ES module
     // build (`.mjs`), which the preset's transform (`.js`, `.jsx`, `.ts`, `.tsx`) leaves as it
