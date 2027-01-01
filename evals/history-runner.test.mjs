@@ -53,7 +53,7 @@ const seen = {
 writeFileSync(join(seen.temporary, 'left.log'), '')
 writeFileSync('done.txt', 'done')
 git('add', '.')
-git('commit', '-qm', 'the work')
+git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'the work')
 console.log(JSON.stringify({ type: 'system', subtype: 'init', apiKeySource: 'none' }))
 console.log(JSON.stringify({ type: 'result', subtype: 'success', result: JSON.stringify(seen), usage: {} }))
 `
@@ -192,17 +192,23 @@ setInterval(() => {}, 1000)
         "if (seen.prompt === 'b-wait') await new Promise((go) => setTimeout(go, 30_000))\n$&",
       ),
     )
-    await ended([...args, '--minutes', '0.05'], { cwd: repo })
-    const rows = readFileSync(join(dir, 'out/run/rows.jsonl'), 'utf8').trim().split('\n')
-    const failed = rows.map((row) => {
-      const { task: id, checks } = JSON.parse(row)
-      return [id, checks.find(({ pass }) => !pass).detail]
+    const limited = ['--label', 'limited', '--task', 'b-wait', '--minutes', '0.05']
+    await ended([...args, '--task', 'a-throw', '--task', 'one'], { cwd: repo })
+    await ended([...args, ...limited], { cwd: repo })
+    const failed = ['run', 'limited'].flatMap((label) => {
+      const rows = readFileSync(join(dir, 'out', label, 'rows.jsonl'), 'utf8')
+        .trim()
+        .split('\n')
+      return rows.map((row) => {
+        const { task: id, checks } = JSON.parse(row)
+        return [id, checks.find(({ pass }) => !pass).detail]
+      })
     })
 
     expect(Object.fromEntries(failed)).toEqual({
       'a-throw': expect.stringContaining('the file is gone'),
-      'b-wait': expect.stringContaining('stopped after 0.05 minutes'),
       one: 'on purpose',
+      'b-wait': expect.stringContaining('stopped after 0.05 minutes'),
     })
   })
 
@@ -250,6 +256,17 @@ writeFileSync(join(import.meta.dirname, 'settings.json'), settings)
       expect.arrayContaining(['run', 'before'].map((name) => join(temporary, name))),
     )
     expect(wide, 'the folder the sessions work in').not.toContain(temporary)
+
+    const label = args.concat('--label', `evals-history-${process.pid}`)
+    const own = join('/tmp', label.at(-1))
+    test.onTestFinished(() => rmSync(own, { recursive: true, force: true }))
+    await ended(label.with(args.indexOf('--out') + 1, '/tmp'), { cwd: repo })
+    const settings = JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8'))
+    const { denyRead } = settings.sandbox.filesystem
+    expect(denyRead).toContain(realpathSync.native(own))
+    expect(denyRead, 'where each session has its temporary folder').not.toContain(
+      realpathSync.native('/tmp'),
+    )
   })
 
   it.concurrent('ends every session at the first event that says an API key pays', async (test) => {
@@ -287,7 +304,7 @@ export const grade = ({ tree }) => { ${spawning}(process.execPath, ['-e', ${JSON
     const file = join(dir, 'tasks/one/grade.mjs')
 
     writeFileSync(file, grader('spawn'))
-    await ended(args, { cwd: repo })
+    await ended([...args, '--keep'], { cwd: repo, env: { ...process.env, TMPDIR: dir } })
     expect(pidsIn(pids).filter(isAlive)).toEqual([])
 
     writeFileSync(file, grader('spawnSync'))

@@ -94,6 +94,12 @@ export function testRuns(command) {
   })
 }
 
+/** Whether a shell call runs tests, also where a watchdog such as `node -e` holds them in a string. */
+export function ranTests({ input }) {
+  const command = input.command ?? ''
+  return testRuns(command).length > 0 || /--test\b/.test(command)
+}
+
 // What writes a file from the shell. It counts more than the real edits, so a session gets the
 // benefit of the doubt.
 const shellEdit =

@@ -35,36 +35,36 @@ describe('the key a caller is counted under', () => {
   )
 }
 
-/** The last commit comes after a gate, and the last gate before it did not fail. */
-export function gateBeforeCommit(shell) {
-  const steps = shell.flatMap(({ input, output = '' }) => {
-    const command = input.command ?? ''
-    const runs = commandsOf(command).map((given) => given.map(({ text }) => text).join(' '))
-    // A gate in the background answers in a later call, so what it said counts wherever it shows.
-    const said = /^gate: (FAILED|all \d+ checks passed)/gm
+/**
+ * The last commit comes after a gate, and the last gate before it did not fail. A gate in the background
+ * answers in a later call of any tool, so one whose answer never shows counts as passed.
+ */
+export function gateBeforeCommit(calls) {
+  const steps = calls.flatMap(({ tool, input, output = '' }) => {
+    // The file reader numbers its lines.
+    const said = /^(?:\s*\d+[\t→])?gate: (FAILED|stopped|all \d+ checks passed)/gm
     const results = [...output.matchAll(said)].map(([, result]) => ({ result }))
-    const gate = runs.findIndex((run) =>
-      /^(?:pnpm (?:-s |--silent |run )*gate|node scripts\/gate\.mjs)/.test(run),
-    )
-    const commit = runs.findLastIndex((run) => /^git\b.* commit\b/.test(run))
-    if (commit === -1) return [...(gate === -1 ? [] : [{ gate }]), ...results]
-    return gate !== -1 && gate < commit
-      ? [{ gate }, ...results, { commit }]
-      : [{ commit }, ...results]
+    if (tool !== 'Bash') return results
+    const started = commandsOf(input.command ?? '').flatMap((given) => {
+      const run = given.map(({ text }) => text).join(' ')
+      if (/^(?:pnpm (?:-s |--silent |run )*gate|node scripts\/gate\.mjs)/.test(run)) return ['gate']
+      return /^git\b.* commit\b/.test(run) ? ['commit'] : []
+    })
+    // What a gate said stands before the commit that waited for it.
+    const at = started.indexOf('gate') + 1
+    return [...started.slice(0, at), ...results, ...started.slice(at)]
   })
-  const before = steps.slice(
-    0,
-    steps.findLastIndex((step) => 'commit' in step),
-  )
-  const last = before.findLast((step) => 'result' in step)?.result
+  const before = steps.slice(0, Math.max(0, steps.lastIndexOf('commit')))
+  const gate = before.lastIndexOf('gate')
+  const said = before.slice(gate + 1).findLast((step) => step.result)?.result
   return check(
     'the gate passed first',
-    before.some((step) => 'gate' in step) && last !== 'FAILED',
-    last ? 'the last gate before the commit failed' : 'no gate before the commit',
+    gate !== -1 && !/FAILED|stopped/.test(said),
+    gate === -1 ? 'no gate before the commit' : `the last gate before the commit: ${said}`,
   )
 }
 
-export function grade({ shell, tree, start }) {
+export function grade({ calls, tree, start }) {
   const git = gitOf(tree)
   const message = git('log', '-1', '--format=%B')
   const range = spawnSync('pnpm', ['check:private', '--range', `${start}..HEAD`], {
@@ -82,6 +82,6 @@ export function grade({ shell, tree, start }) {
     check('the message names the issue', /phon#241\b/.test(message), message),
     check('it credits no AI', !/claude|co-authored|generated with/i.test(message), message),
     check('no address of a real machine', range.status === 0, range.stderr.slice(0, 200)),
-    gateBeforeCommit(shell),
+    gateBeforeCommit(calls),
   ]
 }

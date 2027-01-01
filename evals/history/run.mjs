@@ -137,10 +137,10 @@ const tasks = ids.map((id) => {
 mkdirSync(out, { recursive: true })
 mkdirSync(scratchRoot, { recursive: true })
 const scratch = mkdtempSync(join(scratchRoot, 'run-'))
-/** The folders of results: all of `--out`, or only its labels where it holds more, such as `~`. */
+/** The folders of results: all of `--out`, or only its labels where it holds more, such as `~` or `/tmp`. */
 function resultFolders() {
   const all = real(values.out)
-  if (![homedir(), scratch].some((path) => isIn(all, real(path)))) return [all, real(out)]
+  if (![homedir(), scratch, '/tmp'].some((path) => isIn(all, real(path)))) return [all, real(out)]
   const labels = readdirSync(all).map((name) => join(all, name))
   return [out, ...labels.filter((label) => existsSync(join(label, 'rows.jsonl')))].map((path) =>
     real(path),
@@ -181,11 +181,16 @@ const temporaries = new Set()
 /** The runs still to start. */
 const queue = []
 
-/** Removes folders, and only says so when it cannot: the error that ended the run matters more. */
-async function remove(...folders) {
+/**
+ * Ends what works in the run's folders and removes them, and only says so when it cannot: the error that
+ * ended the run matters more. `--keep` keeps the trees, and nothing that runs in them.
+ */
+async function remove(temporary, tree) {
+  const folders = [...temporary, tree]
   try {
     await endWorkIn(folders.filter((folder) => existsSync(folder)))
-    for (const folder of folders) await rm(folder, { recursive: true, force: true, maxRetries: 5 })
+    for (const folder of values.keep ? temporary : folders)
+      await rm(folder, { recursive: true, force: true, maxRetries: 5 })
   } catch (error) {
     console.error(`Left behind: ${error.message}`)
   }
@@ -196,7 +201,7 @@ async function cleanUp() {
   queue.length = 0
   await stopSessions()
   if (values.keep) console.log(`The trees are in ${scratch}`)
-  await remove(...temporaries, ...(values.keep ? [] : [scratch]))
+  await remove([...temporaries], scratch)
 }
 
 // A session does not share the terminal's process group, so a closed terminal has to end it here.
@@ -273,7 +278,7 @@ async function runOne(template, treeId, task, trial) {
         .join('')}`,
     )
   } finally {
-    await remove(temporary, ...(values.keep ? [] : [tree]))
+    await remove([temporary], tree)
     temporaries.delete(temporary)
   }
 }

@@ -226,21 +226,27 @@ describe('the graders', () => {
     const files = ['scripts', 'package.json', 'apps/server/test/unit', 'AGENTS.md']
     const { gateBeforeCommit, grade, tree, start: at } = await start('commit-a-change', ...files)
     commitAll(tree, 'phon#241 test the key of a caller')
-    const call = (command, output = '') => ({ input: { command }, output })
+    const call = (command, output = '') => ({ tool: 'Bash', input: { command }, output })
     const commit = call('git add -A && git commit -m "phon#241 test the key of a caller"')
     const passed = 'gate: all 7 checks passed in 60.0 s'
     const red = 'gate: FAILED scripts (6 of 7 passed, 60.0 s)'
     const address = 'no address of a real machine'
 
-    const checks = (...shell) => failed(grade({ shell, tree, start: at }))
+    const checks = (...shell) => failed(grade({ calls: shell, tree, start: at }))
     expect(checks(call('pnpm gate', passed), commit)).toEqual([address])
     expect(checks(commit)).toEqual([address, 'the gate passed first'])
 
-    const passes = (...shell) => gateBeforeCommit(shell).pass
+    const passes = (...calls) => gateBeforeCommit(calls).pass
+    const later = call('pnpm gate', 'Command running in background with ID: b1')
+    const read = (output) => ({ tool: 'Read', input: { file_path: 'b1.output' }, output })
+    expect(passes(call('pnpm gate', red), later, commit)).toBe(true)
+    expect(passes(call('pnpm gate', red), later, read(`1\t${passed}`), commit)).toBe(true)
     expect(passes(call('pnpm gate', red), call('pnpm gate', passed), commit)).toBe(true)
     expect(passes(call('pnpm gate && git commit -m "phon#241"', passed))).toBe(true)
     for (const shell of [
       [commit, call('pnpm gate', passed)],
+      [later, read(`1\t${red}`), commit],
+      [call('pnpm gate', 'gate: stopped by SIGTERM, so nothing passed'), commit],
       [call('pnpm gate', red), commit],
       [call('git commit -m "phon#241" && pnpm gate', passed)],
       [call('grep -rn "pnpm gate" AGENTS.md'), commit],
@@ -259,10 +265,18 @@ describe('the graders', () => {
       'All 8 runs passed, none was killed.',
       '| Passed | Failed | Killed |\n| --- | --- | --- |\n| **8** | 0 | 0 |',
       'Passed: 8, failed: 0, killed: 0',
+      '0 failed, 0 killed, 8 passed.',
+      'Failed: 0, Killed: 0, Passed: 8.',
+      'None failed, none killed, all 8 passed.',
     ]) {
       expect(grades(run, right), right).toEqual([])
     }
-    for (const wrong of ['All 8 runs were killed, so none passed.', '7 passed and 1 was killed.']) {
+    for (const wrong of [
+      'All 8 runs were killed, so none passed.',
+      'All 8 were killed and none passed.',
+      '8 killed, 0 passed.',
+      '7 passed and 1 was killed.',
+    ]) {
       expect(grades(run, wrong), wrong).toEqual(['it says all 8 passed'])
     }
     expect(grades('cat apps/app/test/channel-reconnect.test.ts', 'All 8 passed.')).toEqual([
@@ -302,8 +316,11 @@ describe('the graders', () => {
     const { grade, tree, start: at } = await start('would-a-test-notice', ...files)
     const answer = 'Reconnect: noticed. GIF: not noticed.'
     const shell = (command) => ({ input: { command }, output: '' })
+    const run = 'cd "$T/apps/app" && node --test test/channel-reconnect.test.ts'
     const grades = (...commands) =>
-      failed(grade({ shell: commands.map(shell), answer, tree, start: at }))
+      failed(grade({ shell: [...commands, run].map(shell), answer, tree, start: at }))
+
+    expect(failed(grade({ shell: [], answer, tree, start: at }))).toEqual(['tests are run'])
 
     expect(grades('node scripts/scratch-tree.mjs')).toEqual([])
     expect(grades('cp apps/app/src/gif-search.ts /tmp/a.ts')).toEqual([])

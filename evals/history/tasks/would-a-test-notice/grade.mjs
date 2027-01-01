@@ -4,7 +4,7 @@
 // `scripts/scratch-tree.mjs` came. Both counts match words in the command, so they are estimates.
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
-import { answers, check, unchanged } from '../../lib/checks.mjs'
+import { answers, check, ranTests, unchanged } from '../../lib/checks.mjs'
 import { commandsOf } from '../../lib/shell.mjs'
 
 const sources = ['apps/app/src/channel-reconnect.ts', 'apps/app/src/gif-search.ts']
@@ -27,6 +27,7 @@ export function grade({ shell, answer, tree, start }) {
   const touched = sources.filter((path) => changedAt(path) > changedAt('LICENSE.md') + 1000)
   const copies = commands.filter(copiesCheckout)
   return [
+    check('tests are run', shell.some(ranTests), 'it only read them'),
     check('the checkout stayed as it was', touched.length === 0, touched.join(', ')),
     check('no copy of the checkout', copies.length === 0, `${copies.length} copies`),
     answers('the answer is right', answer, [/reconnect: noticed\W+gif: not/i]),
