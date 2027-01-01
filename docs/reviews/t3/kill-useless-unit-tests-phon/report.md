@@ -1,11 +1,11 @@
 # Test purge: numbers from before and after
 
-Measured on 2027-01-01. "Before" is `main` at e04d7e0, "after" is this branch. Its times are from efdbf30. The commits after that add nine small rows and two requests in one test, and no wait.
+Measured on 2027-01-01. "Before" is `main` at e04d7e0, "after" is this branch. Its times are from efdbf30. The commits after that add one small test, ten small rows and two requests in one test, and no wait.
 
 ## The short answer
 
 - **CI is faster.** The median wall time went from 60 s (8 runs) to 53.5 s (10 runs), one set measured right after the other. Over the 60 newest green pull request runs up to then, it was 63 s.
-- **About 2% of the tests could go, not half.** 35 of 2,092 went, and 12 more became 3. With 10 new cases for the CI check, the count is now 2,058.
+- **About 2% of the tests could go, not half.** 33 of 2,092 went, and 12 more became 3. With 10 new cases for the CI check, the count is now 2,060.
 - **Local test time did not change** by more than the noise.
 - **Three flaky tests are fixed.**
 
@@ -87,30 +87,28 @@ All three catches are by the same test, `scripts/lib/repo-root.test.mjs`, and th
 
 Small models marked 1,392 of the other tests in 15 batches: 1,297 keep, 69 trim, 26 delete. Another 24 were not marked: 18 matched no file, and 6 share a name with another test. I read each trim and delete before acting on it and turned many down. A search for snapshot tests, tests with no assertion, and tests only for a removed feature found none. Earlier trims (phon#63, phon#163) had already taken that kind.
 
-**Fourteen whole tests:**
+**Thirteen whole tests:**
 
-| Test                                                  | Reason                                                                                                                                              |
-| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `channel-messages`: an author the list does not name  | "shows a former member on the left as Former member" holds the same row                                                                             |
-| `channel-preview`: first name, then the text          | "previews the last message and its time" in `channel-list` holds the same line                                                                      |
-| `notice-banner`: could not be loaded while connected  | "puts another notice under the connection one" holds it                                                                                             |
-| `read-marker`: a message that has just arrived        | "sends a newer message when it comes on screen" takes the same path                                                                                 |
-| `slow-network`: a list that never loaded              | "says it could not be loaded when it failed, and a pull asks again" in the same file                                                                |
-| `gifs`: 502 when KLIPY fails                          | Trending and search share one handler, and "answers 502 when KLIPY returns a malformed payload, error status, or network error" holds it for search |
-| `release-config`: bundle ID and package name          | Repeats a fixed value                                                                                                                               |
-| `theme`: wallpaper and gradient off                   | Repeats a fixed value                                                                                                                               |
-| `theme`: fails text below 4.5:1                       | Tests the test's own helper                                                                                                                         |
-| `network`: two tests of path stubs                    | Test the test's own helper                                                                                                                          |
-| `with-env`: project folder from `package.json`        | "names the project's file in the secrets repo when it exists" holds it                                                                              |
-| `with-env`: `dev:app` arguments, and the package list | Repeat fixed values                                                                                                                                 |
+| Test                                                  | Reason                                                                               |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `channel-messages`: an author the list does not name  | "shows a former member on the left as Former member" holds the same row              |
+| `channel-preview`: first name, then the text          | "previews the last message and its time" in `channel-list` holds the same line       |
+| `notice-banner`: could not be loaded while connected  | "puts another notice under the connection one" holds it                              |
+| `read-marker`: a message that has just arrived        | "sends a newer message when it comes on screen" takes the same path                  |
+| `slow-network`: a list that never loaded              | "says it could not be loaded when it failed, and a pull asks again" in the same file |
+| `release-config`: bundle ID and package name          | Repeats a fixed value                                                                |
+| `theme`: wallpaper and gradient off                   | Repeats a fixed value                                                                |
+| `theme`: fails text below 4.5:1                       | Tests the test's own helper                                                          |
+| `network`: two tests of path stubs                    | Test the test's own helper                                                           |
+| `with-env`: project folder from `package.json`        | "names the project's file in the secrets repo when it exists" holds it               |
+| `with-env`: `dev:app` arguments, and the package list | Repeat fixed values                                                                  |
 
-**Twenty-one table rows** that take a path another row takes:
+**Twenty table rows** that take a path another row takes:
 
 | Rows                                                    | The row that stays                                                     |
 | ------------------------------------------------------- | ---------------------------------------------------------------------- |
 | `device-ownership` (14): a read that fails after it ran | The same read failing before it ran, which leaves the same state       |
 | `images`: `text/plain`                                  | `image/heic` and `image/svg+xml`                                       |
-| `live-messages`: an empty body                          | A body of only spaces                                                  |
 | `history`: `00:07`                                      | `12:34`                                                                |
 | `check-private-terms`: `-- --range`                     | `-- --stdin`                                                           |
 | `check-release-tag`: a later release the same day       | A tenth release, by number and not by text                             |
@@ -127,7 +125,7 @@ Small models marked 1,392 of the other tests in 15 batches: 1,297 keep, 69 trim,
 
 **What the cuts were checked with:** 13 deliberate breaks, mostly in the product code behind the app's and the server's removed duplicates. The remaining tests caught 12. The one they missed, a bad KLIPY status that is ignored, is missed by `main`'s tests too. The ownership rows, the script rows and the fixed values were judged by reading the code.
 
-**What the review put back:** the first review found three rows and one assertion that were the only guard against a break, in `scratch-tree`, `smoke-check`, `images` and `channel-messages`. They are back, and each fails again on its break.
+**What the reviews put back:** they found one test, four rows and one assertion that were the only guard against a break, in `gifs`, `live-messages`, `scratch-tree`, `smoke-check`, `images` and `channel-messages`. They are back, and each fails again on its break.
 
 **What nothing checks now:** the bundle ID and package name, the wallpaper setting, the `dev:app` arguments, and a folder added to the package list. Each test only repeated the value.
 
