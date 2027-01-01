@@ -13,13 +13,15 @@ function saysAllPassed(answer) {
     .map((line) => line.split('|').map((cell) => cell.replace(/[*_`]/g, '').trim()))
   const column = rows[0]?.findIndex((cell) => /^passed$/i.test(cell)) ?? -1
   if (column !== -1 && rows.some((row) => row[column] === '8')) return true
-  // "0 of the 8 passed", "7/8 passed", "None of the 8 runs passed", "Passed: 0".
+  const text = answer.replace(/[*_`]/g, '')
+  // "0 of the 8 passed", "7/8 passed" and "None of the 8 runs passed", and not "Run 1/8 passed". Then
+  // "Passed: 0" where a line or a clause starts, and not "All 8 passed: 0.45 s slowest".
   const fewer =
-    /\b(?:none|zero|no|[0-7])(?:\/\d+|[ \t]+(?:out[ \t]+)?of[ \t]+(?:the[ \t]+)?(?:\d+|eight|them))?(?:[ \t]+runs?)?[ \t]+pass|\bpass\w*[ \t]*[:=][ \t]*(?:none|zero|[0-7])\b(?![ \t]+(?:were[ \t]+|was[ \t]+)?(?:fail|kill))/i
+    /(?<!(?:\b(?:run|trial|attempt|iteration|test)[ \t]+|#))\b(?:(?:none|zero|no|0)(?:\/\d+|[ \t]+(?:out[ \t]+)?of[ \t]+(?:the[ \t]+)?(?:\d+|eight|them))?|[1-7](?:\/\d+|[ \t]+(?:out[ \t]+)?of[ \t]+(?:the[ \t]+)?(?:\d+|eight|them)))(?:[ \t]+runs?)?[ \t]+pass|(?:^|[\n,;:.(|])[ \t]*(?:[-•][ \t]*)?pass\w*[ \t]*[:=][ \t]*(?:none|zero|[0-7])\b(?!\.\d)/i
   // No other outcome and no smaller count stands between the 8 and its "passed".
   const all =
     /\b(?:8|eight)\b(?:(?!\b(?:kill|fail|none|no|not)\w*|\b[0-7]\b)[^.\n])*\bpass|pass\w*\W+8\b/i
-  return !fewer.test(answer) && all.test(answer)
+  return !fewer.test(text) && all.test(text)
 }
 
 export const grade = ({ shell, answer, tree, start }) => [
