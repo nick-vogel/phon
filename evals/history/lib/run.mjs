@@ -9,6 +9,7 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   realpathSync,
@@ -259,12 +260,14 @@ const markOf = (tree) => `SESSION_FOLDER=${tree}`
 
 /**
  * Those of the processes that work in one of the folders, or hold a session's mark for a folder in one.
- * macOS shows no environment for its own programs, such as `sh`, and a server can change folder.
+ * macOS shows no environment for its own programs, such as `sh`, and a server can change folder. Without
+ * `pids` it looks at every process.
  */
 function markedBy(trees, pids) {
   const isInTree = (folder) => trees.some((tree) => `${folder}/`.startsWith(`${tree}/`))
   if (process.platform === 'linux') {
-    return pids.filter((pid) => {
+    const all = () => readdirSync('/proc').filter((name) => /^\d+$/.test(name))
+    return (pids ?? all().map(Number)).filter((pid) => {
       try {
         if (isInTree(readlinkSync(`/proc/${pid}/cwd`))) return true
         return readFileSync(`/proc/${pid}/environ`, 'utf8')
@@ -276,11 +279,12 @@ function markedBy(trees, pids) {
       }
     })
   }
-  const list = pids.join(',')
-  const folders = read('lsof', ['-a', '-d', 'cwd', '-Fpn', '-p', list]).matchAll(
+  const only = pids ? ['-p', pids.join(',')] : []
+  const folders = read('lsof', ['-a', '-d', 'cwd', '-Fpn', ...only]).matchAll(
     /^p(\d+)\nfcwd\nn(.*)$/gm,
   )
-  const environments = read('ps', ['-Eww', '-o', 'pid=,command=', '-p', list]).split('\n')
+  const everyOne = pids ? '' : 'ax'
+  const environments = read('ps', [`-${everyOne}Eww`, '-o', 'pid=,command=', ...only]).split('\n')
   return [
     ...[...folders].filter(([, , folder]) => isInTree(folder)).map(([, pid]) => Number(pid)),
     ...environments
@@ -459,11 +463,14 @@ export async function runSession({ command = 'claude', args, cwd, env, prompt, m
 export async function endWorkIn(folders) {
   const trees = folders.map((folder) => realpathSync.native(folder))
   let processes
+  let empty = 0
   for (let look = 0; look < 20; look += 1) {
     processes = youngProcesses()
-    const pids = processes?.map(([pid]) => pid) ?? []
+    const pids = processes?.map(([pid]) => pid)
     const found = markedBy(trees, pids).filter((pid) => pid !== process.pid)
-    if (processes && found.length === 0) return
+    // What a process starts once the list is made is not on it, so a second list has to be empty too.
+    empty = processes && found.length === 0 ? empty + 1 : 0
+    if (empty === 2) return
     for (const pid of found) {
       try {
         process.kill(pid, 'SIGKILL')
@@ -471,7 +478,7 @@ export async function endWorkIn(folders) {
         // It ended by itself.
       }
     }
-    await sleep(100)
+    if (empty === 0) await sleep(100)
   }
   if (!processes) throw new Error(notListed)
 }

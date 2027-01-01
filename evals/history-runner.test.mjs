@@ -31,6 +31,12 @@ function scratch(whenDone = onTestFinished) {
   return dir
 }
 
+const pidsIn = (dir) =>
+  readdirSync(dir)
+    .filter((name) => name.startsWith('pid-'))
+    .map((name) => Number(name.slice(4)))
+const isAlive = (pid) => spawnSync('kill', ['-0', String(pid)]).status === 0
+
 describe('the look for what a session left', () => {
   /** A process of a session of `root` that works elsewhere, which only its environment gives away. */
   async function leftBy(root) {
@@ -44,18 +50,21 @@ describe('the look for what a session left', () => {
     return new Promise((resolve) => child.on('exit', (_, signal) => resolve(signal)))
   }
 
-  /** Puts a `ps` first on the `PATH` that runs `script` in place of the one that lists ages. */
-  function listAgesWith(root, script) {
+  /** Puts a program first on the `PATH` that runs `script` in its place. */
+  function putInPlaceOf(name, root, script) {
     const folder = join(root, 'bin')
     mkdirSync(folder)
-    const text = `#!/bin/sh\ncase "$*" in *etime*) ;; *) exec /bin/ps "$@" ;; esac\n${script}\n`
-    writeFileSync(join(folder, 'ps'), text, { mode: 0o755 })
+    writeFileSync(join(folder, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 })
     vi.stubEnv('PATH', `${folder}:${process.env.PATH}`)
     onTestFinished(() => {
       vi.unstubAllEnvs()
       vi.restoreAllMocks()
     })
   }
+
+  /** Runs `script` in place of the `ps` that lists ages. */
+  const listAgesWith = (root, script) =>
+    putInPlaceOf('ps', root, `case "$*" in *etime*) ;; *) exec /bin/ps "$@" ;; esac\n${script}`)
 
   it('finds it also when the Mac sleeps for a day while it lists the processes', async () => {
     const root = realpathSync.native(scratch())
@@ -84,27 +93,71 @@ describe('the look for what a session left', () => {
     expect(await Promise.race([ended, 'still runs'])).toBe('SIGKILL')
   })
 
-  it('says so when they never can be, and a session still ends by itself', async () => {
+  // Linux reads /proc for each process, and has no such gap between two programs.
+  it.runIf(process.platform === 'darwin')(
+    'finds what a program started and left behind in the middle of a look',
+    async () => {
+      const root = realpathSync.native(scratch())
+      const tree = join(root, 'tree')
+      mkdirSync(tree)
+      const [go, pids] = [join(root, 'go'), join(root, 'pids')]
+      mkdirSync(pids)
+      const left = `require('node:fs').writeFileSync('${pids}/pid-' + process.pid, ''); setInterval(() => {}, 1000)`
+      const launcher = `setInterval(() => {
+        if (!require('node:fs').existsSync('${go}')) return
+        require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(left)}], { stdio: 'ignore', detached: true }).unref()
+        process.exit()
+      }, 20)`
+      // The list of processes is made by now, and holds the launcher alone.
+      putInPlaceOf(
+        'lsof',
+        root,
+        `touch '${go}'; until ls '${pids}' | grep -q pid; do sleep 0.02; done; exec /usr/sbin/lsof "$@"`,
+      )
+      const started = spawn(process.execPath, ['-e', launcher], { cwd: tree, stdio: 'ignore' })
+      onTestFinished(() => {
+        started.kill('SIGKILL')
+        for (const pid of pidsIn(pids).filter(isAlive)) process.kill(pid, 'SIGKILL')
+      })
+      await new Promise((resolve) => started.on('spawn', resolve))
+      await endWorkIn([tree])
+
+      expect(pidsIn(pids)).toHaveLength(1)
+      await vi.waitFor(() => expect(pidsIn(pids).filter(isAlive)).toEqual([]))
+    },
+  )
+
+  it('says so when they never can be, and still ends what it can find', async () => {
     const root = realpathSync.native(scratch())
+    // One folder for each way to end a process, so that neither does the work of the other.
+    const [own, elsewhere] = [join(root, 'own'), join(root, 'elsewhere')]
+    for (const folder of [own, elsewhere]) mkdirSync(folder)
     listAgesWith(root, 'exit 1')
     const said = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const stubborn = "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"
-    const began = `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(stubborn)}], { stdio: 'inherit' }); console.log('42'); setTimeout(() => process.exit(), 200)`
+    const stubborn = `process.on('SIGTERM', () => {}); require('node:fs').writeFileSync('${own}/pid-' + process.pid, ''); setInterval(() => {}, 1000)`
+    const began = `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(stubborn)}], { stdio: 'inherit' })
+      console.log('42')
+      setInterval(() => require('node:fs').readdirSync('${own}').length && process.exit(), 20)`
+    onTestFinished(() => {
+      for (const pid of pidsIn(own).filter(isAlive)) process.kill(pid, 'SIGKILL')
+    })
+    const left = leftBy(elsewhere)
     const [session] = await Promise.all([
       runSession({
         command: process.execPath,
         args: ['-e', began],
-        cwd: root,
+        cwd: own,
         prompt: '',
         minutes: 1,
       }),
-      expect(endWorkIn([root])).rejects.toThrow('cannot list the processes'),
+      expect(endWorkIn([elsewhere])).rejects.toThrow('cannot list the processes'),
     ])
 
     expect(session).toMatchObject({ stream: '42\n', timedOut: false })
     expect(said).toHaveBeenCalledWith(expect.stringContaining('cannot list the processes'))
-    const inFolder = spawnSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8' }).stdout
-    expect(inFolder).not.toContain(`-e ${stubborn}`)
+    expect(pidsIn(own)).toHaveLength(1)
+    await vi.waitFor(() => expect(pidsIn(own).filter(isAlive)).toEqual([]))
+    expect(await Promise.race([left, 'still runs'])).toBe('SIGKILL')
   })
 })
 
@@ -207,12 +260,6 @@ console.log(JSON.stringify({ type: 'system', subtype: 'init', apiKeySource: '${p
 writeFileSync('${pidFile}-' + process.pid, '')
 setInterval(() => {}, 1000)
 `
-
-  const pidsIn = (dir) =>
-    readdirSync(dir)
-      .filter((name) => name.startsWith('pid-'))
-      .map((name) => Number(name.slice(4)))
-  const isAlive = (pid) => spawnSync('kill', ['-0', String(pid)]).status === 0
 
   it.concurrent('gives the session the edited tree, with no history, remote or evals, and writes a row', async (test) => {
     const { dir, result, status } = await run(test.onTestFinished)
