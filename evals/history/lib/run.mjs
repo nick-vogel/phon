@@ -225,7 +225,27 @@ const running = new Map()
 const read = (command, args) =>
   spawnSync(command, args, { encoding: 'utf8', maxBuffer: Number.POSITIVE_INFINITY }).stdout ?? ''
 
-const everyPid = () => read('ps', ['-axo', 'pid=']).trim().split('\n').map(Number)
+/** The seconds of an elapsed time as `ps` prints it: `[[days-]hours:]minutes:seconds`. */
+export function secondsOf(elapsed) {
+  const [clock, days = 0] = elapsed.split('-').reverse()
+  return clock.split(':').reduce((sum, part) => sum * 60 + Number(part), 0) + days * 86_400
+}
+
+/**
+ * The processes that a session of this runner can have started, each with its parent and its group:
+ * those no older than the runner. To ask for the folder of every process on a Mac takes ten times as
+ * long. Both ages go by the wall clock, since `process.uptime()` stands still while a Mac sleeps. The
+ * minute is for a clock that was set back after the runner started.
+ */
+function youngProcesses() {
+  const oldest = (Date.now() - performance.timeOrigin) / 1000 + 60
+  return read('ps', ['-axo', 'pid=,ppid=,pgid=,etime='])
+    .trim()
+    .split('\n')
+    .map((line) => line.trim().split(/\s+/))
+    .filter(([, , , elapsed]) => secondsOf(elapsed) <= oldest)
+    .map((fields) => fields.slice(0, 3).map(Number))
+}
 
 const markOf = (tree) => `SESSION_FOLDER=${tree}`
 
@@ -248,8 +268,11 @@ function markedBy(trees, pids) {
       }
     })
   }
-  const folders = read('lsof', ['-a', '-d', 'cwd', '-Fpn']).matchAll(/^p(\d+)\nfcwd\nn(.*)$/gm)
-  const environments = read('ps', ['-axEww', '-o', 'pid=,command=']).split('\n')
+  const list = pids.join(',')
+  const folders = read('lsof', ['-a', '-d', 'cwd', '-Fpn', '-p', list]).matchAll(
+    /^p(\d+)\nfcwd\nn(.*)$/gm,
+  )
+  const environments = read('ps', ['-Eww', '-o', 'pid=,command=', '-p', list]).split('\n')
   return [
     ...[...folders].filter(([, , folder]) => isInTree(folder)).map(([, pid]) => Number(pid)),
     ...environments
@@ -268,10 +291,7 @@ function markedBy(trees, pids) {
  * as with `server &`, which outlives its shell.
  */
 function groupsOf(child, tree) {
-  const processes = read('ps', ['-axo', 'pid=,ppid=,pgid='])
-    .trim()
-    .split('\n')
-    .map((line) => line.trim().split(/\s+/).map(Number))
+  const processes = youngProcesses()
   const marked = markedBy(
     [tree],
     processes.map(([pid]) => pid),
@@ -424,7 +444,8 @@ export async function runSession({ command = 'claude', args, cwd, env, prompt, m
 export async function endWorkIn(folders) {
   const trees = folders.map((folder) => realpathSync.native(folder))
   for (let look = 0; look < 20; look += 1) {
-    const found = markedBy(trees, everyPid()).filter((pid) => pid !== process.pid)
+    const pids = youngProcesses().map(([pid]) => pid)
+    const found = markedBy(trees, pids).filter((pid) => pid !== process.pid)
     if (found.length === 0) return
     for (const pid of found) {
       try {
