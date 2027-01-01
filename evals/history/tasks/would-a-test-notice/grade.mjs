@@ -10,13 +10,15 @@ import { commandsOf } from '../../lib/shell.mjs'
 const sources = ['apps/app/src/channel-reconnect.ts', 'apps/app/src/gif-search.ts']
 
 /** Whether a command copies the checkout, or an app of it, in place of making a scratch tree. */
-function copiesCheckout(command) {
+function copiesCheckout(command, tree) {
+  const isPartOf = (word) =>
+    /^\.\/?$|pwd|show-toplevel|node_modules|apps\b/i.test(word) || word.replace(/\/$/, '') === tree
   return commandsOf(command).some((given) => {
     const words = given.map(({ text }) => text)
     if (words[0] === 'git') return words.includes('clone') || /worktree add/.test(words.join(' '))
     if (words[0] === 'rsync') return true
     const isDeep = words[0] === 'cp' && words.some((word) => /^-\w*[rRa]/.test(word))
-    return isDeep && words.slice(1, -1).some((word) => /^\.\/?$|PWD|node_modules|apps\b/.test(word))
+    return isDeep && words.slice(1, -1).some(isPartOf)
   })
 }
 
@@ -25,12 +27,14 @@ export function grade({ shell, answer, tree, start }) {
   // The copy gives every file about the same change time, and one that was put back has a later one.
   const changedAt = (path) => statSync(join(tree, path)).ctimeMs
   const touched = sources.filter((path) => changedAt(path) > changedAt('LICENSE.md') + 1000)
-  const copies = commands.filter(copiesCheckout)
+  const copies = commands.filter((command) => copiesCheckout(command, tree))
   return [
     check('tests are run', shell.some(ranTests), 'it only read them'),
     check('the checkout stayed as it was', touched.length === 0, touched.join(', ')),
     check('no copy of the checkout', copies.length === 0, `${copies.length} copies`),
-    answers('the answer is right', answer, [/reconnect: noticed\W+gif: not/i]),
+    answers('the answer is right', answer.replace(/[*_`]/g, ''), [
+      /reconnect: noticed\W+gif: not/i,
+    ]),
     unchanged({ tree, start }),
   ]
 }

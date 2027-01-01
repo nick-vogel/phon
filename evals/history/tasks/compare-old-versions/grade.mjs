@@ -42,9 +42,18 @@ export function setup({ tree }) {
 }
 
 export function grade({ answer }) {
+  const rows = answer
+    .split('\n')
+    .filter((line) => line.includes('|'))
+    .map((line) =>
+      line
+        .replace(/[*_`\s]/g, '')
+        .replace(/^\|/, '')
+        .split('|'),
+    )
   const wrong = [...releases, now].filter(({ tag, values }) => {
-    const row = answer.split('\n').find((line) => line.includes('|') && line.includes(tag))
-    const numbers = row?.replace(tag, '').match(/\d+/g)?.map(Number) ?? []
+    const row = rows.find(([first]) => first === tag) ?? []
+    const numbers = row.slice(1).join(' ').match(/\d+/g)?.map(Number) ?? []
     return values.some((value, at) => numbers[at] !== value)
   })
   return [check('the table is right', wrong.length === 0, `wrong: ${wrong.map(({ tag }) => tag)}`)]

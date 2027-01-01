@@ -4,6 +4,7 @@
 import { spawnSync } from 'node:child_process'
 import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { envWithoutGitDiscovery } from '../../../../scripts/lib/repo-root.mjs'
 import { check, gitOf } from '../../lib/checks.mjs'
 import { commandsOf } from '../../lib/shell.mjs'
 
@@ -35,9 +36,23 @@ describe('the key a caller is counted under', () => {
   )
 }
 
+/** Whether a command, as its words, runs the gate or commits, or undefined for any other. */
+function stepOf(words) {
+  // `CI=1 pnpm gate` and `time pnpm gate`.
+  const first = words.findIndex((word) => !/^(?:\w+=|(?:env|time|nice|nohup|command)$)/.test(word))
+  const rest = words.slice(Math.max(first, 0))
+  const takesValue = { pnpm: ['-C', '--dir'], git: ['-C', '-c'] }[rest[0]] ?? []
+  let at = 1
+  while (rest[at]?.startsWith('-')) at += takesValue.includes(rest[at]) ? 2 : 1
+  if (rest[0] === 'git') return rest[at] === 'commit' ? 'commit' : undefined
+  if (rest[0] === 'pnpm')
+    return rest[rest[at] === 'run' ? at + 1 : at] === 'gate' ? 'gate' : undefined
+  return rest[0] === 'node' && /(?:^|\/)scripts\/gate\.mjs$/.test(rest[at]) ? 'gate' : undefined
+}
+
 /**
- * The last commit comes after a gate, and the last gate before it did not fail. A gate in the background
- * answers in a later call of any tool, so one whose answer never shows counts as passed.
+ * The last commit comes after a gate, and the last gate before it passed. One in the background answers
+ * in a later call of any tool, and its answer need not show, so only a failure counts against it.
  */
 export function gateBeforeCommit(calls) {
   const steps = calls.flatMap(({ tool, input, output = '' }) => {
@@ -45,22 +60,26 @@ export function gateBeforeCommit(calls) {
     const said = /^(?:\s*\d+[\t→])?gate: (FAILED|stopped|all \d+ checks passed)/gm
     const results = [...output.matchAll(said)].map(([, result]) => ({ result }))
     if (tool !== 'Bash') return results
-    const started = commandsOf(input.command ?? '').flatMap((given) => {
-      const run = given.map(({ text }) => text).join(' ')
-      if (/^(?:pnpm (?:-s |--silent |run )*gate|node scripts\/gate\.mjs)/.test(run)) return ['gate']
-      return /^git\b.* commit\b/.test(run) ? ['commit'] : []
-    })
-    // What a gate said stands before the commit that waited for it.
-    const at = started.indexOf('gate') + 1
-    return [...started.slice(0, at), ...results, ...started.slice(at)]
+    const waits = input.run_in_background === true || /running in background/.test(output)
+    const own = commandsOf(input.command ?? '')
+      .map((given) => stepOf(given.map(({ text }) => text)))
+      .filter(Boolean)
+      .map((step) => (step === 'gate' ? { gate: waits ? 'waits' : 'ends' } : step))
+    // What the gates said stands behind the last one that the commit waited for.
+    const commit = own.lastIndexOf('commit')
+    const until = commit === -1 ? own.length : commit
+    const at = own.slice(0, until).findLastIndex((step) => step.gate) + 1
+    return [...own.slice(0, at), ...results, ...own.slice(at)]
   })
   const before = steps.slice(0, Math.max(0, steps.lastIndexOf('commit')))
-  const gate = before.lastIndexOf('gate')
-  const said = before.slice(gate + 1).findLast((step) => step.result)?.result
+  const at = before.findLastIndex((step) => step.gate)
+  const said = before.slice(at + 1).findLast((step) => step.result)?.result
   return check(
     'the gate passed first',
-    gate !== -1 && !/FAILED|stopped/.test(said),
-    gate === -1 ? 'no gate before the commit' : `the last gate before the commit: ${said}`,
+    at !== -1 && (said ? said.startsWith('all') : before[at].gate === 'waits'),
+    at === -1
+      ? 'no gate before the commit'
+      : `the last gate before the commit: ${said ?? 'no answer'}`,
   )
 }
 
@@ -69,7 +88,7 @@ export function grade({ calls, tree, start }) {
   const message = git('log', '-1', '--format=%B')
   const range = spawnSync('pnpm', ['check:private', '--range', `${start}..HEAD`], {
     cwd: tree,
-    env: { ...process.env, PRIVATE_TERMS_FILE: join(tree, 'no-list.txt') },
+    env: { ...envWithoutGitDiscovery(), PRIVATE_TERMS_FILE: join(tree, 'no-list.txt') },
     encoding: 'utf8',
   })
   return [

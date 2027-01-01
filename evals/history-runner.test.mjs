@@ -15,6 +15,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { envWithoutGitDiscovery } from '../scripts/lib/repo-root.mjs'
+import { endWorkIn } from './history/lib/run.mjs'
 import { readTranscript } from './history/lib/transcript.mjs'
 
 /** Runs git in that folder, also where a git hook started the test. */
@@ -281,6 +282,40 @@ writeFileSync(join(import.meta.dirname, 'settings.json'), settings)
     expect(result.status).not.toBe(0)
     expect(result.stderr).toContain('billed to ANTHROPIC_API_KEY')
     expect(pidsIn(pids).filter(isAlive)).toEqual([])
+  })
+
+  it.concurrent('reads who pays from the events that say so, and from a last line without a break', async (test) => {
+    const event = (value) => `console.log(JSON.stringify(${JSON.stringify(value)}))`
+    const free = event({ type: 'system', subtype: 'init', apiKeySource: 'none' })
+    const quotes = event({ type: 'assistant', message: { id: 'a', input: { subtype: 'init' } } })
+    const broken = `console.log('half a line with "subtype":"init"')`
+    const paid = `process.stdout.write('{"type":"system","subtype":"init","apiKeySource":"KEY"}')`
+    const result = async (...lines) => {
+      const body = ['#!/usr/bin/env node', ...lines].join('\n')
+      const { repo, args } = start({ whenDone: test.onTestFinished, body })
+      return ended(args, { cwd: repo })
+    }
+
+    expect(await result(free, quotes, broken)).toMatchObject({ status: 0 })
+    expect((await result(paid)).stderr).toContain('billed to KEY')
+  })
+
+  it.concurrent('ends what a session of any of its trees left in another folder', async (test) => {
+    const root = realpathSync.native(scratch(test.onTestFinished))
+    const left = (folder) => {
+      const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+        cwd: '/',
+        env: { ...process.env, SESSION_FOLDER: folder },
+        stdio: 'ignore',
+      })
+      test.onTestFinished(() => void child.kill('SIGKILL'))
+      return new Promise((resolve) => child.on('spawn', () => resolve(child.pid)))
+    }
+    const [own, neighbour] = await Promise.all([left(join(root, 'run-1')), left(`${root}0`)])
+    await endWorkIn([root])
+
+    await vi.waitFor(() => expect(isAlive(own)).toBe(false), 10_000)
+    expect(isAlive(neighbour), 'a folder whose name only starts the same').toBe(true)
   })
 
   it.concurrent('ends every session once the plan has run out and something else pays', async (test) => {

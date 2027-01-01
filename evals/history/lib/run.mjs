@@ -230,7 +230,7 @@ const everyPid = () => read('ps', ['-axo', 'pid=']).trim().split('\n').map(Numbe
 const markOf = (tree) => `SESSION_FOLDER=${tree}`
 
 /**
- * Those of the processes that work in one of the folders, or hold a session's mark for one.
+ * Those of the processes that work in one of the folders, or hold a session's mark for a folder in one.
  * macOS shows no environment for its own programs, such as `sh`, and a server can change folder.
  */
 function markedBy(trees, pids) {
@@ -241,7 +241,7 @@ function markedBy(trees, pids) {
         if (isInTree(readlinkSync(`/proc/${pid}/cwd`))) return true
         return readFileSync(`/proc/${pid}/environ`, 'utf8')
           .split('\0')
-          .some((entry) => trees.map(markOf).includes(entry))
+          .some((entry) => trees.some((tree) => `${entry}/`.startsWith(`${markOf(tree)}/`)))
       } catch {
         // It has ended, or is another user's.
         return false
@@ -253,7 +253,11 @@ function markedBy(trees, pids) {
   return [
     ...[...folders].filter(([, , folder]) => isInTree(folder)).map(([, pid]) => Number(pid)),
     ...environments
-      .filter((line) => trees.some((tree) => `${line} `.includes(` ${markOf(tree)} `)))
+      .filter((line) =>
+        trees.some((tree) =>
+          [' ', '/'].some((end) => `${line} `.includes(` ${markOf(tree)}${end}`)),
+        ),
+      )
       .map((line) => Number.parseInt(line, 10)),
   ]
 }
@@ -341,11 +345,18 @@ export async function stopSessions() {
 /** Who else than the signed-in plan one line of the stream says is paying, or undefined. */
 function otherPayer(line) {
   if (!/"subtype":"init"|"type":"rate_limit_event"/.test(line)) return undefined
-  const event = JSON.parse(line)
+  let event
+  try {
+    event = JSON.parse(line)
+  } catch {
+    // Half a line, or no event at all.
+    return undefined
+  }
   if (event.type === 'rate_limit_event') {
     // A plan that has run out goes on at the API's prices where its owner allows that.
     return event.rate_limit_info?.isUsingOverage ? 'usage beyond the plan' : undefined
   }
+  if (event.type !== 'system') return undefined
   const source = event.apiKeySource ?? 'an unnamed source'
   return source === 'none' ? undefined : source
 }
@@ -397,6 +408,8 @@ export async function runSession({ command = 'claude', args, cwd, env, prompt, m
   const error = await ended
   clearTimeout(timer)
   if (error) throw error
+  // The last line can end without a break.
+  paidBy ??= otherPayer(unread)
   if (paidBy) {
     throw new Error(`the session was billed to ${paidBy}, not to the subscription`)
   }

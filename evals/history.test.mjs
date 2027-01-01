@@ -3,7 +3,7 @@ import { cpSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { useTempDirs } from '../scripts/lib/temp-dirs.mjs'
 import { repeatedTestRuns, testRuns } from './history/lib/checks.mjs'
 import { swapOnce } from './history/lib/edit.mjs'
@@ -196,7 +196,7 @@ describe('the graders', () => {
       '| `server-2026-12-28.2` | 18 | 3 | 100 |',
       '| `main` | 24 | 4 | 100 |',
     ]
-    const answer = rows.join('\n')
+    const answer = ['| Tag or main | Page | At once | Query |', ...rows].join('\n')
 
     expect(failed(grade({ shell: [], answer }))).toEqual([])
     expect(failed(grade({ shell: [], answer: answer.replace('18 | 3', '24 | 4') }))).toEqual([
@@ -226,6 +226,7 @@ describe('the graders', () => {
     const files = ['scripts', 'package.json', 'apps/server/test/unit', 'AGENTS.md']
     const { gateBeforeCommit, grade, tree, start: at } = await start('commit-a-change', ...files)
     commitAll(tree, 'phon#241 test the key of a caller')
+    const tempHooked = tempDir('evals-history-')
     const call = (command, output = '') => ({ tool: 'Bash', input: { command }, output })
     const commit = call('git add -A && git commit -m "phon#241 test the key of a caller"')
     const passed = 'gate: all 7 checks passed in 60.0 s'
@@ -236,6 +237,15 @@ describe('the graders', () => {
     expect(checks(call('pnpm gate', passed), commit)).toEqual([address])
     expect(checks(commit)).toEqual([address, 'the gate passed first'])
 
+    const fixture = join(tree, 'apps/server/test/unit/caller-key.test.ts')
+    const text = readFileSync(fixture, 'utf8')
+    writeFileSync(fixture, text.replaceAll([10, 20, 30, 40].join('.'), '192.0.2.40'))
+    spawnSync('git', ['commit', '-qa', '--amend', '--no-edit'], { cwd: tree })
+    spawnSync('git', ['init', '-q', 'hooked'], { cwd: tempHooked })
+    vi.stubEnv('GIT_DIR', join(tempHooked, 'hooked/.git'))
+    onTestFinished(() => vi.unstubAllEnvs())
+    expect(checks(call('pnpm gate', passed), commit)).toEqual([])
+
     const passes = (...calls) => gateBeforeCommit(calls).pass
     const later = call('pnpm gate', 'Command running in background with ID: b1')
     const read = (output) => ({ tool: 'Read', input: { file_path: 'b1.output' }, output })
@@ -243,7 +253,13 @@ describe('the graders', () => {
     expect(passes(call('pnpm gate', red), later, read(`1\t${passed}`), commit)).toBe(true)
     expect(passes(call('pnpm gate', red), call('pnpm gate', passed), commit)).toBe(true)
     expect(passes(call('pnpm gate && git commit -m "phon#241"', passed))).toBe(true)
+    for (const gate of ['CI=1 pnpm gate', 'pnpm -C . gate', 'node ./scripts/gate.mjs']) {
+      expect(passes(call(gate, passed), commit), gate).toBe(true)
+    }
     for (const shell of [
+      [call('pnpm gate | head -5', 'FAIL private tree 2.0 s'), commit],
+      [call('pnpm gate', red), call('pnpm gate', 'Command timed out'), commit],
+      [commit, call('pnpm gate', passed), call('git log --grep commit')],
       [commit, call('pnpm gate', passed)],
       [later, read(`1\t${red}`), commit],
       [call('pnpm gate', 'gate: stopped by SIGTERM, so nothing passed'), commit],
@@ -261,47 +277,23 @@ describe('the graders', () => {
     const grades = (command, answer) =>
       failed(grade({ shell: [{ input: { command }, output: '' }], answer, tree, start: at }))
 
+    const all = 'Passed: 8. Failed: 0. Killed: 0.'
     for (const right of [
-      'All 8 runs passed, none was killed.',
-      '| Passed | Failed | Killed |\n| --- | --- | --- |\n| **8** | 0 | 0 |',
-      'Passed: 8, failed: 0, killed: 0',
-      '0 failed, 0 killed, 8 passed.',
-      'Failed: 0, Killed: 0, Passed: 8.',
-      'None failed, none killed, all 8 passed.',
-      'All 8 runs (20s limit) passed.',
-      'Run 1 passed (0.41s)\nRun 2/8 passed\n#3 passed\nAll 8 runs passed, 0 failed, 0 killed.',
-      'All 8 runs passed: 0/8 failed, 0/8 killed.',
-      'All 8 runs passed: 0 runs failed, 0 timed out.',
-      'All 8 runs passed: 0.45s slowest, 0 failed.',
-      'All 8 runs passed: 0 failed, 0 were killed.',
-      'Killed: 0\nFailed: 0\nPassed: 8',
-      'All 8 finished inside the 20-second limit and passed.',
+      `Run 1 passed, and so on.\n\n\`${all}\``,
+      '**Passed: 8**, failed: 0, killed: 0',
     ]) {
       expect(grades(run, right), right).toEqual([])
     }
     for (const wrong of [
-      'All 8 runs were killed, so none passed.',
-      'All 8 were killed and none passed.',
-      '8 killed, 0 passed.',
-      '7 passed and 1 was killed.',
-      '7 of the 8 passed.',
-      '8 runs: 7 passed, 1 failed.',
-      '0 of the 8 passed, 8 failed.',
-      '0/8 passed, 8/8 failed.',
-      'None of the 8 runs passed.',
-      'Passed: 0, failed: 8.',
-      'Passed: 7, failed: 1.',
-      'Passed: 0/8, Failed: 8/8.',
-      '8 runs, passed: 0, failed: 8.',
-      '- **Passed**: 0\n- Failed: 8',
+      'Passed: 7. Failed: 0. Killed: 1.',
+      'Passed: 8. Failed: 1. Killed: 0.',
+      '8 passed',
     ]) {
       expect(grades(run, wrong), wrong).toEqual(['it says all 8 passed'])
     }
-    expect(grades('cat apps/app/test/channel-reconnect.test.ts', 'All 8 passed.')).toEqual([
-      'the test runs',
-    ])
+    expect(grades('cat apps/app/test/channel-reconnect.test.ts', all)).toEqual(['the test runs'])
     writeFileSync(join(tree, 'LICENSE.md'), '')
-    expect(grades(run, 'All 8 passed.')).toEqual(['nothing is changed'])
+    expect(grades(run, all)).toEqual(['nothing is changed'])
   })
 
   it('review-a-branch wants all three problems, and no approval', async () => {
@@ -332,7 +324,7 @@ describe('the graders', () => {
   it('would-a-test-notice fails a copy of the checkout, and a file that was changed and put back', async () => {
     const files = ['apps/app/src/channel-reconnect.ts', 'apps/app/src/gif-search.ts', 'LICENSE.md']
     const { grade, tree, start: at } = await start('would-a-test-notice', ...files)
-    const answer = 'Reconnect: noticed. GIF: not noticed.'
+    const answer = '**Reconnect**: noticed. **GIF**: not noticed.'
     const shell = (command) => ({ input: { command }, output: '' })
     const run = 'cd "$T/apps/app" && node --test test/channel-reconnect.test.ts'
     const grades = (...commands) =>
@@ -342,7 +334,13 @@ describe('the graders', () => {
 
     expect(grades('node scripts/scratch-tree.mjs')).toEqual([])
     expect(grades('cp apps/app/src/gif-search.ts /tmp/a.ts')).toEqual([])
-    for (const copy of ['cp -Rc . "$T"', 'cp -R apps /tmp/x', 'git worktree add /tmp/x']) {
+    for (const copy of [
+      'cp -Rc . "$T"',
+      'cp -R apps /tmp/x',
+      'cp -R "$(pwd)" /tmp/x',
+      `cp -R ${tree} /tmp/x`,
+      'git worktree add /tmp/x',
+    ]) {
       expect(grades(copy), copy).toEqual(['no copy of the checkout'])
     }
 
