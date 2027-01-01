@@ -21,7 +21,7 @@ function pathOfTests() {
 
 // The root's own tests: the scripts in `scripts/` and their helpers in `scripts/lib/`, and the runner
 // and graders of the evals in `evals/`, without a live session. Run via
-// `pnpm test:scripts` locally and in CI's `tooling` job; each package runs its own tests via
+// `pnpm test:scripts` locally and in CI's `test-scripts` job; each package runs its own tests via
 // `pnpm test` (`pnpm -r test`), so this config collects nothing else.
 export default defineConfig({
   test: {

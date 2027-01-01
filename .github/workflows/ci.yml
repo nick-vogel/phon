@@ -42,7 +42,7 @@ jobs:
           if [ "$count" -gt 0 ]; then echo "exists=true" >> "$GITHUB_OUTPUT"; else echo "exists=false" >> "$GITHUB_OUTPUT"; fi
 
   tooling:
-    name: Lint and type check
+    name: Lint, type check and unit tests
     needs: [open-pr]
     # open-pr is skipped on pull_request, and a skipped need skips its dependents by default.
     if: ${{ !cancelled() && !failure() && needs.open-pr.outputs.exists != 'true' }}
@@ -60,6 +60,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck
+      - run: pnpm --filter @phon/app test:unit
+      - run: pnpm --filter @phon/server test:unit
 
   test-scripts:
     name: Script tests
@@ -79,7 +81,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm test:scripts
 
-  # Two runners share the router tests, which were the slowest check by 10 s.
+  # Two runners share the router tests, and two the Worker's: each was the slowest check on one.
   test-app:
     name: App tests (${{ matrix.shard }})
     needs: [open-pr]
@@ -105,14 +107,16 @@ jobs:
           key: jest-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'apps/app/jest.config.js') }}
           restore-keys: |
             jest-${{ runner.os }}-
-      - if: matrix.shard == '1/2'
-        run: pnpm --filter @phon/app test:unit
       - run: pnpm --filter @phon/app test:router --shard=${{ matrix.shard }}
 
   test-server:
-    name: Server tests
+    name: Server tests (${{ matrix.shard }})
     needs: [open-pr]
     if: ${{ !cancelled() && !failure() && needs.open-pr.outputs.exists != 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1/2, 2/2]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -124,7 +128,7 @@ jobs:
         with:
           node-version-file: .node-version
       - run: pnpm install --frozen-lockfile --filter '@phon/server...'
-      - run: pnpm --filter @phon/server test
+      - run: pnpm --filter @phon/server test:worker --shard=${{ matrix.shard }}
 
   check:
     name: Lint, type check and test
