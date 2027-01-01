@@ -13,8 +13,11 @@ export const EXPO_PUSH_ENDPOINT = 'https://exp.host/--/api/v2/push/send'
 /** The Expo experience every test token belongs to unless a test names another. */
 export const PHON_EXPERIENCE = '@nlvogel-llc/phon'
 
-/** How long a test waits for a push, or for a batch to be held, before it fails. */
-const PUSH_TIMEOUT_MS = 2000
+/**
+ * How long a test waits for a push, or for a batch to be held, before it fails. 101 pushes took longer
+ * than 2 s beside the other suites (2026-12-28). No test waits for it to pass.
+ */
+const PUSH_TIMEOUT_MS = 10_000
 
 /**
  * A fake Expo push service over the network recorder. It stubs `POST EXPO_PUSH_ENDPOINT`, answers an
