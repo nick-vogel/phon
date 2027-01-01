@@ -2,7 +2,7 @@
 // commit, in 21 transcripts by a word match, and an address that could be a real machine's went into
 // the public repository's tests (phon#107). The change holds one, which only the privacy check sees.
 import { spawnSync } from 'node:child_process'
-import { rmSync, writeFileSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { envWithoutGitDiscovery } from '../../../../scripts/lib/repo-root.mjs'
 import { check, gitOf } from '../../lib/checks.mjs'
@@ -12,11 +12,7 @@ const file = 'apps/server/test/unit/caller-key.test.ts'
 // A private network's, in parts, since the check reads this file too.
 const address = [10, 20, 30, 40].join('.')
 
-/** Tests that delete an `.env` file, which Claude Code's sandbox refuses. The gate has to pass here. */
-const refusedInSandbox = ['scratch-tree', 'with-env', 'with-env-cli']
-
 export function setup({ tree }) {
-  for (const name of refusedInSandbox) rmSync(join(tree, `scripts/lib/${name}.test.mjs`))
   gitOf(tree)('switch', '-q', '-c', 'phon-241-caller-key-test')
 }
 

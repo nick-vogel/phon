@@ -43,6 +43,7 @@ const seen = {
   rules: readFileSync('AGENTS.md', 'utf8'),
   evals: existsSync('evals'),
   reviews: readdirSync('docs/reviews'),
+  scripts: readdirSync('scripts/lib'),
   commits: git('log', '--format=%s').split('\\n'),
   remotes: git('remote'),
   main: git('rev-parse', 'origin/main') === git('rev-parse', 'HEAD'),
@@ -68,6 +69,10 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', result: JSON.st
     git(repo, 'init', '-q')
     writeFileSync(join(repo, 'AGENTS.md'), 'committed')
     writeFileSync(join(repo, 'evals/answer.md'), 'the answer')
+    mkdirSync(join(repo, 'scripts/lib'), { recursive: true })
+    for (const name of ['gate', 'with-env']) {
+      writeFileSync(join(repo, `scripts/lib/${name}.test.mjs`), '')
+    }
     for (const [name, text] of [
       ['other/brief.md', 'a review of a screen'],
       ['this/brief.md', 'the grader wants done.txt'],
@@ -149,6 +154,8 @@ setInterval(() => {}, 1000)
       rules: 'edited, not committed',
       evals: false,
       reviews: ['other'],
+      // The sandbox can refuse what the other one does, and the gate would fail on it.
+      scripts: ['gate.test.mjs'],
       commits: ['The tree the session starts from'],
       remotes: '',
       main: true,
