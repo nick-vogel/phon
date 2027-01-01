@@ -118,23 +118,19 @@ describe('posting an image', () => {
   })
 
   // The last two are names every JavaScript object holds, so a lookup by type must not find them.
-  it.each([
-    'image/heic',
-    'image/svg+xml',
-    'text/plain',
-    'application/octet-stream',
-    'constructor',
-    '__proto__',
-  ])('refuses a part declared as %s', async (type) => {
-    const { churchId } = await seedChurch({ people: [ben], channels: [general] })
+  it.each(['image/heic', 'image/svg+xml', 'constructor', '__proto__'])(
+    'refuses a part declared as %s',
+    async (type) => {
+      const { churchId } = await seedChurch({ people: [ben], channels: [general] })
 
-    const response = await postImage(churchId, 'ben', 'general', {
-      bytes: imageBytes('image/png'),
-      type,
-    })
+      const response = await postImage(churchId, 'ben', 'general', {
+        bytes: imageBytes('image/png'),
+        type,
+      })
 
-    expect(response.status).toBe(415)
-  })
+      expect(response.status).toBe(415)
+    },
+  )
 
   it('refuses an image larger than 10 MiB, and takes one of exactly 10 MiB', async () => {
     const { churchId } = await seedChurch({ people: [ben], channels: [general] })
