@@ -366,6 +366,7 @@ function shareTransforms(base, options, { root = STORE, mode = process.env.PHON_
 }
 
 module.exports = {
+  STORE,
   shareTransforms,
   createTransformer: ({ babelJest, options }) =>
     shareTransforms(withPresetKeys(require(babelJest).default.createTransformer(options)), options),

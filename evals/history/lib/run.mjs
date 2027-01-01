@@ -167,10 +167,14 @@ export function sessionSettings({
       filesystem: {
         denyRead: paths,
         // The home folder is closed as a whole. `pnpm` runs from there, and the user's own
-        // instructions send an agent to the docs beside them.
-        allowRead: ['Library/pnpm', 'Library/Preferences/pnpm', '.claude/docs'].map((path) =>
-          join(home, path),
-        ),
+        // instructions send an agent to the docs beside them. The router tests take the compiled
+        // packages from a store there, or compile them all again in each session.
+        allowRead: [
+          'Library/pnpm',
+          'Library/Preferences/pnpm',
+          'Library/Caches/phon/jest-packages',
+          '.claude/docs',
+        ].map((path) => join(home, path)),
       },
     },
     permissions: {
