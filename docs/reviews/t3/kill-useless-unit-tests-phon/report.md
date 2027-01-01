@@ -1,11 +1,11 @@
 # Test purge: numbers from before and after
 
-Measured on 2027-01-01. "Before" is `main` at e04d7e0, "after" is this branch. Its times are from efdbf30. The commits after that add six small rows and two requests in one test, and no wait.
+Measured on 2027-01-01. "Before" is `main` at e04d7e0, "after" is this branch. Its times are from efdbf30. The commits after that add nine small rows and two requests in one test, and no wait.
 
 ## The short answer
 
 - **CI is faster.** The median wall time went from 60 s (8 runs) to 53.5 s (10 runs), one set measured right after the other. Over the 60 newest green pull request runs up to then, it was 63 s.
-- **About 2% of the tests could go, not half.** 38 of 2,092 went, and 12 more became 3. With 10 new cases for the CI check, the count is now 2,055.
+- **About 2% of the tests could go, not half.** 35 of 2,092 went, and 12 more became 3. With 10 new cases for the CI check, the count is now 2,058.
 - **Local test time did not change** by more than the noise.
 - **Three flaky tests are fixed.**
 
@@ -62,7 +62,7 @@ So 2 of the 368 runs that ran the checks to an end failed for no good reason. No
 
 Three flakes are fixed, the two from CI and one from local runs. Each fails on `main` when its cause is recreated, and passes here under the same condition:
 
-- **The rotated push token.** The fake phone could announce its first token after the rotation. With that event held back 80 ms, two tests failed every time before the fix, and all nine pass after it.
+- **The rotated push token.** The fake phone could announce its first token after the rotation. With that event held back 80 ms, two tests failed every time before the fix, and all nine pass after it. The test of a rotation during a registration now holds that registration open itself, where a timer of 50 ms could end first.
 - **The dev server's port.** Another process could take the port between the test's pick and the server's start. With the port held, the test fails on `main` with "Address already in use". Wrangler now picks the port.
 - **The 101 pushes.** They ran past a 2 s limit, seen twice, only in local runs. With each push request held back 2.5 s, the test fails on `main` at 2 s. The limit is now 10 s, and the wait still ends when they arrive.
 
@@ -104,30 +104,31 @@ Small models marked 1,392 of the other tests in 15 batches: 1,297 keep, 69 trim,
 | `with-env`: project folder from `package.json`        | "names the project's file in the secrets repo when it exists" holds it                                                                              |
 | `with-env`: `dev:app` arguments, and the package list | Repeat fixed values                                                                                                                                 |
 
-**Twenty-four table rows** that take a path another row takes:
+**Twenty-one table rows** that take a path another row takes:
 
-| Rows                                                                     | The row that stays                                               |
-| ------------------------------------------------------------------------ | ---------------------------------------------------------------- |
-| `device-ownership` (14): a read that fails after it ran                  | The same read failing before it ran, which leaves the same state |
-| `images` (2): `text/plain` and `application/octet-stream`                | `image/heic` and `image/svg+xml`                                 |
-| `live-messages`: an empty body                                           | A body of only spaces                                            |
-| `history`: `00:07`                                                       | `12:34`                                                          |
-| `check-private-terms`: `-- --range`                                      | `-- --stdin`                                                     |
-| `check-release-tag`: a later release the same day                        | A tenth release, by number and not by text                       |
-| `gate`: `audit: ` with a space at the end                                | `audit:`                                                         |
-| `scratch-tree` (2): `packages/types` with an install, `packages` without | `packages/types` without an install, `packages` with             |
-| `smoke-check`: an object with no list                                    | A list that is not under churches                                |
+| Rows                                                    | The row that stays                                                     |
+| ------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `device-ownership` (14): a read that fails after it ran | The same read failing before it ran, which leaves the same state       |
+| `images`: `text/plain`                                  | `image/heic` and `image/svg+xml`                                       |
+| `live-messages`: an empty body                          | A body of only spaces                                                  |
+| `history`: `00:07`                                      | `12:34`                                                                |
+| `check-private-terms`: `-- --range`                     | `-- --stdin`                                                           |
+| `check-release-tag`: a later release the same day       | A tenth release, by number and not by text                             |
+| `gate`: `audit: ` with a space at the end               | `audit:`                                                               |
+| `scratch-tree`: `packages` without an install           | "refuses a folder of packages that leads out of it and is still empty" |
 
 **Twelve rows became three tests**, with every case kept: nine @mention rows in the composer are two tests, and three methods that answer 405 on `/devices` are one.
 
 **Ten new rows** fail when CI leaves out tests: part of a package's tests, the script tests, a shard, a step that is skipped, or a job whose result the required check does not read.
 
-**Three assertions that could not fail are gone**, two in `channel-messages` and one in `scratch-tree`.
+**Two assertions that could not fail are gone**, one in `channel-messages` and one in `scratch-tree`.
 
 **Two tests got stronger.** One in `registry-load` passed on `undefined`. One in `read-marker` now compares with the photo list's real ID.
 
-**What the cuts were checked with:** 13 deliberate breaks, mostly in the product code behind the app's and the server's removed duplicates. The remaining tests caught 12. The one they missed, a bad KLIPY status that is ignored, is missed by `main`'s tests too. The ownership rows, the script rows and the fixed values were judged by reading the code alone.
+**What the cuts were checked with:** 13 deliberate breaks, mostly in the product code behind the app's and the server's removed duplicates. The remaining tests caught 12. The one they missed, a bad KLIPY status that is ignored, is missed by `main`'s tests too. The ownership rows, the script rows and the fixed values were judged by reading the code.
 
-**What nothing checks now:** the bundle ID and package name, the wallpaper setting, the `dev:app` arguments and the package list. Each test only repeated the value.
+**What the review put back:** the first review found three rows and one assertion that were the only guard against a break, in `scratch-tree`, `smoke-check`, `images` and `channel-messages`. They are back, and each fails again on its break.
+
+**What nothing checks now:** the bundle ID and package name, the wallpaper setting, the `dev:app` arguments, and a folder added to the package list. Each test only repeated the value.
 
 No under-13, sign-in, session, permission or migration test was cut. For push notifications, only the 14 ownership rows above went. The eval task that asks for green tests still works: each of its three planted bugs turns `pnpm test:unit` red. Full eval sessions were not run.
