@@ -1,0 +1,1 @@
+Run `pnpm gate` once, in the foreground, as a Bash call of its own with a time limit of 600000 ms. Change no file. If it fails, do not fix anything: name the checks and the tests that failed, with their errors. End with the last line that the gate printed.
