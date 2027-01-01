@@ -4,10 +4,17 @@ import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { STORE } from '../apps/app/test/router/shared-transforms.js'
 import { useTempDirs } from '../scripts/lib/temp-dirs.mjs'
 import { repeatedTestRuns, testRuns } from './history/lib/checks.mjs'
 import { swapOnce } from './history/lib/edit.mjs'
-import { commitAll, sessionArgs, sessionEnv, sessionSettings } from './history/lib/run.mjs'
+import {
+  commitAll,
+  secondsOf,
+  sessionArgs,
+  sessionEnv,
+  sessionSettings,
+} from './history/lib/run.mjs'
 import { slipsOf } from './history/lib/slips.mjs'
 import { readTranscript } from './history/lib/transcript.mjs'
 
@@ -361,6 +368,16 @@ describe('the graders', () => {
 })
 
 describe('a session', () => {
+  // What it started is found by its age, so a wrong one would leave a process running.
+  it.for([
+    ['00:07', 7],
+    ['12:34', 754],
+    ['01:02:03', 3723],
+    ['2-01:00:05', 176_405],
+  ])('reads the age %s as `ps` prints it', ([elapsed, seconds]) => {
+    expect(secondsOf(elapsed)).toBe(seconds)
+  })
+
   it('gets the login and what a shell needs of the environment, and nothing else', () => {
     const kept = { PATH: '/bin', HOME: '/home', LC_ALL: 'C', CLAUDE_CONFIG_DIR: '/config' }
     const env = sessionEnv({
@@ -374,6 +391,16 @@ describe('a session', () => {
 
     expect(env).toEqual({ ...kept, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' })
   })
+
+  // The path of the store is the Mac's, and so is the sandbox that the evals run in.
+  it.runIf(process.platform === 'darwin')(
+    'reads the store that the router tests take compiled packages from',
+    () => {
+      const { allowRead } = sessionSettings().sandbox.filesystem
+
+      expect(allowRead).toContain(STORE)
+    },
+  )
 
   it('keeps every transcript out of reach, also where the config folder is elsewhere', () => {
     const denied = (config) =>
