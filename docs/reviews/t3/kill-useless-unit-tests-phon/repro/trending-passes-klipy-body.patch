@@ -1,0 +1,11 @@
+--- a/apps/server/src/gifs.ts
++++ b/apps/server/src/gifs.ts
+@@ -79,7 +79,7 @@
+   let body: unknown
+   try {
+     const response = await fetch(list, { headers: { accept: 'application/json' } })
+-    if (response.status !== 200) return unavailable()
++    if (response.status !== 200) return from === 'search' ? unavailable() : new Response(await response.text(), { status: 502 })
+     body = await response.json()
+   } catch {
+     return unavailable()

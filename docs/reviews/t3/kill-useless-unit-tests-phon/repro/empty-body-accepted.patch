@@ -1,0 +1,11 @@
+--- a/apps/server/src/channel.ts
++++ b/apps/server/src/channel.ts
+@@ -1214,7 +1214,7 @@
+   const { type, body, mentions, messageId, emoji, teamAnnouncement, urgent, clientId } =
+     frame as Record<string, unknown>
+   if (type === 'send') {
+-    if (typeof body !== 'string' || body.trim() === '') return null
++    if (typeof body !== 'string' || /^\s+$/.test(body)) return null
+     if (clientId !== undefined && (typeof clientId !== 'string' || !CLIENT_ID.test(clientId))) {
+       return null
+     }

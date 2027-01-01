@@ -22,6 +22,8 @@ const mockMostNativeCalls = 25
 const mockNative = {
   token: 'device-1',
   calls: 0,
+  /** The token events sent for the requests, and not for a rotation. */
+  answersAnnounced: 0,
   listeners: new Set<(event: { devicePushToken: string }) => void>(),
   /** Sends the token event, as the native module does after a request or a rotation. */
   emit(token: string) {
@@ -48,7 +50,10 @@ jest.mock('expo-notifications/build/PushTokenManager', () => ({
         setTimeout(() => {
           resolve(token)
           // A later task on the JavaScript thread, as a native event is.
-          setTimeout(() => mockNative.emit(token), 0)
+          setTimeout(() => {
+            mockNative.emit(token)
+            mockNative.answersAnnounced += 1
+          }, 0)
         }, 1)
       })
     },
@@ -154,6 +159,7 @@ beforeEach(() => {
   mockPermission.answer = null
   mockNative.token = 'device-1'
   mockNative.calls = 0
+  mockNative.answersAnnounced = 0
   installFetch()
 })
 
@@ -174,6 +180,14 @@ function startSession(push: typeof Push): () => void {
 afterEach(() => {
   for (const stop of running.splice(0)) stop()
 })
+
+/**
+ * Waits for the phone's own event for its first token. One that came after a test's rotation would
+ * be a rotation back, which the app rightly registers.
+ */
+async function firstTokenAnnounced(): Promise<void> {
+  await waitFor(() => expect(mockNative.answersAnnounced).toBe(1))
+}
 
 /**
  * Waits for the requests to reach `count`, then a while longer, so a loop shows as more. A lap of
@@ -236,12 +250,20 @@ test('a device token the push service rotates is registered', async () => {
 })
 
 test('a token that rotates while the first registration is under way is registered after it, and kept', async () => {
-  slowExpoAnswers.add('device-1')
+  let answerFirst = () => {}
+  heldExpoAnswers.set(
+    'device-1',
+    new Promise<void>((resolve) => {
+      answerFirst = resolve
+    }),
+  )
   await saveSession('session-a')
   const push = realPush()
   startSession(push)
   await waitFor(() => expect(requests).toEqual(['Expo token for device-1']))
+  await firstTokenAnnounced()
   mockNative.emit('device-2')
+  answerFirst()
   await settle(4)
 
   expect(requests).toEqual([
@@ -323,6 +345,7 @@ test("a session that ends while its registration is under way leaves the next se
   const push = realPush()
   const stopFirst = startSession(push)
   await waitFor(() => expect(requests).toEqual(['Expo token for device-1']))
+  await firstTokenAnnounced()
   stopFirst()
   await clearSession()
   mockNative.token = 'device-2'

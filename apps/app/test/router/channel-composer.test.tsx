@@ -254,35 +254,38 @@ describe('the @mention list', () => {
     ])
   })
 
-  test.each([
-    ['the space after a first name two people share', '@Bea ', ['@Bea Example', '@Bea Stone']],
-    ['a last name after its own space', '@cy park', ['@Cy Park', '@Cy Parker']],
-    ['an accent the member typed', '@José Núñ', ['@José Núñez']],
-    ['an accent the member left out', '@jose nun', ['@José Núñez']],
-  ])('stays open past %s', async (_label, text, names) => {
+  test('stays open past a space or an accent while the text still names someone', async () => {
     await openChannel(undefined, NAMED)
     await layOutChat()
 
-    await type(text)
-
-    expect(offered()).toEqual(names)
+    for (const [text, names] of [
+      ['@Bea ', ['@Bea Example', '@Bea Stone']],
+      ['@cy park', ['@Cy Park', '@Cy Parker']],
+      ['@José Núñ', ['@José Núñez']],
+      ['@jose nun', ['@José Núñez']],
+    ] as const) {
+      await type(text)
+      expect({ text, offered: offered() }).toEqual({ text, offered: names })
+    }
   })
 
-  test.each([
-    ['ordinary text after a first name', '@Bea can you bring the coffee?'],
-    ['ordinary text whose letters are inside a name', '@a s'],
-    ['an @ on its own, then text', 'Meet @ s'],
-    ['an email address', 'Write to cy@park'],
-    ["the member's own name", '@Ada Example'],
-  ])('is closed over %s', async (_label, text) => {
+  test("closes over ordinary text, an email address and the member's own name", async () => {
     await openChannel(undefined, NAMED)
     await layOutChat()
-    await type('@Bea ')
-    expect(offered()).toEqual(['@Bea Example', '@Bea Stone'])
 
-    await type(text)
-
-    expect(offered()).toEqual([])
+    for (const text of [
+      '@Bea can you bring the coffee?',
+      // Letters inside a name.
+      '@a s',
+      'Meet @ s',
+      'Write to cy@park',
+      '@Ada Example',
+    ]) {
+      await type('@Bea ')
+      expect(offered()).toEqual(['@Bea Example', '@Bea Stone'])
+      await type(text)
+      expect({ text, offered: offered() }).toEqual({ text, offered: [] })
+    }
   })
 
   test('stays closed over the text after a picked name that starts another name', async () => {

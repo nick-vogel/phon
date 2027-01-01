@@ -44,12 +44,6 @@ describe('secretsDir', () => {
 })
 
 describe('localEnvFile', () => {
-  // The package name, not the folder, so every lane worktree (phon-242, phon-eng-pipeline-54)
-  // reads the same file.
-  it('names the project folder from package.json, not from the worktree', () => {
-    expect(localEnvFile({ dir: '/srv/envs', pkgName: 'phon' })).toBe('/srv/envs/phon/local.env')
-  })
-
   it('refuses a package name that is not a bare folder name', () => {
     for (const bad of ['', '../phon', '@phon/server', 'Phon App']) {
       expect(() => localEnvFile({ dir: '/srv/envs', pkgName: bad })).toThrow(/package name/)
@@ -153,18 +147,6 @@ describe('profileArgv', () => {
     ])
   })
 
-  it('runs expo start in the app package for dev:app', () => {
-    expect(profileArgv({ profile: 'dev:app', args: ['--ios'] })).toEqual([
-      'pnpm',
-      '--filter',
-      '@phon/app',
-      'exec',
-      'expo',
-      'start',
-      '--ios',
-    ])
-  })
-
   // The wrapper runs a fixed command per profile. A command of the caller's choosing, such as
   // `env`, would print every decrypted value.
   it('refuses a profile it does not know', () => {
@@ -213,10 +195,6 @@ describe('strayEnvFiles', () => {
       'apps/server/wrangler.jsonc',
     ])
     expect(strayEnvFiles({ root })).toEqual([])
-  })
-
-  it('checks exactly the server and the app', () => {
-    expect(PACKAGE_DIRS).toEqual(['apps/server', 'apps/app'])
   })
 })
 

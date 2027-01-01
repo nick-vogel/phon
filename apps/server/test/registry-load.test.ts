@@ -410,6 +410,6 @@ describe('the registry load of the church list and its backfill', () => {
 
     expect(calls).toEqual(['churches', 'nameChurch'])
     const listed = await env.CHURCH_REGISTRY.getByName(REGISTRY_NAME).churches()
-    expect(listed.find((church) => church.churchId === nameless)?.name).not.toBeNull()
+    expect(listed.find((church) => church.churchId === nameless)?.name).toEqual(expect.any(String))
   })
 })

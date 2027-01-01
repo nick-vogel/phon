@@ -1,6 +1,5 @@
 import { spawn } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -18,18 +17,6 @@ const EXPECTED = expectedNames(readFileSync(join(REPO_ROOT, '.env.example'), 'ut
 // Nothing listens there, so whatever wrangler asks of the internet fails at once.
 const NO_INTERNET = 'http://127.0.0.1:9'
 
-/** A port nothing listens on. */
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const server = createServer()
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address()
-      server.close(() => resolve(port))
-    })
-  })
-}
-
 describe('pnpm dev:server', () => {
   let home
   let wrapper
@@ -38,14 +25,13 @@ describe('pnpm dev:server', () => {
 
   beforeAll(async () => {
     home = mkdtempSync(join(tmpdir(), 'dev-server-'))
-    const port = await freePort()
-    origin = `http://localhost:${port}`
     wrapper = spawn(
       process.execPath,
       [
         'scripts/with-env.mjs',
         'dev:server',
-        ...['--port', `${port}`],
+        // Wrangler picks a free port itself: one picked here was taken before it started.
+        ...['--port', '0'],
         ...['--inspector-port', '0'],
         ...['--persist-to', join(home, 'state')],
       ],
@@ -79,7 +65,8 @@ describe('pnpm dev:server', () => {
         output += chunk
       })
     }
-    while (!output.includes('Ready on')) {
+    while (!origin) {
+      origin = output.match(/Ready on (http:\/\/localhost:\d+)/)?.[1]
       if (wrapper.exitCode !== null || wrapper.signalCode !== null) {
         throw new Error(`dev:server stopped:\n${output}`)
       }

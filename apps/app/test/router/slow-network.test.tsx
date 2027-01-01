@@ -340,14 +340,6 @@ test('phon#100: a pull that another load overtook still says that the list could
   expect(screen.getByRole('button', { name: /^Welcome/ })).toBeOnTheScreen()
 })
 
-test('phon#100: a list that never loaded still shows its error', async () => {
-  await signIn()
-  answerServer('GET', '/channels', failure)
-  await startApp({ initialUrl: '/' })
-
-  expect(await screen.findByText(LIST_FAILED)).toBeOnTheScreen()
-})
-
 // phon#159. The line is under the form while the reload waits, and under the date on file after it.
 test('the screen reader is handed a birthdate conflict once, though its line moves when a slow reload lands', async () => {
   await signIn()

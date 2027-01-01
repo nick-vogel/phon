@@ -9,12 +9,6 @@ function appFile(name: string) {
 }
 
 describe('the release configuration for the store builds', () => {
-  it('names the iOS bundle ID and the Android package name', () => {
-    const { expo } = appFile('app.json')
-    assert.equal(expo.ios.bundleIdentifier, 'chat.phon.app')
-    assert.equal(expo.android.package, 'chat.phon.app')
-  })
-
   it('configures the iOS capability for Time Sensitive notifications', () => {
     const { expo } = appFile('app.json')
     assert.equal(

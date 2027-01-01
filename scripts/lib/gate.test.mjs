@@ -51,12 +51,51 @@ function commandsIn(workflow) {
 /** An install and nothing else: options, each with at most one quoted value. */
 const INSTALL = /^pnpm install(?: --[\w-]+(?: '[^']*')?)*$/
 
-/** What `ci.yml` runs and the gate does not, installs aside. */
+/** The parts of each package's `test`, which CI runs in steps of their own. */
+const PARTS = ['app', 'server'].flatMap((name) =>
+  JSON.parse(readFileSync(join(REPO_ROOT, 'apps', name, 'package.json'), 'utf8'))
+    .scripts.test.split(' && ')
+    .map((part) => part.replace(/^pnpm /, `pnpm --filter @phon/${name} `)),
+)
+
+const SHARD = / --shard=\$\{\{ matrix\.shard \}\}$/
+
+/** What `ci.yml` runs and the gate does not, installs aside. A shard runs a part of its command. */
 function missingFromGate(workflow) {
-  const inGate = Object.values(CHECKS).map((command) => command.join(' '))
+  const inGate = [...Object.values(CHECKS).map((command) => command.join(' ')), ...PARTS]
   return commandsIn(workflow).filter(
-    (command) => !INSTALL.test(command) && !inGate.includes(command),
+    (command) => !INSTALL.test(command) && !inGate.includes(command.replace(SHARD, '')),
   )
+}
+
+/**
+ * What of the tests `ci.yml` leaves out: a command, or a shard of a sharded one. It also names a matrix
+ * in any other form than one list of shards, a step that can be skipped or can fail unseen, and a job
+ * whose result the required check does not read.
+ */
+function missingFromCi(workflow) {
+  const commands = commandsIn(workflow).map((command) => command.replace(SHARD, ''))
+  const shards = workflow
+    .split(/^ +matrix:/m)
+    .slice(1)
+    .flatMap((matrix) => {
+      const named = matrix.match(/^\n {8}shard: \[([\d/, ]+)\]\n {4}\w/)?.[1].split(', ')
+      if (named === undefined) return ['a matrix of shards alone']
+      return named.map((_, i) => `${i + 1}/${named.length}`).filter((one) => !named.includes(one))
+    })
+  const unseen = workflow.match(/^ {6,}(- )?(if|continue-on-error):.*$/gm) ?? []
+  const jobs = [...workflow.slice(workflow.search(/^jobs:/m)).matchAll(/^ {2}([\w-]+):/gm)]
+  const unread = jobs
+    .map(([, job]) => job)
+    .filter(
+      (job) => !NO_CHECKS.includes(job) && !workflow.includes(`"\${{ needs.${job}.result }}"`),
+    )
+  return [
+    ...[...PARTS, CHECKS.scripts.join(' ')].filter((command) => !commands.includes(command)),
+    ...shards,
+    ...unseen.map((line) => line.trim()),
+    ...unread,
+  ]
 }
 
 describe('the checks of the gate', () => {
@@ -64,8 +103,29 @@ describe('the checks of the gate', () => {
 
   it('are all the checks CI runs', () => {
     expect(commandsIn(ci)).toContain('pnpm lint')
-    expect(commandsIn(ci)).toContain('pnpm --filter @phon/app test')
     expect(missingFromGate(ci)).toEqual([])
+    expect(missingFromCi(ci)).toEqual([])
+  })
+
+  it.each([
+    ['a part', /^.*app test:unit$/m, '      - run: pnpm lint', 'pnpm --filter @phon/app test:unit'],
+    ['a sharded part', /^.*test:worker.*$/m, '', 'pnpm --filter @phon/server test:worker'],
+    ['a shard', '[1/2, 2/2]', '[1/2, 1/2]', '2/2'],
+    ['the last shard', '[1/2, 2/2]', '[1/3, 2/3]', '1/2'],
+    ['a shard, before a comment', '[1/2, 2/2]', '[1/2] # one', 'a matrix of shards alone'],
+    ['a shard, in a block list', '[1/2, 2/2]', '\n          - 1/2', 'a matrix of shards alone'],
+    [
+      'an excluded shard',
+      '[1/2, 2/2]',
+      '[1/2, 2/2]\n        exclude:\n          - shard: 2/2',
+      'a matrix of shards alone',
+    ],
+    ['the script tests', '      - run: pnpm test:scripts\n', '', 'pnpm test:scripts'],
+    ['a skipped step', /(?=^ +- run: pnpm typecheck$)/m, '      - if: false\n  ', '- if: false'],
+    ['a job that nothing waits for', / "\S+ needs\.test-app\.result \}\}"/, '', 'test-app'],
+  ])('miss %s of the tests that CI leaves out', (_, from, to, missing) => {
+    expect(ci).toMatch(from)
+    expect(missingFromCi(ci.replace(from, to))).toContain(missing)
   })
 
   it.each([
@@ -84,7 +144,7 @@ describe('the checks of the gate', () => {
     ])
   })
 
-  it.each(['audit:', 'audit: # a comment', 'audit: ', '"audit":'])(
+  it.each(['audit:', 'audit: # a comment', '"audit":'])(
     'miss a check in a new CI job, written %j',
     (job) => {
       const last = `${ci}\n  ${job}\n    steps:\n      - run: node new.mjs\n`

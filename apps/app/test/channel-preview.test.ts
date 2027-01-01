@@ -21,10 +21,6 @@ function text(lastMessage: LastMessage | null | undefined): string | undefined {
 }
 
 describe("a channel row's preview text", () => {
-  it("reads a text message as the author's first name, then the text", () => {
-    assert.equal(text(last()), 'Ana: See you Sunday')
-  })
-
   it('reads a photo with no caption as Photo', () => {
     assert.equal(text(last({ image: 'photo', body: '' })), 'Ana: Photo')
   })

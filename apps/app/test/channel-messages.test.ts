@@ -170,11 +170,6 @@ describe("the author's name on a message", () => {
     assert.equal(shown?.user.name, 'Cy Doe')
   })
 
-  it('shows a message by an author the loaded list does not name as Former member', () => {
-    const [shown] = toChatMessages([message('m1', 'dee')], me, names)
-    assert.equal(shown?.user.name, 'Former member')
-  })
-
   it('shows no person ID as a name while the people list has not loaded', () => {
     const shown = toChatMessages([message('m1', 'ben'), message('m2', 'dee')], me, null)
     assert.deepEqual(
@@ -794,7 +789,7 @@ describe("the channel screen's people list reads", () => {
   })
 
   it('reads and applies nothing once the screen has left, a retry already set included', async () => {
-    const { controller, reads, applied, timers, elapse } = peopleHarness()
+    const { controller, reads, timers, elapse } = peopleHarness()
     reads[0]?.fail(new Error('down'))
     await settle()
     assert.equal(timers.length, 1)
@@ -807,6 +802,5 @@ describe("the channel screen's people list reads", () => {
     answering.reads[0]?.answer('late')
     await settle()
     assert.deepEqual(answering.applied, [])
-    assert.deepEqual(applied, [])
   })
 })

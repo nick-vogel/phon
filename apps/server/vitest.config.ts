@@ -1,6 +1,20 @@
 import { cloudflareTest } from '@cloudflare/vitest-plugin'
 import { configDefaults, defineConfig } from 'vitest/config'
+import { BaseSequencer, type TestSpecification } from 'vitest/node'
 import { FLAGS } from './src/flags.ts'
+
+/**
+ * Starts `caller-limits.test.ts` first, which can wait up to 15 s for the next rate-limit minute
+ * (`inOneLimitPeriod`). Vitest starts the largest files first, so this small one came last in CI, and
+ * the whole run then waited for it. `email-sign-in.test.ts` waits too, but is large enough to start early.
+ */
+class LimitWaitsFirst extends BaseSequencer {
+  override async sort(files: TestSpecification[]): Promise<TestSpecification[]> {
+    const waits = (file: TestSpecification) => file.moduleId.endsWith('/caller-limits.test.ts')
+    const sorted = await super.sort(files)
+    return [...sorted.filter(waits), ...sorted.filter((file) => !waits(file))]
+  }
+}
 
 export default defineConfig({
   plugins: [
@@ -41,5 +55,6 @@ export default defineConfig({
     // one on a loaded machine: a test took 5.2 s beside the other checks (2026-12-29).
     testTimeout: 30_000,
     isolate: false,
+    sequence: { sequencer: LimitWaitsFirst },
   },
 })
