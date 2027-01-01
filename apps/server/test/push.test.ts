@@ -342,7 +342,10 @@ describe('registering a device', () => {
   it('answers 405 for a method but POST', async () => {
     const { churchId } = await seedChurch({ people: [cy], channels: [] })
 
-    expect((await asMember(churchId, 'cy', '/devices')).status).toBe(405)
+    for (const method of ['GET', 'PUT', 'DELETE']) {
+      const answered = await asMember(churchId, 'cy', '/devices', { method })
+      expect(answered.status, method).toBe(405)
+    }
   })
 })
 
