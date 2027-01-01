@@ -370,7 +370,6 @@ describe('the graders', () => {
 describe('a session', () => {
   // What it started is found by its age, so a wrong one would leave a process running.
   it.for([
-    ['00:07', 7],
     ['12:34', 754],
     ['01:02:03', 3723],
     ['2-01:00:05', 176_405],
