@@ -4,7 +4,14 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { requestWith } from './support/bindings.ts'
 import { asMember, seedChurch } from './support/church.ts'
 import { turnFlag, withTurnedFlags } from './support/flags.ts'
-import { fakeKlipy, KLIPY_SEARCH, KLIPY_TEST_KEY, klipyCalls, klipyItem } from './support/klipy.ts'
+import {
+  fakeKlipy,
+  KLIPY_SEARCH,
+  KLIPY_TEST_KEY,
+  KLIPY_TRENDING,
+  klipyCalls,
+  klipyItem,
+} from './support/klipy.ts'
 import { loggedWhile } from './support/logged.ts'
 import { network } from './support/network.ts'
 
@@ -324,5 +331,20 @@ describe('the trending GIFs', () => {
       customer_id: searched?.customer_id,
     })
     expect(trending?.customer_id).toMatch(/^[0-9a-f]{64}$/)
+  })
+
+  it("answer 502 with none of KLIPY's body when KLIPY fails", async () => {
+    const churchId = await church()
+    fakeKlipy({ failWith: { status: 403, body: `The key ${KLIPY_TEST_KEY} is suspended.` } })
+
+    const refused = await asMember(churchId, 'ben', '/gifs/trending')
+
+    expect(refused.status).toBe(502)
+    expect(await refused.text()).toBe('GIF search is unavailable')
+
+    network.stubPath('GET', KLIPY_TRENDING, () => {
+      throw new TypeError('Network connection lost')
+    })
+    expect((await asMember(churchId, 'ben', '/gifs/trending')).status).toBe(502)
   })
 })

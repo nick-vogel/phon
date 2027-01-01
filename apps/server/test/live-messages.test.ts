@@ -96,6 +96,7 @@ describe('channel history', () => {
 
 describe('a send frame the channel refuses', () => {
   it.each([
+    ['an empty body', { type: 'send', body: '' }],
     ['a body of only spaces', { type: 'send', body: '   ' }],
     ['a body that is not a string', { type: 'send', body: 42 }],
     ['an unknown frame type', { type: 'shout', body: 'hi' }],
