@@ -1,0 +1,31 @@
+diff --git a/scripts/lib/scratch-tree.mjs b/scripts/lib/scratch-tree.mjs
+index d486c10..0d13d40 100644
+--- a/scripts/lib/scratch-tree.mjs
++++ b/scripts/lib/scratch-tree.mjs
+@@ -65,7 +65,7 @@ function carryUncommitted(root, tree) {
+  * `tree`, since a link can be a second name for one. A link that leads out of `tree` is an error:
+  * pnpm would install packages behind it.
+  */
+-function workspaceFolders(tree) {
++function workspaceFolders(tree, install) {
+   const found = new Set([''])
+   const pathInTree = (path) => {
+     const real = relative(tree, realpathSync(join(tree, path)))
+@@ -79,7 +79,7 @@ function workspaceFolders(tree) {
+     pathInTree(group)
+     for (const name of readdirSync(join(tree, group))) {
+       const path = join(group, name)
+-      if (leadsToFolder(join(tree, path))) found.add(pathInTree(path))
++      if (leadsToFolder(join(tree, path))) found.add(install ? path : pathInTree(path))
+     }
+   }
+   return found
+@@ -159,7 +159,7 @@ export function makeScratchTree(root, { at, install = false } = {}) {
+     if (at === undefined) carryUncommitted(root, tree)
+     // `node_modules/` in .gitignore names folders only, so git takes a link of that name for work.
+     // An install would go through it, to the packages of another checkout.
+-    const folders = workspaceFolders(tree)
++    const folders = workspaceFolders(tree, install)
+     for (const folder of folders) {
+       rmSync(join(tree, folder, 'node_modules'), { recursive: true, force: true })
+     }
