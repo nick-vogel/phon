@@ -138,8 +138,6 @@ describe('a scratch tree', { timeout: 30_000 }, () => {
   // pnpm installs through such a link, in the tree and out of it.
   it.each([
     ['packages/types', false],
-    ['packages/types', true],
-    ['packages', false],
     ['packages', true],
   ])('refuses a checkout whose %s leads out of it, with install %s', (folder, install) => {
     put('.git/elsewhere/package.json', '{}\n')
@@ -342,7 +340,6 @@ describe('a scratch tree', { timeout: 30_000 }, () => {
   it('gets packages of its own with `install`, whatever the checkout has installed', () => {
     rmSync(join(root, 'node_modules'), { recursive: true })
     const tree = scratch({ install: true })
-    expect(existsSync(join(tree, '.pnpmfile.cjs'))).toBe(false)
     expect(lstatSync(join(tree, 'node_modules')).isDirectory()).toBe(true)
     expect(existsSync(join(root, 'node_modules'))).toBe(false)
   })

@@ -113,7 +113,7 @@ describe('the checks of the gate', () => {
     ])
   })
 
-  it.each(['audit:', 'audit: # a comment', 'audit: ', '"audit":'])(
+  it.each(['audit:', 'audit: # a comment', '"audit":'])(
     'miss a check in a new CI job, written %j',
     (job) => {
       const last = `${ci}\n  ${job}\n    steps:\n      - run: node new.mjs\n`

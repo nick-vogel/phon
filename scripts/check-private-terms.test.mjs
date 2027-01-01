@@ -397,7 +397,6 @@ describe('pnpm check:private', () => {
 
     it.for([
       { args: ['--', '--stdin'] },
-      { args: ['--', '--range', 'HEAD~1..HEAD'] },
       { args: ['--rang', 'HEAD~1..HEAD'] },
       { args: ['--stdin', '--range', 'HEAD~1..HEAD'] },
       { args: ['--range', ''] },

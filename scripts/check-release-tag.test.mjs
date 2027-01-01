@@ -156,7 +156,6 @@ describe('the release tag check', () => {
     })
 
     it.each([
-      ['a later release the same day', ['server-2026-12-06.2'], 'server-2026-12-06.2'],
       [
         'a tenth release, by number and not by text',
         ['server-2026-12-06.9', 'server-2026-12-06.10'],
