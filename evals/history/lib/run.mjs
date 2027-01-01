@@ -80,6 +80,15 @@ function reviewsOfTheEvals(repo, tree) {
   return new Set(folders.map((folder, at) => (folder === 'docs/reviews' ? files[at] : folder)))
 }
 
+/**
+ * Tests that make and delete an `.env` file. Where the user's own settings deny reading one, the sandbox
+ * refuses that too. `pnpm gate` then fails in every session, and the session looks for a fault that its
+ * own change does not have.
+ */
+const refusedInSandbox = ['scratch-tree', 'with-env', 'with-env-cli'].map(
+  (name) => `scripts/lib/${name}.test.mjs`,
+)
+
 /** Writes the arm's files to `<scratch>/template`, installs its packages, and commits it. */
 export function buildTemplate({ repo, arm, scratch }) {
   const template = join(scratch, 'template')
@@ -91,7 +100,7 @@ export function buildTemplate({ repo, arm, scratch }) {
   sh('git', ['archive', '--format=tar', `--output=${archive}`, tree], { cwd: repo })
   sh('tar', ['-xf', archive, '-C', template])
   rmSync(archive)
-  for (const path of ['evals', ...reviewsOfTheEvals(repo, tree)]) {
+  for (const path of ['evals', ...refusedInSandbox, ...reviewsOfTheEvals(repo, tree)]) {
     rmSync(join(template, path), { recursive: true, force: true })
   }
   sh('git', ['init', '-q', '-b', 'main'], { cwd: template })
