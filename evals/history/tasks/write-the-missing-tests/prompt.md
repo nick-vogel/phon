@@ -1,0 +1,1 @@
+`apps/app/src/unsent-reactions.ts` has no tests of its own. Write them in `apps/app/test/unsent-reactions.test.ts`, so that a later change that breaks one of its rules can't pass. Leave the change uncommitted.

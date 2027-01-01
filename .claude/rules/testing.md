@@ -30,12 +30,13 @@ without making a laptop chug.
    and never shrink real async settle, rate-limit period, or negative-assertion windows to margins that flake under
    saturated CI runners.
 5. **Keep slow non-app script checks out of the default `pnpm test` loop, and keep `maxWorkers: 2` locally.**
-   Repo/release/privacy script suites (`pnpm test:scripts`, `scripts/**/*.test.mjs`) run through their own script and
+   Repo/release/privacy script suites and the evals' own (`pnpm test:scripts`, `scripts/**/*.test.mjs` and
+   `evals/**/*.test.mjs`) run through their own script and
    stay gated in CI's parallel `tooling` job feeding `Lint, type check and test`. Keep `maxWorkers: 2` locally in
    `vitest.config.mjs` (which overrides to 4 in CI via `process.env.CI`) and in `apps/app/jest.config.js`, and
    `--test-concurrency=2` in `apps/app/package.json`, so concurrent local worktrees do not starve a laptop: without the
    flag `node --test` starts a process for every core but one. Run `pnpm test:scripts` locally whenever changing
-   `scripts/`. Before a commit run `pnpm gate`, not a script of your own: it runs every check at once, and waits while
+   `scripts/` or `evals/`. Before a commit run `pnpm gate`, not a script of your own: it runs every check at once, and waits while
    another worktree's gate runs, so give the command a time limit of 10 minutes.
 6. **Turn a simulator or emulator off when the check on it ends.** An idle booted iPhone simulator held 10.7 GB of
    memory on 2026-12-27, for as long as it stayed booted. Closing the Device panel leaves it running.
