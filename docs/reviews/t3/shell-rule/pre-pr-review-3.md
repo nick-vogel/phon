@@ -30,7 +30,7 @@
 
 ## Confirmed Issues
 
-### 1. Line 5 example `(cd apps/app && npx jest gif)` matches zero tests with a silent exit 0 and uses `npx` instead of `pnpm`: LOW
+### 1. Line 5 example `(cd apps/app && npx jest gif)` matches zero tests with a silent exit 0 and uses `npx` instead of `pnpm` — LOW
 
 - **Location:** `.claude/rules/shell.md:5`
 - **Attribution:** Introduced by `14daccbf15b5b8b4742939de784645a7b8c668a9` ("Tell agents what the shell does with cd, refs and timeout"). Confirmed via `git show 4728470ddd13fd013e83a701cfde049bc88c4167:.claude/rules/shell.md` (file absent on `main`) and `git log --oneline --reverse -S'npx jest gif' 4728470..HEAD` (`14daccb`).
