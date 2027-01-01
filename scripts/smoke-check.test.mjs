@@ -124,6 +124,7 @@ describe('the smoke check', () => {
   })
 
   it.each([
+    ['an object with no list', { problem: 'none' }],
     ['a list that is not under churches', [{ churchId: 'c1', name: 'Riverside Chapel' }]],
     ['a body that is not JSON', 'not json'],
   ])('fails when /churches answers %s', async (_case, body) => {

@@ -540,7 +540,7 @@ describe("the channel screen's history reads", () => {
   })
 
   it('passes on nothing from a read still in flight once stopped', async () => {
-    const { controller, reads, applied } = harness()
+    const { controller, reads, applied, failures } = harness()
     controller.opened()
     controller.stop()
     reads[0]?.answer('from a socket that dropped')
@@ -553,6 +553,7 @@ describe("the channel screen's history reads", () => {
     failing.reads[0]?.fail(new Error('late'))
     await settle()
     assert.deepEqual(failing.failures, [])
+    assert.deepEqual(failures, [])
   })
 
   // The socket stays open, so no open reads it again: the member asking again is the only way.

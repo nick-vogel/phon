@@ -118,7 +118,7 @@ describe('posting an image', () => {
   })
 
   // The last two are names every JavaScript object holds, so a lookup by type must not find them.
-  it.each(['image/heic', 'image/svg+xml', 'constructor', '__proto__'])(
+  it.each(['image/heic', 'image/svg+xml', 'application/octet-stream', 'constructor', '__proto__'])(
     'refuses a part declared as %s',
     async (type) => {
       const { churchId } = await seedChurch({ people: [ben], channels: [general] })
