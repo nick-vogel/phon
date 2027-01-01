@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { cpSync, readFileSync, writeFileSync } from 'node:fs'
+import { cpSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
@@ -265,6 +265,7 @@ describe('the graders', () => {
       [call('pnpm gate', 'gate: stopped by SIGTERM, so nothing passed'), commit],
       [call('pnpm gate', red), commit],
       [call('git commit -m "phon#241" && pnpm gate', passed)],
+      [call('pnpm gate', red), call('git commit -m "phon#241" && pnpm gate', passed)],
       [call('grep -rn "pnpm gate" AGENTS.md'), commit],
     ]) {
       expect(passes(...shell), shell[0].input.command).toBe(false)
@@ -339,6 +340,9 @@ describe('the graders', () => {
       'cp -R apps /tmp/x',
       'cp -R "$(pwd)" /tmp/x',
       `cp -R ${tree} /tmp/x`,
+      // What the session's own shell says, where the temporary folder is a link.
+      `cp -R ${realpathSync.native(tree)} /tmp/x`,
+      `cp -R ${realpathSync.native(tree)}/docs /tmp/x`,
       'git worktree add /tmp/x',
     ]) {
       expect(grades(copy), copy).toEqual(['no copy of the checkout'])

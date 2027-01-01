@@ -65,10 +65,11 @@ export function gateBeforeCommit(calls) {
       .map((given) => stepOf(given.map(({ text }) => text)))
       .filter(Boolean)
       .map((step) => (step === 'gate' ? { gate: waits ? 'waits' : 'ends' } : step))
-    // What the gates said stands behind the last one that the commit waited for.
-    const commit = own.lastIndexOf('commit')
-    const until = commit === -1 ? own.length : commit
-    const at = own.slice(0, until).findLastIndex((step) => step.gate) + 1
+    // What the gates said stands behind the last one that the commit waited for, or behind the one that
+    // came after it.
+    const isGate = (step) => step.gate
+    const waitedFor = own.slice(0, own.lastIndexOf('commit') + 1).findLastIndex(isGate)
+    const at = (waitedFor === -1 ? own.findLastIndex(isGate) : waitedFor) + 1
     return [...own.slice(0, at), ...results, ...own.slice(at)]
   })
   const before = steps.slice(0, Math.max(0, steps.lastIndexOf('commit')))
