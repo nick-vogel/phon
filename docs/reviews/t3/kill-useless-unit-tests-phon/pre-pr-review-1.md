@@ -289,3 +289,15 @@ Ten rows added, in `gate.test.mjs`. Each one breaks the workflow and expects the
 **Not ready to merge; close.** Pull request #246 is already open as a draft. Fix findings 1 and 2 before it leaves draft. Findings 3, 4 and 5 can follow, but 3 and 5 are small and change the same report, so they fit in the same round.
 
 Against the brief: criterion 1 (each deleted test names a true reason) fails for finding 2, and in part for finding 3. Criterion 3 (each flaky test fails before the fix and passes after) holds to the letter, but the rotated token's test passes there without checking its rule. The other three criteria hold.
+
+## Remediation — 2027-01-01
+
+| Finding    | Commit                                            | Proof                                                                                    | Comments added | Verify verdict      |
+| ---------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------- | -------------- | ------------------- |
+| 1 (MEDIUM) | `5dcbfd4` hold the first registration open        | red→green: with the break and the late event, 9 passed before, 1 failed after            | 0              | proved by execution |
+| 2 (MEDIUM) | `6d297f3` put the `packages/types` row back       | red→green: with the check skipped for an install, all passed before, the row fails after | 0              | proved by execution |
+| 3 (LOW)    | `9c33445` put the two rows and the assertion back | red→green: each of the three breaks passed before and fails its case after               | 0              | proved by execution |
+| 4 (LOW)    | — deferred                                        | —                                                                                        | —              | not fixed           |
+| 5 (LOW)    | — deferred, but for the report's package list     | —                                                                                        | —              | not fixed           |
+
+Finding 3 only puts back lines that `main` has, since the brief asks for a proof for each deleted test.
